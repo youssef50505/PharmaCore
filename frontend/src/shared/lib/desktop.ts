@@ -117,19 +117,31 @@ export interface DesktopScannerScanEvent {
   scan: DesktopScannerFields;
 }
 
+/** What a save-config call answers: the stored config, or the code and parameters of a refusal this app words
+ *  itself (modules/platform/lib/desktopErrors.ts). `message` is the English line the main process logged. */
+export interface SaveConfigResult {
+  ok: boolean;
+  config?: DesktopConfig;
+  /** True when the save restarted the bundled engine, so the till pauses for a few seconds. */
+  restarted?: boolean;
+  code?: string;
+  params?: Record<string, string | number>;
+  message?: string;
+}
+
 export interface DesktopBridge {
   isDesktop: true;
   platform: string;
   appVersion: string;
   getConfig: () => Promise<DesktopConfig>;
-  saveConfig: (partial: Partial<DesktopConfig>) => Promise<DesktopConfig>;
+  saveConfig: (partial: Partial<DesktopConfig>) => Promise<SaveConfigResult>;
   getStatus: () => Promise<DesktopEngineStatus>;
   listPrinters: () => Promise<DesktopPrinterInfo[]>;
   printSilent: (options?: { deviceName?: string; copies?: number }) => Promise<{ ok: boolean; error?: string }>;
   printReceiptHtml: (
     html: string,
     options?: { deviceName?: string; copies?: number; paperWidthMm?: 80 | 58; openDrawer?: boolean }
-  ) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<{ ok: boolean; error?: string; drawer?: { ok: boolean; error?: string } }>;
   printTestReceipt: (options?: { deviceName?: string; paperWidthMm?: 80 | 58 }) => Promise<{ ok: boolean; error?: string }>;
   openCashDrawer: (deviceName?: string) => Promise<{ ok: boolean; error?: string }>;
   openPath: (target: 'backups' | 'logs' | 'data') => Promise<{ ok: boolean; error?: string }>;

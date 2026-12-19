@@ -25,7 +25,9 @@ from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.guards import export_guard  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Branch, Expense, Medicine, MedicineBatch, PurchaseOrder, PurchaseOrderItem, Supplier, User  # noqa: E402
+from app.models import (  # noqa: E402
+    Branch, Expense, Medicine, MedicineBatch, PurchaseOrder, PurchaseOrderItem, Shift, Supplier, User,
+)
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
 
@@ -158,6 +160,48 @@ class ReadModelExportTies(unittest.TestCase):
         pnl = self.c.get(f"/api/reports/profit-loss?month={TODAY.strftime('%Y-%m')}", headers=self.h["admin"])
         self.assertEqual(pnl.status_code, 200, pnl.text)
         self.assertAlmostEqual(num(total_row[5]), float(pnl.json()["total_expenses"]), places=2)
+
+    def test_profit_and_loss_rows_add_up_to_the_printed_net_profit(self):
+        """An accountant adds the rows of the sheet; they have to land on the net profit printed at the bottom.
+
+        The drawer difference is one expense row now (#1571). When it was also printed on a line of its own the rows
+        came out short by exactly the variance while the printed net stayed right, which is the worst shape of
+        regression: the summary is correct and the detail silently stops reconciling.
+        """
+        # a drawer counted 6.00 short: the difference is an expense of this month, so the sheet has to count it once
+        with SessionLocal() as db:
+            db.add(Shift(branch_id=self.branch_id, status="closed", opened_at=clock.now() - timedelta(hours=2),
+                         closed_at=clock.now(), expected_cash=506.0, counted_cash=500.0, difference=-6.0,
+                         opened_by=1, closed_by=1))
+            db.commit()
+        month = TODAY.strftime("%Y-%m")
+        r = self.c.get(f"/api/reports/profit-loss/export?fmt=xlsx&lang=en&month={month}", headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        rows = [row for row in load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True) if any(row)]
+        body = rows[1:]
+
+        def amount(label):
+            value = next((num(row[1]) for row in body if row[0] == label), None)
+            self.assertIsNotNone(value, f"no row named {label}: {[row[0] for row in body]}")
+            return value
+
+        revenue = amount("Revenue (net of tax, after refunds)")
+        cogs = amount("Cost of goods sold")
+        total = amount("Total operating expenses")
+        payroll = amount("Estimated payroll (not recorded as an expense yet), deducted")
+        net = amount("Net profit")
+        # the category rows are the indented ones, and they are the only ones an accountant adds by hand
+        category_rows = [num(row[1]) for row in body if isinstance(row[0], str) and row[0].startswith("  ")]
+        self.assertTrue(category_rows)
+        self.assertAlmostEqual(sum(v for v in category_rows if v is not None), total, places=2,
+                               msg="the expense rows must add up to the printed total, not to more")
+        self.assertAlmostEqual(revenue - cogs - total - payroll, net, places=2)
+        # the difference is named on the expense row itself, in words, and on no other row: the old sheet printed it
+        # three times (a net row, a shortage row and an overage row), which is how the rows stopped adding up
+        drawer = [row[0] for row in body if isinstance(row[0], str) and "rawer" in row[0]]
+        self.assertEqual(len(drawer), 1, drawer)
+        self.assertTrue(drawer[0].startswith("  "), drawer[0])
+        self.assertIn("shortage 6.00", drawer[0])
 
     def test_low_stock_export_lists_exactly_what_the_medicines_list_calls_low(self):
         rows = self.grid(f"report_type=low_stock&branch_id={self.branch_id}")

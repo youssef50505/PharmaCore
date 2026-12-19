@@ -17,6 +17,17 @@ from app.models import AuditLog, Branch  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
+_SEQ = [0]
+
+
+def _next_id() -> int:
+    """A counter, not `hash(name)`: Python randomises string hashing per process, so two names could share a number
+    and the test would fail for a reason nobody can reproduce (#2586)."""
+    _SEQ[0] += 1
+    return _SEQ[0]
+
+
+
 class TeammateEtagTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -90,7 +101,7 @@ class TeammateEtagTests(unittest.TestCase):
 
     # ---- customers
     def new_customer(self, name):
-        r = self.c.post("/api/customers", headers=self.h, json={"name_en": name, "name_ar": name, "phone": "0100" + str(abs(hash(name)) % 10**7).zfill(7), "address": "Cairo"})
+        r = self.c.post("/api/customers", headers=self.h, json={"name_en": name, "name_ar": name, "phone": "0100" + str(_next_id()).zfill(7), "address": "Cairo"})
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()["id"]
 

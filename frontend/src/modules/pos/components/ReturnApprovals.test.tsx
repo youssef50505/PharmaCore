@@ -31,6 +31,11 @@ function setup(role: string, rows: any[]) {
 }
 
 describe('ReturnApprovals', () => {
+  it('names the invoice a held return is on, so the owner can judge it', async () => {
+    setup('admin', [{ ...PENDING, sale_id: 9, invoice_number: 'INV-2026-1070' }]);
+    expect(await screen.findByText(/INV-2026-1070/)).toBeTruthy();
+  });
+
   it('the owner sees a pending return and approves it on the right endpoint', async () => {
     const calls = setup('admin', [PENDING]);
     fireEvent.click(await screen.findByRole('button', { name: /Approve|موافقة/ }));
@@ -42,6 +47,23 @@ describe('ReturnApprovals', () => {
     expect(await screen.findByText(/Dr. Omar|د. عمر/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Approve|موافقة/ })).toBeNull();
     expect(screen.getByText(/Waiting for the owner|مستني المالك/)).toBeTruthy();
+  });
+
+
+  it('shows the owner the value, the cash and the debt he is signing', async () => {
+    setup('admin', [{ ...PENDING, total: 68, refund_value: 268, cash_out: 68, debt_cancelled: 200 }]);
+    expect(await screen.findByText(/268/)).toBeTruthy();
+    expect(screen.getByText(/cash out|كاش من الدرج/)).toBeTruthy();
+    expect(screen.getByText(/debt cancelled|دين بيتلغي/)).toBeTruthy();
+  });
+
+  it('a row written before the change has no value or cash figure, and still prints its own amount', async () => {
+    // Rows that were requested under the old rule keep NULL in both columns (migration 0100). The panel must read
+    // them with the figure they were signed with, and must not claim a debt that nobody recorded.
+    setup('admin', [{ ...PENDING }]);
+    const amounts = await screen.findAllByText(/204/);
+    expect(amounts.length).toBeGreaterThan(0);
+    expect(screen.queryByText(/debt cancelled|دين بيتلغي/)).toBeNull();
   });
 
   it('renders nothing when there is nothing waiting', async () => {

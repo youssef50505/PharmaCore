@@ -41,6 +41,8 @@ class ObjectBranchAccessTests(unittest.TestCase):
             db.query(User).filter(User.username == "cashier").first().branch_id = cls.a
             admin = db.query(User).filter(User.username == "admin").first()
             med = db.query(Medicine).first()
+            # the stock ledger counts tablets, a batch counts boxes: the seeded medicine's own pack says how many
+            cls.pack = max(1, med.strips_per_box or 1) * max(1, med.tablets_per_strip or 1)
             db.add(Sale(invoice_number="INV-OB-B", branch_id=cls.b, cashier_id=admin.id, subtotal=50, total_amount=50,
                         amount_paid=50, payment_method="cash", status="completed", created_at=clock_now()))
             db.add(Sale(invoice_number="INV-OB-A", branch_id=cls.a, cashier_id=admin.id, subtotal=50, total_amount=50,
@@ -106,7 +108,8 @@ class ObjectBranchAccessTests(unittest.TestCase):
         db = SessionLocal()
         try:
             moves = db.query(StockMovement).filter(StockMovement.batch_id == bid, StockMovement.movement_type == "stocktake").all()
-            self.assertEqual([m.quantity_change for m in moves], [-3], "second identical line is a no-op")
+            self.assertEqual([m.quantity_change for m in moves], [-3 * self.pack],
+                             "second identical line is a no-op (the ledger counts tablets)")
             self.assertTrue(db.query(AuditLog).filter(AuditLog.action == "STOCKTAKE_APPLIED").count() >= 1)
         finally:
             db.close()
@@ -150,7 +153,7 @@ class ObjectBranchAccessTests(unittest.TestCase):
             self.assertEqual(len(exps), before + 1)
             self.assertEqual(round(float(exps[-1].amount), 2), 125.00)  # 10 units x 12.50
             moves = db.query(StockMovement).filter(StockMovement.batch_id == bid, StockMovement.movement_type == "disposal").all()
-            self.assertEqual([m.quantity_change for m in moves], [-10])
+            self.assertEqual([m.quantity_change for m in moves], [-10 * self.pack])
         finally:
             db.close()
         again = self.c.post(url, headers=self.h["pharmacist"])

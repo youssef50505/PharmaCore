@@ -32,6 +32,26 @@ describe('credit (آجل) at the till', () => {
     expect(screen.queryByRole('option', { name: /^(آجل|Credit)$/ })).toBeNull();
   });
 
+  it('shows what the customer already owes before the sale is rung, and the limit when one is set', () => {
+    // #1473: a cashier could extend credit all day without ever seeing the balance he was adding to
+    view({ paymentMethod: 'credit', selectedCustomer: { loyalty_points: 0, debt_balance: 95, credit_limit: 500 } });
+    const row = screen.getByTestId('customer-debt');
+    expect(row.textContent).toContain('Owes now');
+    expect(row.textContent).toContain('95.00');
+    expect(row.textContent).toContain('Credit limit');
+    expect(row.textContent).toContain('500.00');
+  });
+
+  it('leaves the limit out when the customer has none (NULL means unlimited)', () => {
+    view({ paymentMethod: 'credit', selectedCustomer: { loyalty_points: 0, debt_balance: 95, credit_limit: null } });
+    expect(screen.getByTestId('customer-debt').textContent).not.toContain('Credit limit');
+  });
+
+  it('shows no debt line on a cash sale', () => {
+    view({ paymentMethod: 'cash', selectedCustomer: { loyalty_points: 0, debt_balance: 95, credit_limit: 500 } });
+    expect(screen.queryByTestId('customer-debt')).toBeNull();
+  });
+
   it('shows the unpaid part as money on the customer account', () => {
     view({ paymentMethod: 'credit', selectedCustomer: customer, underpaid: true, diff: -52, amountDue: 92, amountPaid: '40' });
     expect(screen.getByTestId('credit-note')).toBeInTheDocument();

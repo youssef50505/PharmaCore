@@ -108,7 +108,8 @@ class ExportMatrixTests(unittest.TestCase):
     def test_daily_profit_empty_range_is_a_row_per_day_of_zeros(self):
         grid = self.grid(self.export("admin", "daily_profit", "en", "&date_from=2005-01-01&date_to=2005-01-02"))
         days = [r for r in grid if r and str(r[0]).startswith("2005-")]
-        self.assertEqual([r[0] for r in days], ["2005-01-01", "2005-01-02"])
+        # a day column is a real date value formatted day/month/year, so the owner can sort by it (#1627 follow-up)
+        self.assertEqual([r[0].strftime("%d/%m/%Y") for r in days], ["01/01/2005", "02/01/2005"])
         self.assertTrue(all(all(v == 0 for v in r[1:]) for r in days))
         total = next(r for r in grid if r and r[0] == "TOTAL")
         self.assertEqual(list(total[1:]), [0, 0, 0, 0])

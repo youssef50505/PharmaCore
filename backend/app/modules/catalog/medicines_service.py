@@ -4,7 +4,7 @@ import csv
 import io
 import re
 import math
-from decimal import InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from datetime import timedelta
 from typing import Optional
 
@@ -19,14 +19,18 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.models import Branch, Medicine, MedicineBatch, MedicineImage, MedicinePriceHistory, StockMovement, Supplier, User
 from app.models.base import local_now
-from app.core.permissions import can_see_cost
+from app.core.permissions import can_see_cost, has_role
 from app.schemas import MAX_MONEY
-from app.modules.catalog.importing.normalize import parse_decimal
-from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, MedicineCreate, MedicineUpdate
+from app.modules.catalog import price_change_guard
+from app.modules.inventory import stock_increase
+from app.modules.catalog.importing.normalize import internal_barcode, product_key, normalize_header, parse_decimal
+from app.modules.catalog.importing.schema import HEADER_ALIASES
+from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, BatchExpiryCorrect, MedicineCreate, MedicineUpdate
 from app.shared.search import escape_like, fold_match, normalize_digits, normalize_query, strip_invisible
 from app.core.security import log_audit
 from app.shared.services import (
     D,
+    get_settings_dict,
     ledger_row,
     has_batch_rows_expr,
     low_stock_expr,
@@ -38,7 +42,14 @@ from app.shared.services import (
     serialize_medicine,
     strip_medicine_cost,
     movement_cost,
+    money_for_column,
 )
+
+# the four decimals a Price column carries (app.models.base), so a review line reads like the row it describes
+PRICE_PLACES = Decimal("0.0001")
+
+# movement types that take stock out of a batch. quantity_change is signed, so a negative row is already outgoing;
+# the names are listed too because a type that means "gone" must not become correctable through a sign mistake.
 
 MEDICINES_DEFAULT_LIMIT = 100
 MEDICINES_MAX_LIMIT = 500
@@ -62,8 +73,16 @@ def list_medicines(
     low_stock_only: bool = False,
     limit: int = MEDICINES_DEFAULT_LIMIT,
     offset: int = 0,
+    view: str = "full",
 ) -> tuple[list, int]:
-    """Return one stable page of medicines and the total number of matches."""
+    """Return one stable page of medicines and the total number of matches.
+
+    `view="pos"` leaves the per-batch list out of every row: the selling screen never reads it (it sells a
+    medicine, the server picks the batch), and it is 29% of the payload - about 1.7 MB over a 5,000-item
+    catalogue that the till downloads before its first scan. Stock figures still come from the batches, so
+    they are loaded and computed exactly as before; only the array is dropped from the answer. The returns
+    screen asks for its own rows with the default view, so it still receives them.
+    """
     q = db.query(Medicine)
     if not include_inactive:
         q = q.filter(Medicine.is_active == True)
@@ -102,7 +121,29 @@ def list_medicines(
     # a short first page already IS the whole result set: the total is its length and the
     # second full scan for COUNT(*) can be skipped (search filters make that scan expensive)
     total = len(rows) if offset == 0 and len(rows) < limit else q.order_by(None).count()
-    return _for_viewer(current_user, [serialize_medicine(m, branch_id) for m in rows]), total
+    page = [serialize_medicine(m, branch_id) for m in rows]
+    if view == "pos":
+        for row in page:
+            row.pop("batches", None)
+    return _for_viewer(current_user, page), total
+
+
+def get_medicine(db: Session, current_user: User, medicine_id: int, branch_id: Optional[int] = None) -> dict:
+    """One medicine by id in the shape the list returns, or 404.
+
+    The detail page needs one row; without this route it had to scan the list for it, and the path answered
+    405 ("verb not allowed") for an id that simply does not exist. Cost is stripped for a viewer who may not
+    see it, exactly as in the list.
+    """
+    m = (
+        db.query(Medicine)
+        .options(selectinload(Medicine.batches).joinedload(MedicineBatch.branch))
+        .filter(Medicine.id == medicine_id)
+        .first()
+    )
+    if not m:
+        raise ApiError(404, "medicine_not_found", "Medicine not found.")
+    return _for_viewer(current_user, [serialize_medicine(m, branch_id)])[0]
 
 
 def get_medicine_image(db: Session, medicine_id: int) -> tuple[bytes, str]:
@@ -272,11 +313,83 @@ def _csv_stock_lot(row: dict, idx: int):
     batch = _csv_stock_cell(row, "batch_number")
     if len(batch) > 80:
         raise ApiError(400, "csv_numeric_invalid", f"Row {idx}: batch number is over 80 characters. / السطر {idx}: رقم التشغيلة أطول من 80 حرفًا.")
+    if not batch:
+        # the lot printed on the pack, never one this file makes up: a recall looks stock up by that number (#1462)
+        raise ApiError(400, "csv_batch_missing",
+                       f"Row {idx}: quantity {qty} needs a batch number (batch_number column). Nothing was imported. / "
+                       f"السطر {idx}: الكمية {qty} تحتاج رقم تشغيلة (عمود batch_number). لم يتم استيراد أي شيء.")
     return qty, expiry, batch
 
 
-def _read_import_csv(data: bytes) -> list[dict]:
-    """The file as rows of stripped cells, refusing anything that is not a UTF-8 CSV with the two required columns."""
+_PACK_FIELDS = ("strips_per_box", "tablets_per_strip")
+_PACK_LIMITS = {"strips_per_box": (1, 100), "tablets_per_strip": (1, 1000)}
+
+
+def _canonical_headers(fieldnames) -> dict:
+    """canonical field -> the header the file actually used.
+
+    The spellings come from the catalogue importer's own alias table (`importing/schema.py`), not from a second list
+    here: a file that says "strips" or "عدد الشرائط" is the same column, and one table keeps the two importers
+    agreeing. Only the first spelling that matches wins, so a file with two aliases of one field still maps once.
+    """
+    by_key: dict[str, str] = {}
+    for canonical, aliases in HEADER_ALIASES.items():
+        for alias in aliases:
+            by_key.setdefault(normalize_header(alias), canonical)
+    resolved: dict[str, str] = {}
+    for raw in fieldnames or []:
+        header = (raw or "").strip()
+        canonical = by_key.get(normalize_header(header))
+        if canonical and canonical not in resolved:
+            resolved[canonical] = header
+    return resolved
+
+
+def _ignored_headers(fieldnames) -> list:
+    """The columns in the file the quick import does not read, by the name the file used.
+
+    A column nobody reads used to disappear in silence: a pharmacist uploaded a file whose only price column was
+    `official_price`, the answer said `updated: 1`, and no price moved (#2349). The catalogue importer has reported
+    these as `columns_ignored` since it was written; this path uses the same name for the same fact, and only that
+    name. A column the quick import does read under another spelling is not ignored, so the list stays honest.
+    """
+    by_key = {normalize_header(alias): canonical
+              for canonical, aliases in HEADER_ALIASES.items() for alias in aliases}
+    stock = {normalize_header(h) for headers in _CSV_STOCK_HEADERS.values() for h in headers}
+    ignored, seen = [], set()
+    for raw in fieldnames or []:
+        header = (raw or "").strip()
+        if not header or header in seen:
+            continue
+        norm = normalize_header(header)
+        if norm in stock or by_key.get(norm) in _QUICK_IMPORT_FIELDS:
+            continue
+        seen.add(header)
+        ignored.append(header)
+    return ignored
+
+
+_QUICK_IMPORT_FIELDS = frozenset({"barcode", "name_en", "name_ar", "purchase_price", "selling_price", "min_stock"})
+
+
+def _pack_locked_by_stock(db: Session, medicine_id: int) -> bool:
+    """True when a batch of this medicine still holds tablets - boxes or loose ones.
+
+    The same rule the medicine form applies: the shelf is counted in the medicine's pack as it is today while every
+    ledger row keeps the pack it was written with, so re-packing under stock invents a difference nobody moved.
+    """
+    return db.query(MedicineBatch.id).filter(
+        MedicineBatch.medicine_id == medicine_id,
+        or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
+    ).first() is not None
+
+
+def _read_import_csv(data: bytes) -> tuple[list[dict], dict, list]:
+    """(rows, the canonical columns the file provided).
+
+    Each row keeps its own headers and also answers to the canonical name, so a file written as "strips per box"
+    or "عدد الشرائط" fills strips_per_box instead of being read as a medicine that cannot be sold by strip.
+    """
     try:
         raw = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -284,9 +397,46 @@ def _read_import_csv(data: bytes) -> list[dict]:
 
     reader = csv.DictReader(io.StringIO(raw))
     header = {(h or "").strip() for h in (reader.fieldnames or [])}
-    if not {"barcode", "name_en"} <= header:
+    resolved = _canonical_headers(reader.fieldnames)
+    ignored_headers = _ignored_headers(reader.fieldnames)
+    if not {"barcode", "name_en"} <= (header | set(resolved)):
         raise ApiError(400, "csv_columns_missing", "CSV must have the columns barcode and name_en in its first row.")
-    return [{(k or "").strip(): v for k, v in r.items()} for r in reader]
+    rows = []
+    for r in reader:
+        row = {(k or "").strip(): v for k, v in r.items()}
+        for canonical, actual in resolved.items():
+            if canonical not in row or not (row.get(canonical) or "").strip():
+                row[canonical] = row.get(actual)
+        rows.append(row)
+    return rows, resolved, ignored_headers
+
+
+def _pack_values(row: dict, idx: int, existing) -> tuple[int, int]:
+    """One row's strips per box and tablets per strip, checked like the create form checks them.
+
+    A column that is missing or blank keeps what the medicine already has (or the form's default of 1/1), and the
+    caller reports that; a value that is present but wrong is refused, because a half-read pack silently makes the
+    medicine unsellable by strip - the bug this exists to stop.
+    """
+    out = []
+    for field in _PACK_FIELDS:
+        raw = normalize_digits((row.get(field) or "").strip())
+        if not raw:
+            out.append(int(getattr(existing, field, None) or 1) if existing else 1)
+            continue
+        try:
+            value = int(raw)
+        except ValueError as exc:
+            raise ApiError(400, "csv_numeric_invalid",
+                           f"Invalid numeric value in CSV row {idx}: {field} '{raw}' must be a whole number. / "
+                           f"قيمة رقمية غير صالحة في صف CSV رقم {idx}: العمود {field} لازم يكون رقم صحيح.") from exc
+        low, high = _PACK_LIMITS[field]
+        if not low <= value <= high:
+            raise ApiError(400, "csv_numeric_invalid",
+                           f"Value out of range in CSV row {idx}: {field} must be between {low} and {high}. / "
+                           f"قيمة خارج النطاق في صف CSV رقم {idx}: العمود {field} لازم يكون بين {low} و {high}.")
+        out.append(value)
+    return out[0], out[1]
 
 
 def _known_medicines(db: Session, rows: list[dict]) -> dict[str, Medicine]:
@@ -358,7 +508,8 @@ def _row_values(row: dict, idx: int, barcode: str, name_en: str, existing):
     return p_price, s_price, m_stock, lot
 
 
-def _new_medicine(row: dict, barcode: str, name_en: str, purchase_price: float, selling_price: float, min_stock: int) -> Medicine:
+def _new_medicine(row: dict, barcode: str, name_en: str, purchase_price: float, selling_price: float, min_stock: int,
+                  strips_per_box: int = 1, tablets_per_strip: int = 1) -> Medicine:
     """A medicine from one file row, with the same defaults the create form uses."""
     return Medicine(
         barcode=barcode,
@@ -374,6 +525,8 @@ def _new_medicine(row: dict, barcode: str, name_en: str, purchase_price: float, 
         purchase_price=purchase_price,
         selling_price=selling_price,
         min_stock=min_stock,
+        strips_per_box=strips_per_box,
+        tablets_per_strip=tablets_per_strip,
         requires_prescription=str(row.get("requires_prescription", "")).lower() in ("true", "1", "yes"),
         storage_requirements=(row.get("storage_requirements") or "Room temp (<25°C)").strip(),
     )
@@ -388,28 +541,17 @@ def _write_opening_stock(db: Session, lots: list, current_user: User) -> int:
         db.flush()  # the new medicines get their ids
         branch_id = current_user.branch_id or (db.query(Branch.id).order_by(Branch.id).scalar() or 1)
         for n, (med, qty, expiry, batch_no, _idx) in enumerate(lots, start=1):
-            number = batch_no or f"OPEN{clock.now().strftime('%y%m%d')}-{med.id}-{n}"
+            number = batch_no  # always the printed lot: _csv_stock_lot refuses a row without one (#1462)
             batch = (db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
                                                     MedicineBatch.batch_number == number, MedicineBatch.expiry_date == expiry,
                                                     MedicineBatch.status == "active").first())
-            if batch:
-                # add in SQL, not on the object: a sale committed between this transaction's read and its
-                # write would otherwise be overwritten with an absolute number
-                db.execute(
-                    update(MedicineBatch)
-                    .where(MedicineBatch.id == batch.id)
-                    .values(quantity=MedicineBatch.quantity + qty, initial_quantity=MedicineBatch.initial_quantity + qty)
-                )
-            else:
-                batch = MedicineBatch(
-                    medicine_id=med.id, branch_id=branch_id, batch_number=number, expiry_date=expiry, quantity=qty,
-                    initial_quantity=qty, purchase_price=med.purchase_price, selling_price=med.selling_price,
-                    status="expired" if expiry <= clock.today() else "active")
-                db.add(batch)
-                db.flush()
-            db.add(StockMovement(
-                medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="adjustment_in", **ledger_row(med, qty),
-                **movement_cost(med.purchase_price, med), reason="Opening stock from CSV import", user_id=current_user.id))
+            # one door for stock with no document behind it: the owner's limit, the movement and the review line
+            # live in increase_stock, not in this loop (#2298)
+            stock_increase.increase_stock(
+                db, user=current_user, medicine=med, branch_id=branch_id, quantity=qty, source="csv_import",
+                batch=batch, batch_number=number, expiry_date=expiry, reference_type="CSV_STOCK",
+                reason="Opening stock from CSV import",
+            )
             stock_units += qty
         log_audit(db, "OPENING_STOCK_IMPORTED", "medicine", details=f"CSV import: {stock_units} units in {len(lots)} batches.",
                   user=current_user, severity="warning")
@@ -417,8 +559,19 @@ def _write_opening_stock(db: Session, lots: list, current_user: User) -> int:
 
 
 def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, add_stock_to_existing: bool = False) -> dict:
-    rows = _read_import_csv(data)
+    rows, provided, ignored_headers = _read_import_csv(data)
     known = _known_medicines(db, rows)
+    # a file with no strip columns imports medicines that can only be sold by the box: the answer says so instead of
+    # returning a silent 200 that leaves the pharmacist with a dead strip field and no explanation
+    pack_warnings: list[dict] = []
+    if not set(_PACK_FIELDS) & set(provided):
+        pack_warnings.append({
+            "code": "strips_columns_missing",
+            "message": "The file has no strips_per_box / tablets_per_strip column, so every medicine imported from it "
+                       "can be sold by the box only. Add both columns and import again to sell by strip or tablet. / "
+                       "الملف مافيهوش عمود strips_per_box أو tablets_per_strip، فكل دواء مستورد منه هيتاع بالعلبة بس. "
+                       "ضيف العمودين واستورد تاني لو عايز تبيع بالشريط أو القرص.",
+        })
     seen_rows: dict[str, int] = {}
     created = 0
     updated = 0
@@ -440,6 +593,7 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
         name_en = _unsanitize_csv_cell(name_en)
         existing = known.get(barcode)
         p_price, s_price, m_stock, lot = _row_values(row, idx, barcode, name_en, existing)
+        strips, tablets = _pack_values(row, idx, existing)
 
         if existing:
             existing.name_en = name_en
@@ -454,7 +608,26 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
                 log_audit(db, "MEDICINE_PRICE_CHANGED", "medicine", str(existing.id),
                           f"{existing.name_en} (CSV import): " + "; ".join(changes), user=current_user, severity="warning")
             existing.purchase_price = p_price
-            existing.selling_price = s_price
+            # This path had no limit and wrote no price-history row at all: measured, a file moving 100.00 to 320.00
+            # left `medicine_price_history` empty and only an audit string behind (#1969 follow-up).
+            # A price file uploaded by the owner is its own approval: they chose the prices and can see them. A pharmacist
+            # uploading the same jump is refused (403) and the whole file fails - a silently skipped row in a
+            # money path is worse than a failed import, because the screen looks like it worked.
+            price_change_guard.apply(db, existing, D(s_price), approved=has_role(current_user, "admin"),
+                                     source="csv_import", user=current_user)
+            if (existing.strips_per_box, existing.tablets_per_strip) != (strips, tablets):
+                if _pack_locked_by_stock(db, existing.id):
+                    # the same rule the edit form applies (#1477): changing the pack under stock re-counts the shelf
+                    # in the new pack while the ledger keeps the old one, and the difference reads as shrinkage
+                    pack_warnings.append({
+                        "code": "pack_kept_with_stock",
+                        "row": idx,
+                        "message": f"Row {idx}: {existing.name_en} still holds stock, so its pack was left as it is. "
+                                   f"Clear the stock first, then set the pack. / السطر {idx}: {existing.name_en} لسه "
+                                   f"فيه رصيد، فمقاس العلبة اتساب زي ما هو. صرّف الرصيد الأول وبعدين غيّر المقاس.",
+                    })
+                else:
+                    existing.strips_per_box, existing.tablets_per_strip = strips, tablets
             if not existing.is_active:
                 existing.is_active = True  # a row in the import file means the medicine is sold again
                 reactivated += 1
@@ -467,7 +640,7 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
             elif lot:
                 stock_skipped += 1
         else:
-            new_med = _new_medicine(row, barcode, name_en, p_price, s_price, m_stock)
+            new_med = _new_medicine(row, barcode, name_en, p_price, s_price, m_stock, strips, tablets)
             db.add(new_med)
             if lot:
                 lots.append((new_med, *lot, idx))
@@ -475,7 +648,10 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
     stock_units = _write_opening_stock(db, lots, current_user)
     log_audit(db, "MEDICINES_IMPORTED", "medicine", details=f"CSV import: {created} created, {updated} updated, {reactivated} reactivated.", user=current_user)
     db.commit()
-    result = {"created": created, "updated": updated, "reactivated": reactivated}
+    result = {"created": created, "updated": updated, "reactivated": reactivated,
+              "columns_ignored": ignored_headers}
+    if pack_warnings:
+        result["warnings"] = pack_warnings
     if lots or stock_skipped:  # the answer keeps its old shape unless the file had opening-stock columns with quantities
         result.update({"stock_batches": len(lots), "stock_units": stock_units, "stock_skipped_existing": stock_skipped})
     return result
@@ -523,6 +699,13 @@ def create_medicine(db: Session, current_user: User, payload: MedicineCreate) ->
 def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCreate) -> dict:
     # Store barcodes as ASCII digits: scanners send ASCII, so an Arabic-Indic barcode would never scan.
     barcode = normalize_digits(payload.barcode).strip()
+    if payload.barcode_kind == "in_store":
+        # A pack with no printed barcode: the server generates one from the importer's own EAN-13 prefix-2 generator,
+        # never a random number shaped like a manufacturer's GTIN (#1737).
+        barcode = _in_store_barcode(db, payload, barcode)
+    elif not barcode:
+        raise ApiError(400, "medicine_barcode_required",
+                       "A printed barcode is required. Choose 'no barcode on the pack' to have one generated.")
     _check_create_payload(db, payload, barcode)
     med = _medicine_from_payload(payload, barcode)
     db.add(med)
@@ -535,6 +718,80 @@ def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCr
     return _with_price_warning(med, serialize_medicine(med))
 
 
+def _in_store_barcode(db: Session, payload: MedicineCreate, typed: str) -> str:
+    """The in-store code for a pack that carries none: deterministic from the product, unique in the catalogue.
+
+    A typed code wins: the pharmacist may have scanned the pack's own in-store sticker. Otherwise the seed is the same
+    product key the importer uses, so re-adding the same product gives the same code."""
+    if typed:
+        return typed
+    seed = product_key(payload.name_en, payload.name_ar, payload.strength, payload.dosage_form,
+                       payload.package_size, payload.manufacturer) or payload.name_en
+    attempt = 0
+    code = internal_barcode(seed, attempt)
+    while _barcode_taken(db, code):
+        attempt += 1
+        code = internal_barcode(seed, attempt)
+    return code
+
+
+def barcodes_failing_check_digit(db: Session) -> dict:
+    """Medicines whose barcode claims to be a GTIN but fails the GS1 check digit - a review, never a rewrite (#1737).
+
+    The old add-medicine form invented a barcode shaped like an Egyptian GTIN (622 prefix) without computing the check
+    digit, so these codes are almost certainly not on any pack. They are listed for the owner to resolve because a
+    wrong barcode may already be printed on a shelf label: rewriting it here would break the label and the recall trail.
+    A real printed GTIN always passes, so a code that fails is either mistyped or generated.
+    """
+    from app.modules.catalog.importing.normalize import gs1_check_digit
+
+    suspects = []
+    query = db.query(Medicine).filter(Medicine.barcode.isnot(None), Medicine.barcode_reviewed_at.is_(None))
+    for med in query.all():
+        code = (med.barcode or "").strip()
+        if not code.isdigit() or len(code) not in (8, 12, 13, 14):
+            continue  # not a GTIN shape: a supplier's own code, nothing to check
+        if gs1_check_digit(code[:-1]) == int(code[-1]):
+            continue
+        suspects.append({"id": med.id, "name_en": med.name_en, "name_ar": med.name_ar,
+                         "barcode": code, "barcode_kind": getattr(med, "barcode_kind", "printed"),
+                         "starts_with_egypt_prefix": code.startswith("622")})
+    return {"count": len(suspects), "medicines": suspects}
+
+
+def resolve_barcode_review(db: Session, current_user: User, medicine_id: int, action: str) -> dict:
+    """The owner's answer on one flagged barcode: keep the number, or replace it with a generated in-store one (#1737).
+
+    Neither path rewrites silently: "kept" records the decision and leaves the code exactly as it is (it may already be
+    on a shelf label), and "replaced" goes through the same in_store generation as the add form. Both are audited with
+    who and when, and the medicine drops out of the review list either way.
+    """
+    if action not in ("kept", "replaced"):
+        raise ApiError(400, "barcode_review_action_invalid", "Action must be 'kept' or 'replaced'.")
+    with WRITE_LOCK:
+        med = db.query(Medicine).filter(Medicine.id == medicine_id).with_for_update().first()
+        if not med:
+            raise ApiError(404, "medicine_not_found", "Medicine not found.")
+        before = med.barcode
+        if action == "replaced":
+            if getattr(med, "barcode_kind", "printed") == "in_store":
+                pass  # already an in-store code: nothing to regenerate, the decision is what is recorded
+            else:
+                payload = MedicineCreate(name_en=med.name_en, name_ar=med.name_ar, barcode="", barcode_kind="in_store",
+                                         purchase_price=med.purchase_price, selling_price=med.selling_price)
+                med.barcode = _in_store_barcode(db, payload, "")
+                med.barcode_kind = "in_store"
+        med.barcode_reviewed_at = clock.now()
+        med.barcode_review_action = action
+        log_audit(db, "MEDICINE_BARCODE_REVIEWED", "medicine", str(med.id),
+                  f"{action} {before}" + (f" -> {med.barcode}" if action == "replaced" else ""), user=current_user)
+        db.commit()
+        db.refresh(med)
+        return {"id": med.id, "barcode": med.barcode, "barcode_kind": getattr(med, "barcode_kind", "printed"),
+                "barcode_reviewed_at": med.barcode_reviewed_at.isoformat() if med.barcode_reviewed_at else None,
+                "barcode_review_action": med.barcode_review_action}
+
+
 def _check_create_payload(db: Session, payload: MedicineCreate, barcode: str) -> None:
     """Everything that can refuse the create before a row is written."""
     if _barcode_taken(db, barcode):
@@ -543,6 +800,10 @@ def _check_create_payload(db: Session, payload: MedicineCreate, barcode: str) ->
         raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
     if payload.initial_quantity > 0 and payload.branch_id and not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
         raise ApiError(404, "branch_not_found", "Branch not found.")
+    # Opening stock sits under a lot, and a lot number is the one printed on the pack. It is never
+    # generated here: a made-up number is not the lot a recall looks up (#1462).
+    if payload.initial_quantity > 0 and not (payload.batch_number or "").strip():
+        raise ApiError(400, "batch_number_required", "Batch number cannot be empty.")
 
 
 def _medicine_from_payload(payload: MedicineCreate, barcode: str) -> Medicine:
@@ -553,13 +814,14 @@ def _medicine_from_payload(payload: MedicineCreate, barcode: str) -> Medicine:
         brand_name=strip_invisible(payload.brand_name).strip(),
         active_ingredient=payload.active_ingredient.strip(),
         barcode=barcode,
+        barcode_kind=payload.barcode_kind,
         category=payload.category.strip(),
         manufacturer=payload.manufacturer.strip(),
         dosage_form=payload.dosage_form.strip(),
         strength=payload.strength.strip(),
         package_size=payload.package_size.strip(),
-        purchase_price=money_float(D(payload.purchase_price)),
-        selling_price=money_float(D(payload.selling_price)),
+        purchase_price=money_for_column(Medicine.purchase_price, D(payload.purchase_price)),
+        selling_price=money_for_column(Medicine.selling_price, D(payload.selling_price)),
         min_stock=payload.min_stock,
         storage_requirements=payload.storage_requirements.strip(),
         image_url=payload.image_url.strip(),
@@ -581,7 +843,7 @@ def _add_initial_batch(db: Session, med: Medicine, payload: MedicineCreate, curr
     batch = MedicineBatch(
         medicine_id=med.id,
         branch_id=branch_id,
-        batch_number=payload.batch_number or f"B{clock.now().strftime('%y%m%d')}-{med.id}",
+        batch_number=payload.batch_number.strip(),
         manufacture_date=payload.manufacture_date or clock.today(),
         expiry_date=expiry,
         quantity=payload.initial_quantity,
@@ -624,6 +886,13 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
             raise ApiError(412, "medicine_changed_elsewhere", PRECONDITION_DETAIL)
 
         update_data = payload.model_dump(exclude_unset=True)
+        # The approval switch is part of the request, not a column: it never reaches the row.
+        approved_price_move = bool(update_data.pop("allow_large_price_change", False))
+        if approved_price_move and not has_role(current_user, "admin"):
+            # A switch any caller can flip is not an approval: past the limit, the owner is the one who says yes.
+            raise ApiError(403, "price_change_needs_owner",
+                           "Only the owner can approve a selling-price change past the limit.",
+                           detail_ar="تعديل سعر البيع فوق الحد المسموح محتاج موافقة صاحب الصيدلية، مش من الكاشير.")
         if "barcode" in update_data:
             update_data["barcode"] = normalize_digits(update_data["barcode"]).strip()
             if _barcode_taken(db, update_data["barcode"], exclude_id=medicine_id):
@@ -631,23 +900,51 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
         for key in ("name_ar", "brand_name"):
             if isinstance(update_data.get(key), str):
                 update_data[key] = strip_invisible(update_data[key]).strip()
-        price_changes = [
-            f"{field}: {getattr(med, field, None)} -> {update_data[field]}"
-            for field in ("selling_price", "purchase_price")
-            if field in update_data and D(getattr(med, field, None)) != money_round(D(update_data[field]))
-        ]
+        # One limit on a selling-price move, the same number the catalogue import reads (#1969, #1973): past it the
+        # edit is refused unless the request carries the explicit approval, and the percentage it moved is written
+        # into the review line below either way.
+        price_limit = price_change_guard.limit_pct(get_settings_dict(db))
+        price_move_pct = None
+        # apply moves the price, so the review line below reads the old one from here rather than from the row it has
+        # already changed - otherwise the line would say the price never moved and the audit would stay silent.
+        old_selling_snapshot = D(med.selling_price)
+        if "selling_price" in update_data:
+            # The form is one writer among several: it moves the price through the one entry point, which measures the
+            # move, raises the refusal and records the history row itself (#1969 follow-up).
+            price_row = price_change_guard.apply(
+                db, med, money_round(D(update_data["selling_price"])), approved=approved_price_move,
+                source="form", user=current_user, effective_date=clock.today(), rule="manual")
+            # apply hands back the history row it wrote, so the review line measures the move it recorded
+            price_move_pct = (price_change_guard.change_pct(price_row.old_value, price_row.new_value)
+                              if price_row is not None else None)
+        price_changes = []
+        for field in ("selling_price", "purchase_price"):
+            if field not in update_data:
+                continue
+            old_value = old_selling_snapshot if field == "selling_price" else D(getattr(med, field, None))
+            new_value = money_round(D(update_data[field]))
+            if old_value == new_value:
+                continue
+            # both sides at the price columns' own four decimals: a price that arrives as a JSON number 75.0 must
+            # read 75.0000 beside the 68.0000 the row already holds, or the review line hides the move it records
+            line = (f"{field}: {D(old_value).quantize(PRICE_PLACES, ROUND_HALF_UP)}"
+                    f" -> {D(new_value).quantize(PRICE_PLACES, ROUND_HALF_UP)}")
+            if field == "selling_price":
+                if price_move_pct is None:
+                    line += " (no old price to measure a change from)"
+                else:
+                    line += f" ({price_move_pct:+.1f}%)"
+                if approved_price_move and (price_move_pct is None or abs(price_move_pct) > price_limit):
+                    line += f" [approved above the {price_limit.normalize():f}% limit]"
+            price_changes.append(line)
         class_change = None
         class_before = (med.controlled_class or "").strip()
         if "controlled_class" in update_data and class_before != (update_data["controlled_class"] or "").strip():
             class_change = f"{med.controlled_class or 'none'} -> {update_data['controlled_class'] or 'none'}"
-        old_selling = D(med.selling_price)
         for key, value in update_data.items():
+            if key == "selling_price":
+                continue  # apply already moved it, and recorded the move
             setattr(med, key, money_float(D(value)) if key in ("purchase_price", "selling_price") else value)
-        if "selling_price" in update_data and old_selling != money_round(D(update_data["selling_price"])):
-            # the price history on the medicine form lists every selling-price change, not only the ones an import made
-            db.add(MedicinePriceHistory(
-                medicine_id=med.id, field="selling_price", old_value=money_float(old_selling), new_value=med.selling_price,
-                rule="manual", run_id=None, effective_date=clock.today(), user_id=current_user.id))
         if price_changes:
             log_audit(
                 db, "MEDICINE_PRICE_CHANGED", "medicine", str(med.id),
@@ -689,6 +986,125 @@ def add_medicine_batch(db: Session, current_user: User, payload: BatchCreate) ->
         return _add_medicine_batch_locked(db, current_user, payload)
 
 
+def correct_batch_expiry(db: Session, current_user: User, batch_id: int, payload: BatchExpiryCorrect) -> dict:
+    """Fix a batch's expiry date - and its selling price, through the price guard.
+
+    A batch price is what the till charges under `pricing_policy=batch_price`, so it is a selling price like the
+    medicine's default one. It used to be accepted by this endpoint and silently dropped (#2385).
+
+    A wrong expiry is the one field that decides whether stock may be sold, and until now it was permanent: the
+    batch could not be edited at all, so a typo meant either selling expired stock or writing off good stock. The
+    correction may move the date either way - a box found on the shelf that is already expired is the discovery,
+    not the error - and it is audited as a warning with both dates, because it changes what the shop may sell.
+    """
+    with advisory_write_lock(db, MEDICINES_WRITE_LOCK_KEY):
+        return _correct_batch_expiry_locked(db, current_user, batch_id, payload)
+
+
+def _lot_date_taken(batch_number: str, expiry, *, adding: bool = False) -> str:
+    """The refusal when two rows of one lot would carry the same expiry date (#1906).
+
+    The sentence this replaces - "Batch 'X' already exists for this medicine at this branch" - was true of the row
+    the user was editing, named neither field in conflict, and told them nothing to do. It also made the correction
+    path circular: it used to advise adding the lot again with the corrected date, and this same sentence refused
+    that add. Both refusals now name the date that is taken and the way out.
+    """
+    day = expiry.strftime("%d/%m/%Y")
+    if adding:
+        return (f"Batch '{batch_number}' with expiry {day} already exists for this medicine at this branch. "
+                f"Add the stock to that batch, or use the expiry date printed on the box.")
+    return (f"Lot '{batch_number}' already has a batch in this branch expiring on {day}. "
+            f"Choose a different expiry date for this batch, or correct that one instead.")
+
+
+def _refuse_taken_lot_date(db: Session, batch: MedicineBatch, expiry) -> None:
+    """Refuse a correction onto a date another active row of the same lot already carries, naming the date.
+
+    The partial unique index is the authority; this reads the row it would collide with so the refusal can say
+    which date is taken instead of "the batch exists" to a user who is editing that batch.
+    """
+    clash = db.query(MedicineBatch).filter(
+        MedicineBatch.id != batch.id,
+        MedicineBatch.medicine_id == batch.medicine_id,
+        MedicineBatch.branch_id == batch.branch_id,
+        func.lower(MedicineBatch.batch_number) == batch.batch_number.lower(),
+        MedicineBatch.expiry_date == expiry,
+        MedicineBatch.status == "active",
+    ).first()
+    if clash:
+        raise ApiError(400, "batch_duplicate", _lot_date_taken(clash.batch_number, expiry))
+
+
+def _correct_batch_expiry_locked(db: Session, current_user: User, batch_id: int, payload: BatchExpiryCorrect) -> dict:
+    batch = db.query(MedicineBatch).filter(MedicineBatch.id == batch_id).first()
+    if not batch:
+        raise ApiError(404, "batch_not_found", "Batch not found.")
+    if batch.status in ("disposed", "returned", "recalled"):
+        # the stock is off the shelf or quarantined: its dates are history, and a later sale cannot read them
+        raise ApiError(400, "batch_not_editable", "This batch is disposed, returned or under recall; its expiry cannot be changed.")
+    # A wrong expiry on the shelf is a safety problem, not a bookkeeping one: it can make an expired box look
+    # sellable, and it hides a good box from the FEFO order. The correction is therefore allowed even when units
+    # have left the lot - the alternative the refusal used to name (write the lot off and re-add it) threw the
+    # remaining good stock away as an expense and erased the profit on what had already been sold (#1790). What
+    # still refuses is a date another row of the same lot already carries, which the index enforces below.
+    manufacture = payload.manufacture_date if payload.manufacture_date is not None else batch.manufacture_date
+    if manufacture and payload.expiry_date <= manufacture:
+        raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
+    previous = batch.expiry_date
+    changed = previous != payload.expiry_date or (payload.manufacture_date is not None and payload.manufacture_date != batch.manufacture_date)
+    price_row = None
+    if payload.selling_price is not None:
+        # measured from the lot's own price: this is a move on a price that already exists, not a new lot entering
+        price_row = price_change_guard.apply_to_batch(
+            db, batch, money_round(D(payload.selling_price)), approved=payload.approve_price_change,
+            source="batch", user=current_user, effective_date=clock.today(), rule="manual")
+        if price_row is not None:
+            log_audit(
+                db, "BATCH_PRICE_CORRECTED", "batch", str(batch.id),
+                f"Batch {batch.batch_number}: selling price {price_row.old_value} -> {price_row.new_value}",
+                user=current_user, severity="warning",
+            )
+    if changed:
+        number = batch.batch_number
+        _refuse_taken_lot_date(db, batch, payload.expiry_date)
+        batch.expiry_date = payload.expiry_date
+        if payload.manufacture_date is not None:
+            batch.manufacture_date = payload.manufacture_date
+        today = clock.today()
+        if batch.status == "active" and batch.expiry_date <= today:
+            batch.status = "expired"
+        elif batch.status == "expired" and batch.expiry_date > today:
+            batch.status = "active"
+        log_audit(
+            db, "BATCH_EXPIRY_CORRECTED", "batch", str(batch.id),
+            f"Batch {batch.batch_number}: expiry {previous} -> {batch.expiry_date}",
+            user=current_user, severity="warning",
+        )
+    if changed or price_row is not None:
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            # the check above normally names the row this collides with; this is the race losing its backstop, and
+            # the date to report is the one the user asked for either way
+            raise ApiError(400, "batch_duplicate", _lot_date_taken(batch.batch_number, payload.expiry_date))
+        db.refresh(batch)
+    return {
+        "id": batch.id,
+        "medicine_id": batch.medicine_id,
+        "branch_id": batch.branch_id,
+        "batch_number": batch.batch_number,
+        "manufacture_date": batch.manufacture_date.isoformat() if batch.manufacture_date else None,
+        "expiry_date": batch.expiry_date.isoformat(),
+        "previous_expiry_date": previous.isoformat(),
+        "status": batch.status,
+        "changed": changed,
+        # the price moved even when the expiry did not: a caller that sent both gets both answers
+        "price_changed": price_row is not None,
+        "selling_price": None if batch.selling_price is None else float(batch.selling_price),
+    }
+
+
 def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCreate) -> dict:
     med = db.query(Medicine).filter(Medicine.id == payload.medicine_id).first()
     if not med:
@@ -697,6 +1113,12 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
         raise ApiError(400, "medicine_inactive", "This medicine is inactive. Reactivate it before adding a batch.")
     if payload.manufacture_date and payload.expiry_date <= payload.manufacture_date:
         raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
+    # The purchase path already refuses expired stock (batch_expired), and a batch added here is day-to-day stock
+    # entry, not a migration: accepting it would put unsellable boxes on the shelf with a 200 and no warning. The
+    # catalogue import keeps its own rule (past expiry stored as expired, with a warning) because that path moves an
+    # existing shop in, and the correction route below is how a wrong date gets fixed afterwards.
+    if payload.expiry_date <= clock.today():
+        raise ApiError(400, "batch_expired", "Cannot add an already-expired medicine batch.")
     if not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
         raise ApiError(404, "branch_not_found", "Branch not found.")
     if payload.supplier_id is not None and not db.query(Supplier.id).filter(Supplier.id == payload.supplier_id).first():
@@ -704,13 +1126,21 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
     from app.modules.inventory.recall_service import is_recalled
     if is_recalled(db, payload.medicine_id, payload.batch_number):  # same rule as receiving a purchase
         raise ApiError(400, "batch_recalled", f"Lot {payload.batch_number} is under an open recall and cannot be added.")
+    # the same conditions as uq_batch_active_number: the number AND the expiry. A corrected expiry for the same
+    # printed number is a different lot row on purpose (that is how a supplier's corrected date is taken in), so the
+    # guard must not refuse what the index allows (#1790).
     if db.query(MedicineBatch.id).filter(
         MedicineBatch.medicine_id == payload.medicine_id,
         MedicineBatch.branch_id == payload.branch_id,
         func.lower(MedicineBatch.batch_number) == payload.batch_number.lower(),  # 'zz1' is the lot 'ZZ1' (recalls match the same way)
+        MedicineBatch.expiry_date == payload.expiry_date,
         MedicineBatch.status == "active",
     ).first():
-        raise ApiError(400, "batch_duplicate", f"Batch '{payload.batch_number}' already exists for this medicine at this branch.")
+        raise ApiError(400, "batch_duplicate", _lot_date_taken(payload.batch_number, payload.expiry_date, adding=True))
+
+    # A new lot is stock appearing with no document behind it, exactly like the manual screen: it answers the same
+    # owner limit, measured on the medicine's whole shelf, before anything is written (#2298).
+    verdict = stock_increase.refuse_over_shelf(db, current_user, med, payload.branch_id, payload.quantity)
 
     batch = MedicineBatch(
         medicine_id=payload.medicine_id,
@@ -721,18 +1151,29 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
         expiry_date=payload.expiry_date,
         quantity=payload.quantity,
         initial_quantity=payload.quantity,
-        purchase_price=money_float(D(payload.purchase_price)),
-        selling_price=money_float(D(payload.selling_price)) if payload.selling_price is not None else med.selling_price,
-        status="expired" if payload.expiry_date <= clock.today() else "active",
+        purchase_price=money_for_column(MedicineBatch.purchase_price, D(payload.purchase_price)),
+        # the lot enters at the medicine's price; a price in the payload moves it through the guard just below, so a
+        # lot cannot arrive carrying a price the limit never saw (#2385)
+        selling_price=med.selling_price,
+        status="active",  # an expired batch cannot reach this line: refused above
     )
     db.add(batch)
     db.flush()
+    stock_increase.review_line(db, current_user, batch, verdict, "batch_create")
+    if payload.selling_price is not None:
+        price_change_guard.apply_to_batch(
+            db, batch, money_round(D(payload.selling_price)), approved=payload.approve_price_change,
+            source="batch", user=current_user, reference=med.selling_price,
+            effective_date=clock.today(), rule="manual")
     db.add(
         StockMovement(
             medicine_id=med.id,
             batch_id=batch.id,
             branch_id=payload.branch_id,
             movement_type="purchase",
+            # a batch typed onto the shelf has no purchase order behind it: the reference says which path it came
+            # from, and the ledger books it as a stock adjustment instead of waiting for a receipt that never comes
+            reference_type="BATCH",
             **ledger_row(med, payload.quantity),
             **movement_cost(batch.purchase_price, med),
             reason=f"New batch {batch.batch_number} added",
@@ -744,7 +1185,7 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise ApiError(400, "batch_duplicate", f"Batch '{payload.batch_number}' already exists for this medicine at this branch.") from exc
+        raise ApiError(400, "batch_duplicate", _lot_date_taken(payload.batch_number, payload.expiry_date, adding=True)) from exc
     return {"id": batch.id, "batch_number": batch.batch_number, "quantity": batch.quantity}
 
 

@@ -107,9 +107,14 @@ class MedicinesCsvImportTests(unittest.TestCase):
     def test_valid_import_creates_then_updates_with_arabic(self):
         r = self.imp(HD + "AR1,Panadol,باراسيتامول,5,8\nAR2,Brufen,بروفين,6,9\n")
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json(), {"created": 2, "updated": 0, "reactivated": 0})
+        body = r.json()
+        self.assertEqual((body["created"], body["updated"], body["reactivated"]), (2, 0, 0))
+        # this file has no strip columns, so the answer says those medicines can be sold by the box only; it used to
+        # be a bare 200 that left the strip and tablet fields dead on every line of the catalogue
+        self.assertEqual([w["code"] for w in body.get("warnings", [])], ["strips_columns_missing"])
         r = self.imp(HD + "AR1,Panadol 2,باراسيتامول جديد,5,10\n")
-        self.assertEqual(r.json(), {"created": 0, "updated": 1, "reactivated": 0})
+        body = r.json()
+        self.assertEqual((body["created"], body["updated"], body["reactivated"]), (0, 1, 0))
         db = SessionLocal()
         try:
             m = db.query(Medicine).filter(Medicine.barcode == "AR1").one()

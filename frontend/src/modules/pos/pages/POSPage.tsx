@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   ScanBarcode,
   RotateCcw,
@@ -11,8 +12,11 @@ import {
   AlertTriangle,
   ClipboardList,
 } from 'lucide-react';
-import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
+import { apiRequest } from '@/shared/api/api';
+import { loadCatalogue } from '@/shared/api/catalogue';
+import { IdempotencyBanner, refusalOf, IdempotencyRefusalKind } from '@/shared/ui/IdempotencyBanner';
 import { qrToDataURL } from '@/shared/lib/qrCode';
+import ReceiptEtaNotice, { etaNoticeText } from '../components/ReceiptEtaNotice';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatEGP, formatNum, formatPct } from '@/shared/i18n/i18n';
 import { matchesSearch, normalizeSearch } from '@/shared/lib/searchText';
@@ -23,12 +27,80 @@ import { ReturnInvoice } from '@/modules/pos/components/ReturnInvoice';
 import { ReturnApprovals } from '@/modules/pos/components/ReturnApprovals';
 import { POSSalesHistoryTable } from '@/modules/pos/components/POSSalesHistoryTable';
 import { POSReturnModal } from '@/modules/pos/components/POSReturnModal';
+import { VersionMismatchBanner } from '@/modules/pos/components/VersionMismatchBanner';
+import { UnconfirmedSaleBanner } from '@/modules/pos/components/UnconfirmedSaleBanner';
 import { ReturnVoucherModal, ReturnVoucherData } from '@/modules/pos/components/ReturnVoucherModal';
 import { POSSearchDialog } from '@/modules/pos/components/POSSearchDialog';
 import { POSCartTable, CartLine } from '@/modules/pos/components/POSCartTable';
 import { lineSignature, quoteFor, quoteLine, LineQuote } from '@/modules/pos/lib/lineQuote';
 import { POSInsurancePicker, estimateShare, useEligiblePolicies } from '@/modules/pos/components/POSInsurancePicker';
-import { POSTotalsPanel, Pay } from '@/modules/pos/components/POSTotalsPanel';
+import { isCompactViewport } from '@/modules/pos/lib/compact';
+import { ScanBurst, resolveScan } from '@/modules/pos/lib/scanIntake';
+import { getDesktopBridge } from '@/shared/lib/desktop';
+import { effectiveViewport } from '@/shared/lib/zoom';
+import { useZoom } from '@/shared/hooks/useZoom';
+import { POSTotalsCards, POSTenderBar, Pay } from '@/modules/pos/components/POSTotalsPanel';
+
+/** #2535: the register goes compact when the window cannot hold the full stack. The thresholds live in
+ * `pos/lib/compact.ts`; this hook feeds them the room the page really has, which shrinks when the app is zoomed in
+ * (#2693): a 1366x768 window at 150% is a 911x512 CSS-pixel register. */
+const COMPACT_QUERY = '(max-height: 899px), (max-width: 1399px) and (max-height: 949px)';
+/** #2696: below this width the invoice grid's columns do not fit and the list scrolls sideways, so the lines become
+ *  cards. Measured at 1024: the grid needs 741px in a 696px list; the cards need 696 and no scrolling. */
+const NARROW_TILL_QUERY = '(max-width: 1100px)';
+function useNarrowTill(): boolean {
+  const [narrow, setNarrow] = React.useState(false);
+  React.useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const q = window.matchMedia(NARROW_TILL_QUERY);
+    const sync = () => setNarrow(q.matches);
+    sync();
+    q.addEventListener('change', sync);
+    return () => q.removeEventListener('change', sync);
+  }, []);
+  return narrow;
+}
+function useCompactRegister(): boolean {
+  const zoom = useZoom();
+  const [compact, setCompact] = React.useState(false);
+  React.useEffect(() => {
+    // jsdom and older engines have no matchMedia: the register then stays in its full layout, never broken
+    if (typeof window.matchMedia !== 'function') return;
+    const q = window.matchMedia(COMPACT_QUERY);
+    const sync = () => {
+      // the query answers for the window as it is; the zoom shrinks the room without moving the query, so the zoomed
+      // size is measured too. At 100% the query alone decides, exactly as before.
+      const room = effectiveViewport(window.innerWidth, window.innerHeight, zoom);
+      setCompact(q.matches || (zoom > 100 && isCompactViewport(room.width, room.height)));
+    };
+    sync();
+    q.addEventListener('change', sync);
+    window.addEventListener('resize', sync);
+    return () => {
+      q.removeEventListener('change', sync);
+      window.removeEventListener('resize', sync);
+    };
+  }, [zoom]);
+  return compact;
+}
+
+/** #2535 (second pass): under 1100px of window width the invoice header row wraps to two lines, and the wrap is
+ * what pushes the totals block out of the scroll area at 1024x768. The customer search and the phone stay out
+ * (they are the two the cashier types into); the customer name and the notes fold behind a "details" disclosure
+ * that shows a count when something is typed into it. A name that came from picking a customer is never folded. */
+const NARROW_HEADER_QUERY = '(max-width: 1099px)';
+function useNarrowHeader(): boolean {
+  const [narrow, setNarrow] = React.useState(false);
+  React.useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const q = window.matchMedia(NARROW_HEADER_QUERY);
+    const sync = () => setNarrow(q.matches);
+    sync();
+    q.addEventListener('change', sync);
+    return () => q.removeEventListener('change', sync);
+  }, []);
+  return narrow;
+}
 import { POSControlledCapture, controlledMeds, rxComplete, rxPayload, type RxCapture } from '@/modules/pos/components/POSControlledCapture';
 import { legsPayload, legsTotal, largestLegMethod, type PayLeg } from '@/modules/pos/components/POSSplitPayments';
 import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
@@ -38,14 +110,15 @@ import { HeldInvoicesPanel, HeldInvoiceRow } from '@/modules/pos/components/Held
 import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
 import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
 import {
+  clampPartCounts,
   computeTotals,
-  lineCount,
   lineGross,
   lineTabs,
   poolTablets,
   saleBlocked,
   splitLineDiscount,
   stripsOk,
+  tabsPerBox,
   unitSize,
 } from '@/modules/pos/lib/posMath';
 
@@ -78,6 +151,16 @@ const newSalt = () => {
  * refused for an old one. The salt is kept in the draft and rotated after a sale, so a basket rung again after a
  * completed sale is a new sale.
  */
+type Part = 'boxes' | 'strips' | 'tabs';
+
+/** A sale whose answer never arrived: the exact request that may already be on the server.
+ *
+ * The till cannot tell "the request never left" from "it was saved and the answer was lost", so it keeps the request
+ * itself - the body and the Idempotency-Key that went with it - and asks the cashier one question. Editing the cart
+ * and sending again is the only path that turns one sale into two, because a changed basket is a new key; that is why
+ * the register is frozen while this is set. It is written into the draft, so a reload does not lose it. */
+type UnconfirmedSale = { key: string; body: any; at: number; total: number; lines: number; tabId: string };
+
 export const basketKey = (salt: string, body: unknown): string => {
   const text = JSON.stringify(body);
   let h = 0x811c9dc5;
@@ -102,6 +185,10 @@ export const discountCapFor = (role?: string | null): number => {
 type HeldNotice = { code: string; message_ar: string; message_en: string; blocking?: boolean; old_coverage_pct?: number; new_coverage_pct?: number; old_customer_share?: number; customer_share?: number };
 
 export const POSPage: React.FC = () => {
+  const compactRegister = useCompactRegister();
+  const narrowTill = useNarrowTill();
+  const zoom = useZoom();
+  const narrowHeader = useNarrowHeader();
   const {
     user,
     lang,
@@ -126,6 +213,11 @@ export const POSPage: React.FC = () => {
   const activeBranchId = selectedBranchId || user?.branch_id || branches[0]?.id || 1;
   const [tab, setTab] = useState<'register' | 'history' | 'return'>('register');
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
+  // The item list is what makes a scan find its product, so the screen says plainly when it is still coming.
+  const [catalogueLoading, setCatalogueLoading] = useState(false);
+  // Customers and the day's invoices are not needed to sell to a walk-in customer, so they arrive after the till
+  // is already usable and the screen says so instead of holding the register back for them.
+  const [backgroundLoading, setBackgroundLoading] = useState(false);
   const [customers, setCustomers] = useState<any[]>([]);
   const [recentCusts, setRecentCusts] = useState<any[]>([]);
   const [salesHistory, setSalesHistory] = useState<SaleRecord[]>([]);
@@ -152,6 +244,8 @@ export const POSPage: React.FC = () => {
   // customers the server found for the typed term: the till only loads the first 1000 at start-up
   const [custRemote, setCustRemote] = useState<any[]>([]);
   const [custOpen, setCustOpen] = useState(false);
+  // #2535: the folded part of the invoice header (customer name + notes), only reachable under 1100px
+  const [headerDetailsOpen, setHeaderDetailsOpen] = useState(false);
   const [custHi, setCustHi] = useState(0);
   const custRef = useRef<HTMLInputElement>(null);
   const [shop, setShop] = useState<Record<string, string>>({});
@@ -171,9 +265,23 @@ export const POSPage: React.FC = () => {
   // prescription details for controlled medicines, by medicine id. Kept in memory only: never written to the saved draft.
   const [rx, setRx] = useState<Record<number, RxCapture>>({});
   const [submitting, setSubmitting] = useState(false);
+  // A sale that failed because the server could not be reached stays on the screen until the cashier answers it:
+  // a toast is gone in three seconds, and this is the message of the day that must not be missed.
+  const [saleFailure, setSaleFailure] = useState<string | null>(null);
+  // An unsettled answer about this sale: the first call is still running, the key already belongs to a recorded
+  // invoice, or nobody knows whether it was saved. It stays on screen beside the button, because pressing that
+  // button again is the wrong move in two of the three states.
+  const [idemRefusal, setIdemRefusal] = useState<{ kind: IdempotencyRefusalKind; message: string } | null>(null);
+  // A sale whose answer never arrived (see UnconfirmedSale): the cart is frozen and the cashier answers whether it
+  // was recorded. Kept in the draft, so a reload does not hand the till back an editable cart that may be a sale.
+  const [unconfirmed, setUnconfirmed] = useState<UnconfirmedSale | null>(
+    boot.unconfirmed && typeof boot.unconfirmed === 'object' && typeof boot.unconfirmed.key === 'string' ? boot.unconfirmed : null);
+  const [resolvingUnconfirmed, setResolvingUnconfirmed] = useState(false);
   // The salt the basket keys are built from, kept in the draft so a reload replays the basket it restores
   const [checkoutSalt, setCheckoutSalt] = useState<string>(() => String(boot.checkoutSalt || newSalt()));
   const [receiptSale, setReceiptSale] = useState<SaleRecord | null>(null);
+  // true when the receipt was opened from the history: a copy, which never opens the cash drawer (#1700)
+  const [receiptReprint, setReceiptReprint] = useState(false);
   const [returnSale, setReturnSale] = useState<SaleRecord | null>(null);
   const [savedReturn, setSavedReturn] = useState<ReturnVoucherData | null>(null);
   const [currentShift, setCurrentShift] = useState<{ shift?: any } | null | undefined>(undefined);
@@ -228,6 +336,11 @@ export const POSPage: React.FC = () => {
   const [shortageOpen, setShortageOpen] = useState(false);
   const [shortageSeed, setShortageSeed] = useState<{ itemName?: string; medicineId?: number | null }>({});
   const [receiptQrDataUrl, setReceiptQrDataUrl] = useState('');
+  // The slip says what the e-invoice is doing, not just whether a QR could be drawn (#1780): the state comes from
+  // the same endpoint that decides the QR, so screen and paper cannot disagree.
+  const [receiptEta, setReceiptEta] = useState<{ state: string; detail: string; etaStatus: string } | undefined>();
+  // the receipt's UUID, printed on the slip whenever the outbox holds a row (it is how ETA finds the sale)
+  const [receiptEtaUuid, setReceiptEtaUuid] = useState('');
   const snapshot = () => ({ cart, customerId, invoiceDiscount, notes, walkName, walkPhone, addr, orderType, driverId, redeemPoints, paymentMethod, amountPaid, legs, collectAtDoor });
   // Draft tabs and snapshots restore the medicine object from when the line was added. Prices and
   // stock move on (another till, an owner edit): swap in the latest snapshot so the screen shows
@@ -238,7 +351,9 @@ export const POSPage: React.FC = () => {
       const fresh = medicines.find((m) => m.id === l.medicine.id);
       if (!fresh || fresh === l.medicine) return l;
       if (Number(fresh.selling_price) !== Number(l.medicine.selling_price)) moved = true;
-      return { ...l, medicine: fresh };
+      const swapped = { ...l, medicine: fresh } as CartLine;
+      // the shelf that came with the fresh object is the one the quantity has to meet (#2577)
+      return l.asked ? clampPart(swapped, l.asked.part, l.asked.value).line : swapped;
     });
     return { lines: out, moved };
   };
@@ -252,10 +367,13 @@ export const POSPage: React.FC = () => {
   const liveTabs = tabs.map((x) => (x.id === activeTab ? { ...x, snap: snapshot() } : x));
   useEffect(() => {
     try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ tabs: liveTabs, activeTab, checkoutSalt }));
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ tabs: liveTabs, activeTab, checkoutSalt, unconfirmed }));
     } catch { /* storage full or blocked: drafts just stay in memory */ }
   }); // runs after every change, cheap
   const newTab = () => {
+    // the cart under an unconfirmed sale is evidence: a fresh invoice here would leave it out of sight while the
+    // question is still open
+    if (unconfirmed) { notify(L('جاوب على سؤال المحاولة اللي فاتت الأول.', 'Answer the open question about the earlier attempt first.'), 'error'); return; }
     const id = `t${Date.now()}`;
     setTabs([...liveTabs, { id, snap: null }]);
     setActiveTab(id);
@@ -270,7 +388,10 @@ export const POSPage: React.FC = () => {
     setActiveTab(id);
     applySnap(target.snap);
   };
-  const closeTab = (id: string) => {
+  // `force` is for the two paths that have just answered the unconfirmed-sale question: they clear the marker and
+  // then close the invoice in the same tick, before the cleared state has been rendered back to them.
+  const closeTab = (id: string, force = false) => {
+    if (unconfirmed && !force) { notify(L('مش هينفع نقفل الفاتورة دي قبل ما نعرف إذا كانت اتسجلت.', 'This invoice cannot be closed until we know whether it was recorded.'), 'error'); return; }
     if (liveTabs.length <= 1) { applySnap(null); setTabs([{ id: liveTabs[0].id, snap: null }]); return; }
     const idx = liveTabs.findIndex((x) => x.id === id);
     const rest = liveTabs.filter((x) => x.id !== id);
@@ -282,13 +403,62 @@ export const POSPage: React.FC = () => {
     }
   };
   // tablets of each medicine already taken by the OTHER open invoices (no overselling across tabs)
-  const reservedElsewhere = (medId: number) =>
-    tabs.filter((x) => x.id !== activeTab).reduce((sum, x) => sum + ((x.snap?.cart || []) as CartLine[]).filter((l) => l.medicine.id === medId).reduce((a, l) => a + lineTabs(l), 0), 0);
+  const holdElsewhere = (medId: number) =>
+    tabs.filter((x) => x.id !== activeTab).reduce(
+      (acc, x) => {
+        const held = ((x.snap?.cart || []) as CartLine[]).filter((l) => l.medicine.id === medId).reduce((a, l) => a + lineTabs(l), 0);
+        return held > 0 ? { tabs: acc.tabs + 1, tablets: acc.tablets + held } : acc;
+      },
+      { tabs: 0, tablets: 0 },
+    );
+  const reservedElsewhere = (medId: number) => holdElsewhere(medId).tablets;
   const poolFor = (m: MedicineItem) => Math.max(0, poolTablets(m) - reservedElsewhere(m.id));
-  // refresh stock numbers of restored lines once the medicine list is loaded
+  // #2538: a quantity this tab cannot take is cut down to what it can sell, and the cashier is told in words which
+  // ceiling did the cutting: the shelf, or another open tab holding the rest of it.
+  const shortStockWords = (m: MedicineItem, allowedTablets: number) => {
+    const hold = holdElsewhere(m.id);
+    const perBox = unitSize(m, 'box');
+    const canTake = Math.max(0, Math.floor(allowedTablets / perBox));
+    if (hold.tablets <= 0) return L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock');
+    const heldBoxes = Math.floor(hold.tablets / perBox);
+    return canTake > 0
+      ? L(
+          `محجوز في تبويب تاني: ${N(heldBoxes)} علبة في ${N(hold.tabs)} تبويب. التبويب ده يقدر ياخد ${N(canTake)} علبة بس.`,
+          `Held in another tab: ${N(heldBoxes)} box(es) in ${N(hold.tabs)} tab(s). This tab can take ${N(canTake)} box(es) only.`,
+        )
+      : L(
+          `محجوز في تبويب تاني: ${N(heldBoxes)} علبة في ${N(hold.tabs)} تبويب، ومفيش حاجة فاضية للتبويب ده.`,
+          `Held in another tab: ${N(heldBoxes)} box(es) in ${N(hold.tabs)} tab(s). Nothing is left for this tab.`,
+        );
+  };
+  const overStock = (l: CartLine) => lineTabs(l) > poolFor(l.medicine);
+
+  // The shelf can move under an open cart: a branch switch after the login answers, a re-login, the reload after a
+  // price refusal. The line's medicine object is swapped for the fresh one, and the quantity the cashier typed has to
+  // meet the new shelf instead of the one it was clamped against - otherwise a line clamped to zero stays at zero
+  // while the row shows stock, and the till refuses a sale it is displaying (#2577).
+  // Per-line ceilings and the shelf clamp live in posMath (#2683): the column the cashier typed in wins, and the
+  // smaller units on the line give way to it before the typed column is cut.
+  const clampPart = (l: CartLine, part: Part, raw: number) => {
+    const c = clampPartCounts(l, part, raw, l.medicine, poolFor(l.medicine));
+    const next = { ...l, boxes: c.boxes, strips: c.strips, tabs: c.tabs } as CartLine;
+    const { overLim, lim, room, freedStrips, freedTabs } = c;
+    const maxDisc = lineGross(next);
+    // the quantities are the cashier's now: the stock figure the cart was resumed with no longer describes it
+    return { line: { ...next, discount: Math.min(next.discount, maxDisc), short: undefined } as CartLine, overLim, lim, room, freedStrips, freedTabs };
+  };
+
+  // refresh stock numbers of restored lines once the medicine list is loaded, and put the cashier's last typed
+  // quantity through the clamp again when the shelf it lands on is not the one it was clamped against (#2577)
   useEffect(() => {
     if (!medicines.length) return;
-    setCart((c) => (c.length ? c.map((l) => ({ ...l, medicine: medicines.find((m) => m.id === l.medicine.id) || l.medicine })) : c));
+    setCart((c) => (c.length ? c.map((l) => {
+      const fresh = medicines.find((m) => m.id === l.medicine.id) || l.medicine;
+      if (fresh === l.medicine) return l;
+      const swapped = { ...l, medicine: fresh } as CartLine;
+      // eslint-disable-next-line no-console
+      return l.asked ? clampPart(swapped, l.asked.part, l.asked.value).line : swapped;
+    }) : c));
   }, [medicines]);
   useEffect(() => {
     // a sale that went through, or a cart the cashier cleared: the acknowledgement belonged to that cart
@@ -310,36 +480,60 @@ export const POSPage: React.FC = () => {
   // replace the current branch's stock. A failed load is shown, never thrown: after a sale it would otherwise
   // look as if the sale itself had failed.
   const loadSeq = useRef(0);
+  // The shift is read on its own so it can be re-read without reloading the catalogue: a failed read keeps the
+  // last answer instead of telling the cashier there is no shift, and the till re-reads when it comes back into
+  // view, because the drawer page can open the shift while this till is already on screen.
+  const shiftSeq = useRef(0);
+  const refreshShift = async () => {
+    const mine = ++shiftSeq.current;
+    const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
+    try {
+      const s = await apiRequest<any>(`/api/shifts/current${qs}`);
+      if (mine === shiftSeq.current) setCurrentShift(s);
+    } catch {
+      if (mine === shiftSeq.current && currentShift === undefined) setCurrentShift(undefined);
+    }
+  };
   const loadData = async () => {
     const mine = ++loadSeq.current;
-    const shiftQs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
-    apiRequest<any>(`/api/shifts/current${shiftQs}`)
-      .then((s) => {
-        if (mine === loadSeq.current) setCurrentShift(s);
+    refreshShift();
+    // The till is ready when the item list is. Everything else here is for looking things up, not for taking
+    // money, and waiting for all of it together made the first scan wait on the slowest of four reads.
+    setCatalogueLoading(true);
+    loadCatalogue<MedicineItem>(activeBranchId)
+      .then((meds) => { if (mine === loadSeq.current) setMedicines(meds); })
+      .catch((err: any) => { if (mine === loadSeq.current) notify(err.message, 'error'); })
+      .finally(() => { if (mine === loadSeq.current) setCatalogueLoading(false); });
+    setBackgroundLoading(true);
+    Promise.all([
+      apiRequest<any[]>('/api/customers?limit=1000'),
+      apiRequest<SaleRecord[]>(`/api/sales?branch_id=${activeBranchId}&limit=40`),
+      apiRequest<any[]>('/api/customers/recent').catch(() => [] as any[]),
+    ])
+      .then(([custs, sales, recent]) => {
+        if (mine !== loadSeq.current) return;
+        setCustomers(custs);
+        setSalesHistory(sales);
+        setRecentCusts(recent);
       })
-      .catch(() => {
-        if (mine === loadSeq.current) setCurrentShift(undefined);
-      });
-    try {
-      const [meds, custs, sales, recent] = await Promise.all([
-        fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`),
-        apiRequest<any[]>('/api/customers?limit=1000'),
-        apiRequest<SaleRecord[]>(`/api/sales?branch_id=${activeBranchId}&limit=40`),
-        apiRequest<any[]>('/api/customers/recent').catch(() => [] as any[]),
-      ]);
-      if (mine !== loadSeq.current) return;
-      setMedicines(meds);
-      setCustomers(custs);
-      setSalesHistory(sales);
-      setRecentCusts(recent);
-    } catch (err: any) {
-      if (mine === loadSeq.current) notify(err.message, 'error');
-    }
+      .catch((err: any) => { if (mine === loadSeq.current) notify(err.message, 'error'); })
+      .finally(() => { if (mine === loadSeq.current) setBackgroundLoading(false); });
   };
 
   useEffect(() => {
     loadData();
   }, [activeBranchId]);
+
+  useEffect(() => {
+    const again = () => { refreshShift(); };
+    const onVisible = () => { if (document.visibilityState === 'visible') refreshShift(); };
+    window.addEventListener('focus', again);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('focus', again);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [selectedBranchId]);
 
   useEffect(() => {
     apiRequest<Record<string, string>>('/api/settings').then(setShop).catch(() => {});
@@ -403,17 +597,37 @@ export const POSPage: React.FC = () => {
   useEffect(() => {
     if (!receiptSale || !user || !hasAnyRole(user.role, ['admin', 'pharmacist'])) {
       setReceiptQrDataUrl('');
+      setReceiptEtaUuid('');
+      setReceiptEta(undefined);
       return;
     }
     const ctl = new AbortController();
-    apiRequest<{ qr_tlv?: string }>(`/api/einvoice/sales/${receiptSale.id}/payload`, { signal: ctl.signal })
+    apiRequest<{ qr_tlv?: string; state?: string; state_detail?: string; eta_status?: string; eta_uuid?: string }>(
+      `/api/einvoice/sales/${receiptSale.id}/payload`,
+      { signal: ctl.signal },
+    )
       .then(async (res) => {
-        if (!res?.qr_tlv || ctl.signal.aborted) return;
+        if (ctl.signal.aborted) return;
+        setReceiptEta({
+          state: res?.state || (res?.qr_tlv ? 'ok' : 'pending'),
+          detail: res?.state_detail || '',
+          etaStatus: res?.eta_status || '',
+        });
+        setReceiptEtaUuid(res?.eta_uuid || '');
+        if (!res?.qr_tlv) {
+          setReceiptQrDataUrl('');
+          return;
+        }
         const url = await qrToDataURL(res.qr_tlv, { width: 112, margin: 1 });
         if (!ctl.signal.aborted) setReceiptQrDataUrl(url);
       })
       .catch(() => {
-        if (!ctl.signal.aborted) setReceiptQrDataUrl('');
+        // the till could not ask: the slip must not claim an e-receipt it cannot prove
+        if (!ctl.signal.aborted) {
+          setReceiptQrDataUrl('');
+          setReceiptEtaUuid('');
+          setReceiptEta({ state: 'pending', detail: '', etaStatus: 'unknown' });
+        }
       });
     return () => ctl.abort();
   }, [receiptSale?.id, user?.role]);
@@ -475,17 +689,32 @@ export const POSPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showHeld, held]);
 
-  const overStock = (l: CartLine) => lineTabs(l) > poolFor(l.medicine);
-
   // toasts raised inside a setCart updater must not set the provider's state while React renders POSPage
-  const later = (msg: string) => queueMicrotask(() => notify(msg, 'error'));
+  // a stock refusal is something the cashier has to read and act on: 3.8s is gone while they are still typing, and a
+  // warning nobody saw is not a warning. The default stays 3.8s for every other toast.
+  // 6.5s: the e2e assertions wait 5s for a value, and a toast that dies exactly when the assertion times out turns a
+  // slow render into a hard red (see #2538 and the #1708 attempt record).
+  const STOCK_REFUSAL_MS = 6500;
+  const later = (msg: string, ttl = 3800) => queueMicrotask(() => notify(msg, 'error', ttl));
+
+  // A quote is only a price for the branch it was read at (#2640). When the cashier's branch changes, every line's
+  // quote stops answering and the effect below asks again - and the cashier is told the figures are being re-read
+  // rather than watching them change under their hands.
+  const branchSeenRef = useRef<number | null>(null);
+  useEffect(() => {
+    const seen = branchSeenRef.current;
+    branchSeenRef.current = activeBranchId;
+    if (seen === null || seen === activeBranchId) return;
+    if (cart.length) notify(L('تم تغيير الفرع: بنقرأ أسعار السلة من الفرع الجديد.', 'Branch changed: re-reading the cart prices for this branch.'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBranchId]);
 
   // The price of a line is the server's to say: under batch_price the shop charges the batch's own price and a line
   // can span batches, so the till asks for the line it actually has, and asks again whenever that line changes.
   useEffect(() => {
     let cancelled = false;
     cart.forEach((l) => {
-      if (quoteFor(quotesRef.current, l)) return;
+      if (quoteFor(quotesRef.current, l, activeBranchId)) return;
       quoteLine(l.medicine, activeBranchId, l)
         .then((q) => {
           if (!cancelled) setQuotes((prev) => ({ ...prev, [l.lid]: q }));
@@ -503,6 +732,11 @@ export const POSPage: React.FC = () => {
       notify(L('هذا الصنف غير متاح (أو منتهي الصلاحية)', 'Out of non-expired stock in this branch!'), 'error');
       return;
     }
+    // the shelf has it, but another open tab holds all of it: refuse the line and say who is holding it (#2538)
+    if (poolFor(med) <= 0) {
+      notify(shortStockWords(med, 0), 'error', STOCK_REFUSAL_MS);
+      return;
+    }
     setCart((prev) => {
       const existing = prev.find((l) => l.medicine.id === med.id);
       if (existing) {
@@ -512,7 +746,7 @@ export const POSPage: React.FC = () => {
         }
         const next = stripsOk(med) ? { ...existing, strips: existing.strips + 1 } : { ...existing, boxes: existing.boxes + 1 };
         if (overStock(next)) {
-          later(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'));
+          later(shortStockWords(med, poolFor(med)), STOCK_REFUSAL_MS);
           return prev;
         }
         return prev.map((l) => (l.lid === existing.lid ? next : l));
@@ -525,35 +759,61 @@ export const POSPage: React.FC = () => {
     });
   };
 
-  const setPart = (lid: string, part: 'boxes' | 'strips' | 'tabs', raw: number) => {
+  const setPart = (lid: string, part: Part, raw: number) => {
     if (Number.isNaN(raw)) return;
-    setCart((prev) =>
-      prev.map((l) => {
+    let emptied = false;
+    setCart((prev) => {
+      const next = prev.map((l) => {
         if (l.lid !== lid) return l;
-        let v = Math.max(0, Math.floor(raw || 0));
-        // Per-line limits: strips up to one box, tablets up to one strip
-        const lim = part === 'strips' ? Math.max(1, l.medicine.strips_per_box || 1) : part === 'tabs' ? Math.max(1, l.medicine.tablets_per_strip || 1) : Infinity;
-        if (v > lim) {
+        const typed = Math.max(0, Math.floor(raw || 0));
+        const r = clampPart(l, part, typed);
+        if (r.overLim) {
           later(
             part === 'strips'
-              ? L(`الأشرطة لا تزيد عن عدد أشرطة العلبة (${N(lim)}). اكتب علبة بدل كده.`, `Strips cannot exceed the strips in one box (${lim}). Use the Box column instead.`)
-              : L(`الأقراص لا تزيد عن عدد أقراص الشريط (${N(lim)}). اكتب شريط بدل كده.`, `Tablets cannot exceed the tablets in one strip (${lim}). Use the Strip column instead.`),
+              ? L(`الأشرطة لا تزيد عن عدد أشرطة العلبة (${N(r.lim)}). اكتب علبة بدل كده.`, `Strips cannot exceed the strips in one box (${N(r.lim)}). Use the Box column instead.`)
+              : L(`الأقراص لا تزيد عن عدد أقراص الشريط (${N(r.lim)}). اكتب شريط بدل كده.`, `Tablets cannot exceed the tablets in one strip (${N(r.lim)}). Use the Strip column instead.`),
           );
-          v = lim;
         }
-        let next = { ...l, [part]: v } as CartLine;
-        if (overStock(next)) {
-          later(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'));
-          const unit = unitSize(l.medicine, part === 'boxes' ? 'box' : part === 'strips' ? 'strip' : 'tablet');
-          const others = lineTabs(l) - l[part] * unit;
-          v = Math.max(0, Math.floor((poolFor(l.medicine) - others) / unit));
-          next = { ...l, [part]: v } as CartLine;
+        if (r.room !== undefined) {
+          // the clamp is never silent: the cashier sees the number it landed on and the reason for it (#2538)
+          const landed = r.line[part];
+          const unitWord = part === 'boxes' ? L('علبة', 'box(es)') : part === 'strips' ? L('شريط', 'strip(s)') : L('قرص', 'tablet(s)');
+          const heldHere = holdElsewhere(l.medicine.id).tabs > 0;
+          // a strip or tablets taken off the line to make room for the column the cashier typed in is a smaller sale
+          // than the one they were building, so the till says it happened (#2683)
+          const freedWords = r.freedStrips > 0
+            ? L(
+                ` والشريط اللي كان على السطر (${N(r.freedStrips)}) اتشال عشان العلبة تاخد مكانه.`,
+                ` The ${N(r.freedStrips)} strip(s) that were on the line were removed to make room for the box.`,
+              )
+            : r.freedTabs > 0
+              ? L(
+                  ` والأقراص اللي كانت على السطر (${N(r.freedTabs)}) اتشالت عشان الشريط ياخد مكانها.`,
+                  ` The ${N(r.freedTabs)} tablet(s) that were on the line were removed to make room for the strip.`,
+                )
+              : '';
+          later(
+            heldHere
+              ? shortStockWords(l.medicine, r.room)
+              : landed > 0
+                ? L(
+                    `المتاح ${N(landed)} ${unitWord} بس، والكمية اتقصرت على المتاح في المخزون.${freedWords}`,
+                    `Only ${N(landed)} ${unitWord} available, so the quantity was cut to what the shelf has.${freedWords}`,
+                  )
+                : L(
+                    'لا توجد كمية متاحة من الوحدة دي في المخزون. اكتب الوحدة الأصغر (شريط أو قرص) بدل كده.',
+                    'No stock left in that unit. Use the smaller unit (strip or tablet) instead.',
+                  ),
+            STOCK_REFUSAL_MS,
+          );
+          // a line this tab cannot sell at all is not left on screen as a row of zeros
+          if (lineTabs(r.line) <= 0) emptied = true;
         }
-        const maxDisc = lineGross(next);
-        // the quantities are the cashier's now: the stock figure the cart was resumed with no longer describes it
-        return { ...next, discount: Math.min(next.discount, maxDisc), short: undefined };
-      })
-    );
+        // what the cashier typed is kept, so a catalogue refresh can put it through the clamp again
+        return { ...r.line, asked: { part, value: typed } } as CartLine;
+      });
+      return emptied ? next.filter((l) => l.lid !== lid || lineTabs(l) > 0) : next;
+    });
   };
 
   const setLineDiscount = (lid: string, raw: number) => {
@@ -669,7 +929,7 @@ export const POSPage: React.FC = () => {
     try {
       const purchases = await apiRequest<any[]>(`/api/customers/${customerId}/purchases`);
       const last = (purchases || []).find((p: any) => p.status === 'completed' && (p.items || []).length > 0);
-      if (!last) { notify(L('مفيش مشتريات سابقة للعميل ده', 'No previous purchases for this customer'), 'error'); return; }
+      if (!last) { notify(L('لا توجد مشتريات سابقة للعميل ده', 'No previous purchases for this customer'), 'error'); return; }
       const skipped: string[] = [];
       // Eager update (not a functional setCart): the skip notice below must know what actually landed.
       {
@@ -679,13 +939,14 @@ export const POSPage: React.FC = () => {
           const name = (lang === 'ar' ? it.name_ar || it.name_en : it.name_en || it.name_ar) || `#${it.medicine_id}`;
           const med = medicines.find((m) => m.id === it.medicine_id);
           if (!med || (med.available_quantity <= 0 && (med.available_tablets || 0) <= 0)) { skipped.push(name); continue; }
-          const tps = Math.max(1, med.tablets_per_strip || 1);
-          const spb = Math.max(1, med.strips_per_box || 1);
+          // the pack rule is posMath's, so a repeated invoice splits into boxes and strips the same way the till counts them
+          const perBox = tabsPerBox(med);
+          const tps = unitSize(med, 'strip');
           let boxes = 0; let strips = 0; let tabs = 0;
           if (it.unit === 'tablet') {
             if (!stripsOk(med)) { skipped.push(name); continue; }
-            boxes = Math.floor(qty / (tps * spb));
-            strips = Math.floor((qty % (tps * spb)) / tps);
+            boxes = Math.floor(qty / perBox);
+            strips = Math.floor((qty % perBox) / tps);
             tabs = qty % tps;
             if (boxes + strips + tabs === 0) tabs = qty;
           } else {
@@ -730,6 +991,75 @@ export const POSPage: React.FC = () => {
     const next = cells[at + 1];
     if (next) { next.focus(); next.select(); } else insertBelow(idx);
   };
+
+  /**
+   * The quantity and money cells take a scanner burst without keeping it.
+   *
+   * A wedge scanner types into whatever has focus. Before this, a pack scanned while the cashier was on a quantity
+   * cell put 13 digits into that cell, and the scanner's Enter moved to the next cell - the wrong quantity stayed on
+   * the bill and the sale completed on it, with nothing on the screen saying so. The burst is recognised by key timing
+   * (ScanBurst), every character after the first is stopped, and on Enter the cell is put back exactly as it was and
+   * the payload is resolved as a barcode.
+   *
+   * A burst too short to be a barcode is typing: the digits are put back where they were headed, so a cashier who
+   * types two digits quickly is not punished for it.
+   */
+  const scanBurstRef = useRef(new ScanBurst());
+  const preBurstRef = useRef<{ idx: number; cell: number; value: string } | null>(null);
+
+  const restoreCell = (idx: number, cell: number, value: string) => {
+    const line = cart[idx];
+    if (!line) return;
+    if (cell === 0) setPart(line.lid, 'boxes', Number(value) || 0);
+    else if (cell === 1) setPart(line.lid, 'strips', Number(value) || 0);
+    else if (cell === 2) setPart(line.lid, 'tabs', Number(value) || 0);
+    else if (cell === 3) setLineDiscount(line.lid, Number(value) || 0);
+    else if (cell === 4) setLineDiscountPct(line.lid, Number(value) || 0);
+  };
+
+  const handleCellKey = (e: React.KeyboardEvent<HTMLInputElement>, idx: number) => {
+    const cell = Number((e.currentTarget as HTMLInputElement).dataset.c);
+    const result = scanBurstRef.current.feed(e.key, Date.now(), { control: e.ctrlKey, meta: e.metaKey, alt: e.altKey });
+
+    if (result.type === 'pass') {
+      // the value before this key lands is the value the cell must return to if a burst follows
+      if (e.key.length === 1) {
+        preBurstRef.current = { idx, cell, value: (e.currentTarget as HTMLInputElement).value };
+      }
+      navCell(e, idx);
+      return;
+    }
+
+    if (result.type === 'swallow') {
+      e.preventDefault();
+      return;
+    }
+
+    // the burst ended on Enter: the grid must not move, and the cell goes back to what it held
+    e.preventDefault();
+    const pre = preBurstRef.current;
+    preBurstRef.current = null;
+    const known = pre && pre.idx === idx;
+    if (result.isBarcode) {
+      if (known) restoreCell(idx, pre.cell, pre.value);
+      applyScanRef.current(result.raw);
+      return;
+    }
+    if (known) restoreCell(idx, pre.cell, `${pre.value}${result.raw}`);
+  };
+
+  // A scan the desktop shell already captured (the scanner typed while focus was on the page body, or the pharmacy
+  // turned capture on) arrives as one event. It lands in the same resolver as a burst in a cell, so there is one rule.
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge?.onScannerScan) return undefined;
+    const unsubscribe = bridge.onScannerScan((payload) => {
+      if (payload && typeof payload.raw === 'string' && payload.raw.trim() !== '') {
+        applyScanRef.current(payload.raw);
+      }
+    });
+    return () => { unsubscribe?.(); };
+  }, []);
   const openSearch = (seed = '') => {
     setInsertAt(null);
     setSearch(seed);
@@ -755,6 +1085,32 @@ export const POSPage: React.FC = () => {
     closeSearch();
     if (newPos !== null) setSelRow(newPos);
   };
+
+  /**
+   * A barcode that arrived without passing through the search box - a burst in a quantity cell, or the desktop
+   * bridge's own scan event. It resolves by the same rule the search box uses on Enter (resolveScan), and it never
+   * falls back to a name search: a scanner that drops a digit must say "not registered", not add the wrong pack.
+   */
+  const applyScan = (raw: string) => {
+    const res = resolveScan(raw, medicines);
+    if (res.kind === 'expired') {
+      notify(
+        L(
+          `محظور البيع: العبوة منتهية الصلاحية حسب باركود GS1 (${res.expiryDate})`,
+          `Blocked: Expired pack detected in GS1 2D barcode (${res.expiryDate})`
+        ),
+        'error'
+      );
+      return;
+    }
+    if (res.kind === 'match') {
+      addToCart(res.medicine, null);
+      return;
+    }
+    notify(L('الباركود ده مش مسجل عندك', 'Barcode not registered'), 'error');
+  };
+  const applyScanRef = useRef(applyScan);
+  applyScanRef.current = applyScan;
 
   const handleSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') {
@@ -803,7 +1159,7 @@ export const POSPage: React.FC = () => {
       if (pickMed) {
         pickMedicine(pickMed);
       } else {
-        notify(L('مفيش دواء بالاسم ده', 'No medicine matches'), 'error');
+        notify(L('لا يوجد دواء بالاسم ده', 'No medicine matches'), 'error');
       }
     }
   };
@@ -811,18 +1167,34 @@ export const POSPage: React.FC = () => {
   // ---- Totals ----
   // every figure on the screen comes from the server's quote for the line, never from the till's own arithmetic
   const cartPriced = useMemo(
-    () => cart.map((l) => { const q = quoteFor(quotes, l); return q ? { ...l, quotedGross: q.total } : l; }),
-    [cart, quotes]
+    // the line carries the server's answer itself, not a bare number: lineGross re-checks that the answer still
+    // describes this line (units, quantities, and its parts adding up) before the till shows its total
+    () => cart.map((l) => { const q = quoteFor(quotes, l, activeBranchId); return q ? { ...l, quote: q } : l; }),
+    [cart, quotes, activeBranchId]
   );
   // a line whose price is still in flight has no confirmed total: the sale waits for it rather than ring up a guess
-  const priceUpdating = cart.some((l) => !quoteFor(quotes, l));
+  const priceUpdating = cart.some((l) => !quoteFor(quotes, l, activeBranchId));
   const splitOn = legs.length >= 2;
   const creditOn = paymentMethod === 'credit' && !splitOn; // credit is a whole-sale method; the server refuses a credit leg
   // '' means "paid exactly what is due" for every other method; on a credit sale it means nothing paid yet
   const paidInput = splitOn ? String(legsTotal(legs)) : creditOn && amountPaid.trim() === '' ? '0' : amountPaid;
   const cap = discountCapFor(user?.role);  // the server's own caps, by role
   const selectedCustomer = customers.find((c) => c.id === Number(customerId));
-  const taxRatePct = Number(shop.tax_rate) || 0;
+  // #2535: what the folded part of the header hides right now, and what to say about it on the toggle
+  const hideNameField = narrowHeader && !headerDetailsOpen && !selectedCustomer;
+  const hideNotesField = narrowHeader && !headerDetailsOpen;
+  const hiddenHeaderFields = [
+    hideNameField && walkName.trim() !== '' ? L('اسم العميل', 'Customer name') : '',
+    hideNotesField && notes.trim() !== '' ? L('ملاحظات', 'Notes') : '',
+  ].filter(Boolean);
+  const hiddenHeaderLabel = hiddenHeaderFields.length
+    ? `${L('بيانات مخبأة في التفاصيل', 'Hidden in details')}: ${hiddenHeaderFields.join(' · ')}`
+    : '';
+  // The shop's rate is only known once its settings have loaded. An unknown rate goes to the server as no field at
+  // all, and the server then charges the shop's rate; a zero here would be a stated rate of zero, which on a rated
+  // shop is a refusal the cashier cannot get past.
+  const shopRateKnown = shop.tax_rate !== undefined && shop.tax_rate !== null && shop.tax_rate !== '';
+  const taxRatePct = shopRateKnown ? Number(shop.tax_rate) : 0;
   const walletFeePct = Number(shop.wallet_fee_pct) || 1;
   // the wallet fee is on the bill part the wallet legs settle (server rule), not on the whole invoice
   const splitWallet = splitOn ? legsTotal(legs.filter((l) => l.method === 'wallet')) : undefined;
@@ -835,7 +1207,7 @@ export const POSPage: React.FC = () => {
   const policyTotal = computeTotals(cartPriced, totalsInput).totalDue;
   const insuranceShare = policy ? estimateShare(policyTotal, policy) : 0;
   const {
-    grossSubtotal, lineDiscounts, loyaltyDiscount, discountPct, overCap, overSubtotal, taxAmount,
+    grossSubtotal, lineDiscounts, loyaltyDiscount, discountPct, maxDiscount, overCap, overSubtotal, taxAmount,
     hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid,
   } = computeTotals(cartPriced, {
     invoiceDiscount, redeemPoints, cap, insuranceShare, taxRatePct, walletFeePct,
@@ -881,25 +1253,66 @@ export const POSPage: React.FC = () => {
       paidRef.current?.focus(); paidRef.current?.select();
       return;
     }
-    if (currentShift !== undefined && !currentShift?.shift) { notify(L('مفيش شفت مفتوح', 'No open shift'), 'error'); return; }
+    if (currentShift !== undefined && !currentShift?.shift) {
+      // This copy may be stale - the drawer page can have opened the shift since it was read. Re-read it, so the
+      // cashier's next press sells instead of the till staying closed on a copy that is out of date.
+      void refreshShift();
+      notify(L('لا يوجد شفت مفتوح', 'No open shift'), 'error');
+      return;
+    }
     if (orderType === 'delivery' && (!driverId || !addr.trim())) { notify(L('اختار الطيار واكتب العنوان للتوصيل', 'Pick a driver and enter the delivery address'), 'error'); return; }
     handleCompleteSale(); // nothing blocking (or already submitting, which it guards)
   };
 
+  /** Everything that happens once the server holds the sale: the normal path and the frozen cart's retry share it, so
+   *  a sale recovered from an unconfirmed attempt lands on the screen exactly like one that answered first time. */
+  const afterSaleRecorded = async (sale: SaleRecord) => {
+    if (clinicalAlerts.length) {
+      // the pharmacist saw clinical alerts and sold through them: log that for the audit trail.
+      // Fire-and-forget - logging must never hold up the till.
+      void apiRequest('/api/clinical/acknowledge', {
+        method: 'POST',
+        body: JSON.stringify({
+          sale_id: sale.id,
+          customer_id: customerId ? Number(customerId) : null,
+          alerts: clinicalAlerts.map((a) => ({ code: a.code, rule_id: a.rule_id ?? '', severity: a.severity, medicine_ids: a.medicine_ids })),
+        }),
+      }).catch(() => {});
+    }
+    setRx({});
+    setPolicyId('');
+    setCheckoutSalt(newSalt()); // this basket is sold: the next one is a new sale
+    setReceiptReprint(false);
+    setReceiptSale(sale);
+    closeTab(activeTab, true);
+    notify(L(`تم إصدار الفاتورة ${sale.invoice_number}`, `Sale completed: ${sale.invoice_number}`));
+    await Promise.all([loadData(), refreshGlobal()]);
+  };
+
   const handleCompleteSale = async () => {
-    if (blocked || submittingRef.current) return;
+    if (blocked || idemRefusal || submittingRef.current) return;
+    // A previous sale's answer is still unknown: nothing leaves this till until the cashier has answered it, or the
+    // same basket would go out under a new key and become a second invoice.
+    if (unconfirmed) { notify(L('فيه محاولة بيع لسه مش معروف إذا اتسجلت. جاوب على السؤال فوق الأول.', 'An earlier sale is still unconfirmed. Answer the question above first.'), 'error'); return; }
     submittingRef.current = true; // blocks a second tap before React re-renders
     setSubmitting(true);
+    setIdemRefusal(null); // a fresh attempt: the last refusal is answered by this one
+    // built inside the try, but the catch needs them: a sale whose answer never arrives is remembered by the exact
+    // request that went out, so the retry from the frozen cart sends the same body under the same key
+    let saleBody: any = null;
+    let saleKey = '';
     try {
-      const saleBody = {
+      saleBody = {
           branch_id: activeBranchId,
           customer_id: customerId ? Number(customerId) : null,
           // the id the till holds, not the one it managed to look up: a sale must never drop the insurer because the
           // policy list was still loading, and the server refuses a policy that is not this customer's
           ...(policyId ? { insurance_policy_id: Number(policyId) } : {}),
-          items: cartPriced.flatMap((l) => splitLineDiscount(l, quoteFor(quotes, l)?.parts)),
+          items: cartPriced.flatMap((l) => splitLineDiscount(l, quoteFor(quotes, l, activeBranchId)?.parts)),
           discount_amount: invoiceDiscount,
-          tax_rate: 0,
+          // the shop's own rate, stated: a sale that leaves the rate out is charged the shop's rate, and a zero
+          // now means a line priced at zero (#2281). An unknown rate is left out rather than sent as a zero.
+          ...(shopRateKnown ? { tax_rate: taxRatePct } : {}),
           payment_method: atDoor ? 'cash' : splitOn ? largestLegMethod(legs) : paymentMethod,
           amount_paid: atDoor ? 0 : paidNum,
           ...(atDoor ? { collect_at_door: true } : splitOn ? { payments: legsPayload(legs) } : {}),
@@ -912,46 +1325,100 @@ export const POSPage: React.FC = () => {
           order_type: orderType,
           driver_id: orderType === 'delivery' && driverId ? driverId : null,
       };
+      saleKey = basketKey(checkoutSalt, saleBody);
       const sale = await apiRequest<SaleRecord>('/api/sales', {
         method: 'POST',
         // built from the body actually sent: the same basket replays, a changed one is a new sale
-        headers: { 'Idempotency-Key': basketKey(checkoutSalt, saleBody) },
+        headers: { 'Idempotency-Key': saleKey },
         body: JSON.stringify(saleBody),
       });
-      if (clinicalAlerts.length) {
-        // the pharmacist saw clinical alerts and sold through them: log that for the audit trail.
-        // Fire-and-forget - logging must never hold up the till.
-        void apiRequest('/api/clinical/acknowledge', {
-          method: 'POST',
-          body: JSON.stringify({
-            sale_id: sale.id,
-            customer_id: customerId ? Number(customerId) : null,
-            alerts: clinicalAlerts.map((a) => ({ code: a.code, rule_id: a.rule_id ?? '', severity: a.severity, medicine_ids: a.medicine_ids })),
-          }),
-        }).catch(() => {});
-      }
-      setRx({});
-      setPolicyId('');
-      setCheckoutSalt(newSalt()); // this basket is sold: the next one is a new sale
-      setReceiptSale(sale);
-      closeTab(activeTab);
-      notify(L(`تم إصدار الفاتورة ${sale.invoice_number}`, `Sale completed: ${sale.invoice_number}`));
-      await Promise.all([loadData(), refreshGlobal()]);
+      setSaleFailure(null);
+      await afterSaleRecorded(sale);
     } catch (err: any) {
-      notify(err.message, 'error');
+      const status = Number(err?.status || 0);
+      // The answer never arrived: the request may already be on the server. The proxy says when it is certain the
+      // request never left (`maybe_recorded: false`); otherwise a dropped link, a timeout or a 5xx is exactly the
+      // case where the sale may exist, and the cart is frozen with the question rather than left editable.
+      const neverLeft = err?.detail?.maybe_recorded === false;
+      const maybeRecorded = !neverLeft && !err?.recorded
+        && (!status || status >= 500 || err?.code === 'idempotency_outcome_unknown');
+      if (maybeRecorded) {
+        setUnconfirmed({ key: saleKey, body: saleBody, at: Date.now(), total: Number(amountDue) || 0, lines: cartPriced.length, tabId: activeTab });
+      }
+      // One of the three idempotency refusals: said in the cashier's own words, beside the button, and the day's
+      // list is re-read so the invoice the server already holds is on screen instead of in the cashier's memory.
+      const refusal = refusalOf(err);
+      if (refusal) {
+        setIdemRefusal({ kind: refusal.kind, message: refusal.message });
+        if (refusal.kind !== 'in-progress') await Promise.all([loadData(), refreshGlobal()]).catch(() => undefined);
+      } else if (!maybeRecorded) {
+        // The server answered and the sale did not go through, and no other panel speaks for this answer. A toast
+        // would be gone in three seconds while the cashier is looking at the customer or the drawer, so it stays on
+        // the screen, with the cart untouched, until the cashier retries or dismisses it.
+        setSaleFailure(err?.message || L('تعذر إتمام البيع', 'Could not complete the sale'));
+      } else {
+        notify(err.message, 'error');
+      }
       // the catalogue moved under the cart: re-read it and put the new price on the line, so the cashier
       // sees what the till now charges instead of pressing F9 into the same refusal
       if (err?.code === 'price_changed') {
-        const fresh = await fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`).catch(() => null);
+        const fresh = await loadCatalogue<MedicineItem>(activeBranchId, { force: true }).catch(() => null);
         if (fresh) {
           setMedicines(fresh);
           setCart((c) => c.map((l) => ({ ...l, medicine: fresh.find((m) => m.id === l.medicine.id) || l.medicine })));
         }
+        // the refusal says a price moved, so no line's answer is a price any more: forget them all and let the till
+        // ask again for the lines it is holding. The screen shows no figure (and the sale stays blocked) until the
+        // server has answered for the cart that will actually be sent - never the price from before the refusal.
+        setQuotes({});
         await loadData();
       }
+      // The server is the authority on whether this branch has a shift: whatever it just said, re-read it so the
+      // till shows the same state instead of its own stale copy.
+      if (err?.code === 'shift_required' || err?.code === 'shift_ambiguous') refreshShift();
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
+    }
+  };
+
+  // A 409 says the first call is still running, so the answer arrives on its own: clear the banner after a few
+  // seconds and the next press replays the same key - the server hands back the invoice it recorded, not a second one.
+  useEffect(() => {
+    if (idemRefusal?.kind !== 'in-progress') return;
+    const t = setTimeout(() => setIdemRefusal(null), 4000);
+    return () => clearTimeout(t);
+  }, [idemRefusal]);
+
+  /** The cashier looked at the day's list and the invoice is there: this cart is done, and the next basket is a new
+   *  sale (fresh salt), never a replay of this one. */
+  const unconfirmedLanded = () => {
+    setUnconfirmed(null);
+    setCheckoutSalt(newSalt());
+    setReceiptReprint(false);
+    setRx({});
+    closeTab(activeTab, true);
+    notify(L('تمام — ابدأ فاتورة جديدة.', 'OK - start a new invoice.'));
+    void Promise.all([loadData(), refreshGlobal()]).catch(() => undefined);
+  };
+
+  /** The cashier looked and the invoice is not there: the same request goes again under the same key. The server
+   *  either records it (it never landed) or replays the invoice it already holds (it did) - one sale either way. */
+  const unconfirmedNotRecorded = async () => {
+    if (!unconfirmed || resolvingUnconfirmed) return;
+    setResolvingUnconfirmed(true);
+    try {
+      const sale = await apiRequest<SaleRecord>('/api/sales', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': unconfirmed.key },
+        body: JSON.stringify(unconfirmed.body),
+      });
+      setUnconfirmed(null);
+      await afterSaleRecorded(sale);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setResolvingUnconfirmed(false);
     }
   };
 
@@ -967,11 +1434,18 @@ export const POSPage: React.FC = () => {
     branch_id: activeBranchId,
     customer_id: customerId ? Number(customerId) : null,
     ...(policyId ? { insurance_policy_id: Number(policyId) } : {}),
-    items: cartPriced.flatMap((l) => splitLineDiscount(l, quoteFor(quotes, l)?.parts)),
+    items: cartPriced.flatMap((l) => splitLineDiscount(l, quoteFor(quotes, l, activeBranchId)?.parts)),
     discount_amount: invoiceDiscount,
-    tax_rate: 0,
-    payment_method: 'cash',
-    amount_paid: 0,
+    // the same rate the sale will state: a held cart priced at one rate and sold at another is a cart that changes
+    // its mind on the way to the drawer (#2281). Unknown rate: left out, so the server charges the shop's.
+    ...(shopRateKnown ? { tax_rate: taxRatePct } : {}),
+    // the money the cashier chose goes with the cart. Parked as cash no matter what, a credit sale came back as a
+    // cash one and the customer who was told to pay later was asked for the money at the counter.
+    payment_method: atDoor ? 'cash' : splitOn ? largestLegMethod(legs) : paymentMethod,
+    // an untouched paid box means "exactly what is due" on the screen, but a parked cart has settled nothing: only
+    // money the cashier actually entered (a deposit, a split tender) goes to the server with the hold
+    amount_paid: atDoor ? 0 : splitOn || amountPaid.trim() !== '' ? paidNum : 0,
+    ...(atDoor ? { collect_at_door: true } : splitOn ? { payments: legsPayload(legs) } : {}),
     notes: notes.trim(),
     customer_name: customerId ? '' : walkName.trim(),
     customer_phone: customerId ? '' : walkPhone.trim(),
@@ -982,7 +1456,12 @@ export const POSPage: React.FC = () => {
   });
 
   const holdCart = () => {
-    if (!hasCart || heldSubmitting.current) return;
+    // F6 while a sale is on the wire would park a copy of the cart that is being sold: the sale clears the screen and
+    // the held row stays behind, ready to be resumed and sold again with the stock already taken. Same gate as F9.
+    if (!hasCart || heldSubmitting.current || submittingRef.current) return;
+    // the slip and the sale answer to the same money rules: a cart the sale would refuse cannot be parked and handed
+    // to the customer as the price. F6 reads this too, not only the button.
+    if (overCap || overSubtotal) { notify(L('الخصم عدّى الحد المسموح', 'The discount is over the allowed limit'), 'error'); return; }
     heldSubmitting.current = true;
     apiRequest<HeldInvoiceRow>('/api/held-invoices', { method: 'POST', body: JSON.stringify(holdBody()) })
       .then(() => {
@@ -1014,7 +1493,7 @@ export const POSPage: React.FC = () => {
       notify(L('علّق أو أفرغ الفاتورة الحالية أولاً', 'Hold or clear the current invoice first'), 'error');
       return;
     }
-    apiRequest<{ sale_payload: any; price_changes?: { medicine_id: number; name_en: string; name_ar: string; old_unit_price: number; new_unit_price: number }[]; stock?: { medicine_id: number; name_en?: string; name_ar?: string; available_tablets?: number; needed_tablets?: number; ok?: boolean }[]; notices?: HeldNotice[]; needs_ack?: boolean }>(
+    apiRequest<{ sale_payload: any; held_invoice?: { payment_method?: string; amount_paid?: number; payments?: { method: string; amount: number }[] }; price_changes?: { medicine_id: number; name_en: string; name_ar: string; old_unit_price: number; new_unit_price: number }[]; stock?: { medicine_id: number; name_en?: string; name_ar?: string; available_tablets?: number; needed_tablets?: number; ok?: boolean }[]; notices?: HeldNotice[]; needs_ack?: boolean }>(
       `/api/held-invoices/${row.id}/resume`,
       { method: 'POST' }
     )
@@ -1051,6 +1530,15 @@ export const POSPage: React.FC = () => {
         setAddr(payload.customer_address || '');
         setRedeemPoints(Number(payload.redeem_loyalty_points) || 0);
         setPolicyId(payload.insurance_policy_id ?? '');
+        // The money the cart was parked with comes back too, from the held row and not from sale_payload: the server
+        // rewrites that payload's amount_paid to "fully paid" for everything but a credit sale, so reading it here
+        // would show a cash cart as already paid and let F9 book money nobody took.
+        const parked = res?.held_invoice || {};
+        setPaymentMethod((parked.payment_method || 'cash') as typeof paymentMethod);
+        setAmountPaid(parked.amount_paid ? String(parked.amount_paid) : '');
+        setLegs(Array.isArray(parked.payments)
+          ? parked.payments.map((l) => ({ method: l.method as typeof paymentMethod, amount: String(l.amount) }))
+          : []);
         setShowHeld(false);
         loadHeld();
         const moved = res?.price_changes || [];
@@ -1062,7 +1550,8 @@ export const POSPage: React.FC = () => {
           notify(`${L('اتحدّثت أسعار', 'Prices changed')}: ${list}`, 'info');
           // the cart came back priced from today's catalogue, so the screen's copy has to move with it: a line left
           // on the price the till loaded this morning is a figure the cashier quotes and F9 then refuses
-          fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`)
+          // force: the resumed cart was re-priced, so this read must not answer from a list already in hand
+          loadCatalogue<MedicineItem>(activeBranchId, { force: true })
             .then((fresh) => {
               setMedicines(fresh);
               setCart((c) => c.map((l) => ({ ...l, medicine: fresh.find((m) => m.id === l.medicine.id) || l.medicine })));
@@ -1096,6 +1585,12 @@ export const POSPage: React.FC = () => {
   const keyRef = useRef<((e: KeyboardEvent) => void) | undefined>(undefined);
   keyRef.current = (e: KeyboardEvent) => {
     if (tab !== 'register' || receiptSale) return;
+    // A sale whose answer never arrived: the cart is frozen, so every key that would change it, send it, hold it or
+    // close it is swallowed. The invoice tabs stay reachable - the day's list is where the cashier finds out.
+    if (unconfirmed) {
+      if (e.altKey && /^Digit[1-9]$/.test(e.code)) { e.preventDefault(); const t = liveTabs[Number(e.code.slice(5)) - 1]; if (t) switchTab(t.id); }
+      return;
+    }
     if (searchOpen) {
       if (e.key === 'Escape') { closeSearch(); return; }
       // F-keys (F4 paid, F9 complete, ...) keep working while the search is open:
@@ -1110,7 +1605,10 @@ export const POSPage: React.FC = () => {
     const altLetter = (code: string, letter: string) => e.altKey && (e.code === code || e.key === letter || e.key === letter.toUpperCase());
     if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && (isSlash || (e.key.length === 1 && e.key !== ' '))) {
       e.preventDefault();
-      openSearch(isSlash ? '' : e.key);
+      // A scanner types its first character into the page body and React would mount the dialog a tick later, so
+      // the rest of the burst lands on nothing. Flushing here means the search box exists and has focus before the
+      // next keystroke of the same scan arrives (#2696 follow-up: a scan with no cell focused lost its middle).
+      flushSync(() => openSearch(isSlash ? '' : e.key));
       return;
     }
     if (altLetter('KeyN', 'n')) { e.preventDefault(); newTab(); return; }
@@ -1141,7 +1639,20 @@ export const POSPage: React.FC = () => {
 
 
   return (
-    <div className="space-y-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+      {/* A terminal on another major.minor version: the shell refuses the save, and the cashier hears it now. */}
+      <VersionMismatchBanner />
+      {/* A sale whose answer never arrived: the cart is frozen and the cashier answers one question. */}
+      {unconfirmed && (
+        <UnconfirmedSaleBanner
+          total={unconfirmed.total}
+          lines={unconfirmed.lines}
+          at={unconfirmed.at}
+          busy={resolvingUnconfirmed}
+          onLanded={unconfirmedLanded}
+          onNotRecorded={unconfirmedNotRecorded}
+        />
+      )}
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">
@@ -1169,6 +1680,10 @@ export const POSPage: React.FC = () => {
             </button>
           )}
         </div>
+        {/* #2693: at any zoom above 100% the register has fewer real pixels for the cart, and the cart is what the
+            cashier is looking at. The two decorative rows (the shortcut chips and the FEFO badge - the shortcuts are
+            printed on the table header anyway) give their room to the items. */}
+        {zoom <= 100 && (
         <div className="flex flex-wrap items-center gap-2">
           <button
                         onClick={() => { setShortageSeed({}); setShortageOpen(true); }}
@@ -1190,11 +1705,13 @@ export const POSPage: React.FC = () => {
             {t('fefoActive')}
           </div>
         </div>
+        )}
       </div>
 
       {currentShift !== undefined && !currentShift?.shift && (
         <div
           role="alert"
+          data-testid="pos-shift-warning"
           className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900"
         >
           <div className="flex items-center gap-2 font-semibold">
@@ -1286,11 +1803,27 @@ export const POSPage: React.FC = () => {
           <ReturnInvoice branchId={activeBranchId} onDone={(ret) => { setSavedReturn(ret || null); loadData(); }} />
         </div>
       ) : tab === 'register' ? (
-        <div className="space-y-3">
+        // inert while a sale is unconfirmed: every control inside - the scan box, the quantities, the discount, the
+        // paid box, the buttons - stops taking input, which is the one way to be sure the basket cannot change under
+        // a request that may already be an invoice. Tab switching above stays live, so the day's list is reachable.
+        <div data-testid="pos-register-body" className="flex min-h-0 flex-1 flex-col gap-3" inert={unconfirmed ? true : undefined}>
+          {catalogueLoading && medicines.length === 0 && (
+            // A cashier who scans into an empty list sees "not found" and blames the barcode. Say what is happening.
+            <div data-testid="pos-catalogue-loading" role="status" className="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-900">
+              {L('بيحمّل قائمة الأصناف… استنى لحظة قبل ما تبيع', 'Loading the item list… hold on before selling')}
+            </div>
+          )}
+          {backgroundLoading && medicines.length > 0 && (
+            // Selling works; the customer list and the day's invoices are still arriving.
+            <div data-testid="pos-background-loading" role="status" className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-medium text-slate-600">
+              {L('بيحمّل العملاء وآخر الفواتير… تقدر تبيع عادي', 'Loading customers and recent invoices… you can sell')}
+            </div>
+          )}
+          <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${narrowHeader ? 'gap-0.5' : compactRegister ? 'gap-1' : 'gap-2'}`}>
           {/* Invoice header block: one compact row (customer, invoice data, notes) */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px]">
+          <div className={`shrink-0 bg-white rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center text-[11px] ${compactRegister ? 'px-2 py-0.5 gap-x-3 gap-y-1' : 'px-3 py-2 gap-x-4 gap-y-1.5'}`}>
             <div className="relative">
-              <input
+              <input aria-label={L('عميل: رقم / اسم / تليفون (Alt+C)', 'Customer: no. / name / phone (Alt+C)')}
                 ref={custRef}
                 value={selectedCustomer ? `${selectedCustomer.code || ''} • ${(selectedCustomer.name_en || selectedCustomer.name_ar)}` : custQuery}
                 onFocus={(e) => { setCustOpen(true); if (selectedCustomer) e.target.select(); }}
@@ -1318,7 +1851,7 @@ export const POSPage: React.FC = () => {
               )}
               {custOpen && !selectedCustomer && custQuery.trim() !== '' && (
                 <div className="absolute z-40 mt-1 w-72 max-h-64 overflow-y-auto bg-white rounded-xl border border-slate-200 shadow-xl">
-                  {custMatches.length === 0 && <div className="px-3 py-2 text-slate-400">{L('مفيش عميل بالبيانات دي (هيتسجل كعميل نقدي)', 'No match (kept as walk-in)')}</div>}
+                  {custMatches.length === 0 && <div className="px-3 py-2 text-slate-400">{L('لا يوجد عميل بالبيانات دي (هيتسجل كعميل نقدي)', 'No match (kept as walk-in)')}</div>}
                   {custMatches.map((c, i) => (
                     <button
                       key={c.id}
@@ -1335,7 +1868,7 @@ export const POSPage: React.FC = () => {
               )}
             </div>
             {!selectedCustomer && recentCusts.length > 0 && (
-              <div className="flex items-center gap-1 max-w-md overflow-x-auto" data-testid="recent-customers">
+              <div className="flex flex-wrap items-center gap-1 max-w-md" data-testid="recent-customers">
                 <span className="text-[10px] text-slate-400 whitespace-nowrap">{L('آخر العملاء:', 'Recent:')}</span>
                 {recentCusts.map((c) => (
                   <button
@@ -1349,14 +1882,15 @@ export const POSPage: React.FC = () => {
                 ))}
               </div>
             )}
-            <input
+            <input aria-label={L('اسم العميل', 'Customer name')}
+              id="pos-header-name"
               value={selectedCustomer ? (selectedCustomer.name_en || selectedCustomer.name_ar) : walkName}
               readOnly={!!selectedCustomer}
               onChange={(e) => setWalkName(e.target.value)}
               dir="auto" placeholder={L('اسم العميل', 'Customer name')}
-              className="w-36 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs read-only:bg-slate-50"
+              className={`w-36 px-2 py-1 rounded-lg border bg-white text-xs read-only:bg-slate-50 ${hideNameField ? 'hidden' : 'border-slate-200'}`}
             />
-            <input
+            <input aria-label={L('التليفون', 'Phone')}
               dir="ltr"
               value={selectedCustomer ? selectedCustomer.phone || '' : walkPhone}
               readOnly={!!selectedCustomer}
@@ -1364,8 +1898,29 @@ export const POSPage: React.FC = () => {
               placeholder={L('التليفون', 'Phone')}
               className="w-32 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs read-only:bg-slate-50"
             />
+            {narrowHeader && (
+              <button
+                type="button"
+                data-testid="pos-details-toggle"
+                aria-expanded={headerDetailsOpen}
+                aria-controls="pos-header-name pos-header-notes"
+                onClick={() => setHeaderDetailsOpen((o) => !o)}
+                className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-lg border bg-white text-xs font-bold cursor-pointer hover:bg-slate-50 ${hiddenHeaderFields.length > 0 ? 'border-amber-400 text-amber-800' : 'border-slate-200 text-slate-600'}`}
+              >
+                {L('تفاصيل', 'Details')}
+                <span aria-hidden="true" className="text-[9px] leading-none">{headerDetailsOpen ? '▴' : '▾'}</span>
+                {hiddenHeaderFields.length > 0 && (
+                  <span
+                    data-testid="pos-details-badge"
+                    title={hiddenHeaderLabel}
+                    aria-label={hiddenHeaderLabel}
+                    className="ms-0.5 inline-block w-1.5 h-1.5 rounded-full bg-amber-500"
+                  />
+                )}
+              </button>
+            )}
             {(orderType === 'delivery' || !!selectedCustomer) && (
-              <input
+              <input aria-label={L('العنوان (إلزامي للعميل المسجل)', 'Address (required for registered customer)')}
                 value={addr}
                 maxLength={250}
                 onChange={(e) => setAddr(e.target.value)}
@@ -1394,16 +1949,22 @@ export const POSPage: React.FC = () => {
                 {L('الدفع عند التسليم', 'Pay on delivery')}
               </label>
             )}
-            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('نقاط', 'Points')}</b> {selectedCustomer ? selectedCustomer.loyalty_points : '-'}</span>
-            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('فاتورة', 'Inv.')}</b> {L('تلقائي', 'Auto')}</span>
-            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('التاريخ', 'Date')}</b> {formatDate(new Date(), lang)}</span>
-            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('الكاشير', 'Cashier')}</b> {(lang === 'ar' ? user?.full_name_ar : user?.full_name_en) || user?.username || '-'}</span>
-            <input
+            {/* Short register (#2535): these four are read-only echoes - points sit on the loyalty row, the invoice
+                number is assigned at completion, and the date and cashier are printed on the receipt - so the row
+                keeps the fields a cashier types into and drops the echoes to stay on one line. */}
+            {!compactRegister && (<>
+              <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('نقاط', 'Points')}</b> {selectedCustomer ? selectedCustomer.loyalty_points : '-'}</span>
+              <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('فاتورة', 'Inv.')}</b> {L('تلقائي', 'Auto')}</span>
+              <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('التاريخ', 'Date')}</b> {formatDate(new Date(), lang)}</span>
+              <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('الكاشير', 'Cashier')}</b> {(lang === 'ar' ? user?.full_name_ar : user?.full_name_en) || user?.username || '-'}</span>
+            </>)}
+            <input aria-label={L('ملاحظات', 'Notes')}
+              id="pos-header-notes"
               value={notes}
               maxLength={200}
               onChange={(e) => setNotes(e.target.value)}
               placeholder={L('ملاحظات', 'Notes')}
-              className="flex-1 min-w-[140px] px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
+              className={`flex-1 min-w-[140px] px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs${hideNotesField ? ' hidden' : ''}`}
             />
           </div>
 
@@ -1428,14 +1989,17 @@ export const POSPage: React.FC = () => {
           <ClinicalAlertsBanner alerts={clinicalAlerts} loading={clinicalLoading} notice={clinicalNotice} failed={clinicalCheckFailed} />
 
           {/* Invoice lines grid */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="px-4 py-2.5 bg-slate-700 text-white text-xs font-bold flex items-center justify-between">
-              <span>{L('أصناف الفاتورة', 'Invoice items')} ({N(cart.reduce((s, x) => s + lineCount(x), 0))})</span>
+          {/* #2696: the list takes every pixel between the header and the totals row instead of stopping at a cap. */}
+          <div data-testid="pos-invoice-card" className="flex min-h-0 flex-1 flex-col bg-white rounded-2xl border border-slate-200 shadow-sm">
+            <div data-testid="pos-invoice-toolbar" className="sticky top-0 z-20 rounded-t-2xl px-4 py-2.5 bg-slate-700 text-white text-xs font-bold flex items-center justify-between shrink-0">
+              {/* the header counts what the bill has on it, one row per medicine: a line of 1 strip + 3 tablets is
+                  one item, not four. A count of units is a different figure and would need its own label (#2652) */}
+              <span>{L('أصناف الفاتورة', 'Invoice items')} ({N(cart.length)})</span>
               <span className="flex items-center gap-3">
                 <button onClick={() => openSearch()} className="inline-flex items-center gap-1 bg-teal-600 hover:bg-teal-500 px-2 py-0.5 rounded-lg cursor-pointer">
                   <ScanBarcode className="w-4 h-4" /> {L('بحث', 'Search')} F2
                 </button>
-                <button onClick={holdCart} disabled={!hasCart} className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 disabled:opacity-40 cursor-pointer">
+                <button onClick={holdCart} disabled={!hasCart || overCap || overSubtotal} className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 disabled:opacity-40 cursor-pointer">
                   <PauseCircle className="w-4 h-4" /> {L('تعليق', 'Hold')} F6
                 </button>
                 {hasCart && (
@@ -1459,8 +2023,42 @@ export const POSPage: React.FC = () => {
                 </button>
               </div>
             )}
+            {saleFailure && (
+              <div
+                role="alert"
+                data-testid="pos-sale-failure"
+                className="shrink-0 rounded-xl border-2 border-rose-300 bg-rose-50 px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs"
+              >
+                <span className="font-extrabold text-rose-800">{saleFailure}</span>
+                <span className="text-rose-700">
+                  {L('الفاتورة ما اتحفظتش. السلة زي ما هي — دوس «جرّب تاني» لما الشبكة ترجع.',
+                    'The invoice was not saved. The cart is untouched - press "Try again" when the network is back.')}
+                </span>
+                <button
+                  type="button"
+                  data-testid="pos-sale-failure-retry"
+                  onClick={() => { setSaleFailure(null); tryCompleteSale(); }}
+                  className="ms-auto px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-bold cursor-pointer"
+                >
+                  {L('جرّب تاني', 'Try again')}
+                </button>
+                <button
+                  type="button"
+                  data-testid="pos-sale-failure-dismiss"
+                  onClick={() => setSaleFailure(null)}
+                  className="px-2.5 py-1 rounded-lg border border-rose-300 text-rose-700 font-bold hover:bg-rose-100 cursor-pointer"
+                >
+                  {L('اقفل', 'Dismiss')}
+                </button>
+              </div>
+            )}
             <POSCartTable
               nearExpiryDays={Number(shop.near_expiry_days) || 60}
+              poolFor={poolFor}
+              // #2696: the card row only where the wide grid cannot fit at all - a till narrower than 1100px, where the
+              // grid's batch and stock columns are 45px past the right edge and the list scrolls sideways to reach
+              // them. At 1366 the grid is the layout that was approved, and the card does not add rows there.
+              compact={narrowTill}
               cart={cartPriced}
               quotes={quotes}
               searchOpen={searchOpen}
@@ -1470,19 +2068,22 @@ export const POSPage: React.FC = () => {
               setPart={setPart}
               setLineDiscount={setLineDiscount}
               setLineDiscountPct={setLineDiscountPct}
-              navCell={navCell}
+              navCell={handleCellKey}
               removeLine={removeLine}
               onAlternatives={(lid, medicineId) => { setAltReplaceLid(lid); setAltMedicineId(medicineId); }}
             />
           </div>
 
+          </div>
           <POSControlledCapture cart={cart} rx={rx} setRx={setRx} />
 
-          <POSInsurancePicker policies={eligiblePolicies} value={policyId} onChange={setPolicyId} total={policyTotal} selectRef={insuranceSelRef} />
+          <POSInsurancePicker policies={eligiblePolicies} value={policyId} onChange={setPolicyId} total={policyTotal} selectRef={insuranceSelRef} compact={compactRegister} />
 
           {/* Totals and payment */}
-          <POSTotalsPanel
+          <POSTotalsCards
+            compact={compactRegister}
             cap={cap}
+            maxDiscount={maxDiscount}
             invoiceDiscount={invoiceDiscount}
             setInvoiceDiscount={setInvoiceDiscount}
             overCap={overCap}
@@ -1509,7 +2110,60 @@ export const POSPage: React.FC = () => {
             taxAmount={taxAmount}
             taxRatePct={taxRatePct}
             walletFeePct={walletFeePct}
-            blocked={blocked}
+            insurance={policy ? { label: policy.label, pct: policy.pct, share: insuranceShare } : null}
+            blocked={blocked || !!idemRefusal}
+            submitting={submitting}
+            onComplete={handleCompleteSale}
+            legs={legs}
+            setLegs={setLegs}
+          />
+
+          {idemRefusal && (
+            <div className="px-3 pb-2">
+              <IdempotencyBanner
+                kind={idemRefusal.kind}
+                message={idemRefusal.message}
+                reviewLabel={L('راجع القايمة', 'Check the list')}
+                onReview={() => { setIdemRefusal(null); setTab('history'); }}
+                disableSubmit={idemRefusal.kind === 'in-progress'}
+              />
+            </div>
+          )}
+          {/* The key of a sale lives in this window: an app closed in the middle of one starts over with a fresh
+              key, so the cashier is told to look at the list before ringing the same basket again. */}
+          <p className="px-4 pb-1 text-[11px] text-slate-500">
+            {L('قفلت التطبيق في نص بيعة؟ راجع القايمة قبل ما تعيد نفس الفاتورة.', 'Closed the app mid-sale? Check the list before ringing the same invoice again.')}
+          </p>
+          <POSTenderBar
+            cap={cap}
+            maxDiscount={maxDiscount}
+            invoiceDiscount={invoiceDiscount}
+            setInvoiceDiscount={setInvoiceDiscount}
+            overCap={overCap}
+            overSubtotal={overSubtotal}
+            discountPct={discountPct}
+            selectedCustomer={selectedCustomer}
+            redeemPoints={redeemPoints}
+            setRedeemPoints={setRedeemPoints}
+            paymentMethod={paymentMethod}
+            setPaymentMethod={setPaymentMethod}
+            amountPaid={amountPaid}
+            setAmountPaid={setAmountPaid}
+            paidRef={paidRef}
+            collectAtDoor={atDoor}
+            hasCart={hasCart}
+            amountDue={amountDue}
+            changeDue={changeDue}
+            underpaid={underpaid}
+            diff={diff}
+            grossSubtotal={grossSubtotal}
+            lineDiscounts={lineDiscounts}
+            loyaltyDiscount={loyaltyDiscount}
+            walletFee={walletFee}
+            taxAmount={taxAmount}
+            taxRatePct={taxRatePct}
+            walletFeePct={walletFeePct}
+            blocked={blocked || !!idemRefusal}
             submitting={submitting}
             onComplete={handleCompleteSale}
             legs={legs}
@@ -1518,7 +2172,14 @@ export const POSPage: React.FC = () => {
         </div>
       ) : (
         /* Sales History & Refunds */
-        <POSSalesHistoryTable sales={salesHistory} onViewReceipt={setReceiptSale} onReturn={openReturn} />
+        <POSSalesHistoryTable
+          sales={salesHistory}
+          onViewReceipt={(s) => {
+            setReceiptReprint(true);
+            setReceiptSale(s);
+          }}
+          onReturn={openReturn}
+        />
       )}
 
       {/* Return invoice dialog */}
@@ -1529,12 +2190,17 @@ export const POSPage: React.FC = () => {
       <POSReceiptModal
         sale={receiptSale}
         shop={shop}
+        reprint={receiptReprint}
         onClose={() => setReceiptSale(null)}
+        etaNotice={etaNoticeText(receiptEta) ? <ReceiptEtaNotice eta={receiptEta} /> : undefined}
+        etaUuid={receiptEtaUuid}
         qrSlot={
           receiptQrDataUrl ? (
             <div className="text-center">
               <img src={receiptQrDataUrl} alt={pick('ETA E-Receipt QR', 'QR الإيصال الإلكتروني')} className="w-24 h-24 mx-auto rounded" />
-              <div className="text-[9px] font-mono text-slate-400 mt-0.5">ETA / TLV QR</div>
+              {/* The code is the ETA portal link for this receipt, not a TLV block: a slip that mislabels it
+                  misleads whoever reads it. */}
+              <div className="text-[9px] text-slate-400 mt-0.5">{pick('E-invoice — ETA', 'إيصال إلكتروني — مصلحة الضرائب')}</div>
             </div>
           ) : undefined
         }

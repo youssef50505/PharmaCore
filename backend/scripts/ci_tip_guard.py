@@ -34,6 +34,8 @@ import argparse
 import os
 import re
 import subprocess
+import urllib.error
+import urllib.request
 
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
@@ -95,12 +97,40 @@ def decide(repo: str, branch: str, sha: str, event: str, git: str = "git") -> tu
                         f"skipped, because the newer head contains this one and its own run does the full suite.")
 
 
+def cancel_run(repo: str, run_id: str, token: str, api: str = "https://api.github.com", opener=urllib.request.urlopen):
+    """Ask GitHub to cancel this run. Returns (ok, message); never raises.
+
+    A superseded run used to skip its jobs and finish as `success`, which a reader takes for a green build of that
+    commit while the tests never ran. A cancelled run cannot be read that way. The cancel also frees the slot at
+    once. When the call fails (no permission, network), the caller keeps the old behaviour: the jobs skip and the
+    `superseded` job says so, so a permissions problem degrades to the skip and never to a hung run.
+    """
+    req = urllib.request.Request(
+        f"{api}/repos/{repo}/actions/runs/{run_id}/cancel", method="POST", data=b"",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                 "X-GitHub-Api-Version": "2022-11-28"},
+    )
+    try:
+        with opener(req, timeout=30) as resp:
+            status = getattr(resp, "status", 202)
+    except urllib.error.HTTPError as exc:
+        return False, f"GitHub answered {exc.code} to the cancel request"
+    except Exception as exc:  # noqa: BLE001 - a failed cancel must fall back to the skip, never raise
+        return False, f"the cancel request failed ({type(exc).__name__}: {str(exc)[:120]})"
+    if status not in (200, 202):
+        return False, f"GitHub answered {status} to the cancel request"
+    return True, "GitHub accepted the cancel request"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True, help="owner/name")
     parser.add_argument("--branch", default="main")
     parser.add_argument("--sha", required=True, help="the commit this run is building")
     parser.add_argument("--event", default="push", help="github.event_name")
+    parser.add_argument("--cancel-run-id", default="",
+                        help="when the head is superseded, cancel this run through the API (needs GITHUB_TOKEN with "
+                             "actions: write); on any failure the jobs skip as before")
     args = parser.parse_args(argv)
 
     is_tip, tip, note = decide(args.repo, args.branch, args.sha, args.event)
@@ -120,6 +150,31 @@ def main(argv: list[str] | None = None) -> int:
     print(f"is_tip={value}: {note}")
     if not is_tip and os.environ.get("GITHUB_ACTIONS"):
         print("::warning title=Superseded head::this run builds a commit that is no longer the tip; its jobs are skipped")
+    if not is_tip and args.cancel_run_id:
+        # Outputs and summary are already written, so if the cancel works and kills this job nothing is lost, and
+        # if it does not work the `superseded` job and the skipped matrix are exactly what they were before.
+        # A cancel cannot be undone the way a skip can: a run cancelled by mistake loses the verification of that
+        # commit and nobody notices. So the tip is checked a second time, right before the call, and the run is
+        # cancelled only if both checks say superseded. decide() fails open, so an error or a missing ref in the
+        # second check reads as "tip" and the run is not cancelled.
+        again_is_tip, again_tip, _ = decide(args.repo, args.branch, args.sha, args.event)
+        token = os.environ.get("GITHUB_TOKEN", "")
+        if again_is_tip:
+            line = (f"NOT CANCELLED: the SECOND tip check, made just before the cancel, did not confirm that this head "
+                    f"is superseded (it saw {again_tip or 'no usable tip'}). The first check said superseded, so the "
+                    f"jobs skip as before; this run will read as success, and the `superseded` job is the only signal "
+                    f"that nothing ran.")
+        else:
+            ok, msg = (cancel_run(args.repo, args.cancel_run_id, token) if token
+                       else (False, "no GITHUB_TOKEN was provided"))
+            line = (f"Cancelling this run: both tip checks agree this head is superseded, and {msg}. A cancelled run "
+                    f"cannot be read as a green build." if ok else
+                    f"CANCEL FAILED: {msg}. Falling back to skipping the jobs; this run will read as success, and the "
+                    f"`superseded` job is the only signal that nothing ran.")
+        print(line)
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+                fh.write(f"\n{line}\n")
     return 0
 
 

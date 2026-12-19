@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_purchases_"))
@@ -18,6 +19,7 @@ from app.main import app  # noqa: E402
 from app.core.errors import ApiError  # noqa: E402
 from app.models import Medicine, MedicineBatch, Notification, PurchaseOrder, Supplier, SupplierPayment, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
+from tests.support import assert_money_delta  # noqa: E402
 from app.core import clock
 
 LOGINS = {"admin": ("admin", "admin123"), "pharmacist": ("pharmacist", "pharma123"),
@@ -317,12 +319,12 @@ class PurchaseTests(unittest.TestCase):
                 po_paid = sum(
                     (p.paid_amount for p in db.query(PurchaseOrder)
                      .filter(PurchaseOrder.supplier_id == sup.id, PurchaseOrder.status != "cancelled").all()),
-                    0.0,
+                    0,
                 )
                 pays = sum(
                     (p.amount for p in db.query(SupplierPayment)
                      .filter(SupplierPayment.supplier_id == sup.id, SupplierPayment.purchase_order_id.isnot(None)).all()),
-                    0.0,
+                    0,
                 )
                 self.assertAlmostEqual(po_paid, pays, places=2, msg=f"supplier {sup.name_en}")
         finally:
@@ -331,7 +333,10 @@ class PurchaseTests(unittest.TestCase):
         ibn = next(s for s in self.call("admin", "GET", "/api/suppliers").json() if "Ibnsina" in s["name_en"])
         st = self.call("admin", "GET", f"/api/suppliers/{ibn['id']}/statement").json()
         self.assertEqual(st["total_paid"], 8000.0)
-        self.assertEqual(st["balance_due"], 6836.0)
+        # the balance is what Ibnsina's own orders load minus what has been paid, so it is read off the statement's
+        # orders instead of a typed figure: the seeded orders now carry the batches they supplied (#2082)
+        expected = sum(Decimal(str(p["total_amount"])) for p in st["purchase_orders"]) - Decimal(str(st["total_paid"]))
+        self.assertEqual(Decimal(str(st["balance_due"])), expected)
         self.assertEqual(st["purchase_orders"][0]["paid_amount"], 8000.0)
         self.assertEqual(len(st["payments"]), 1)
 
@@ -353,16 +358,25 @@ class PurchaseTests(unittest.TestCase):
         self.assertIn("spreadsheetml", r.headers["content-type"])
         self.assertEqual(self.call("cashier", "GET", "/api/reports/export?report_type=purchases&fmt=pdf").status_code, 403)
 
-    def test_14_duplicate_batch_number_rejected(self):
+    def test_14_a_second_receipt_of_the_same_lot_merges_into_that_batch(self):
+        # #1468: the same printed lot arriving again is the rest of that lot, not a duplicate to refuse
         sid = self.mk_supplier()
         po1 = self.mk_po(sid, qty=3, cost=10.0)
         self.assertEqual(self.receive(po1, 3, batch="DUP-1").status_code, 200)
         po2 = self.mk_po(sid, qty=3, cost=10.0)
         r = self.receive(po2, 3, batch="DUP-1")
-        self.assertEqual(r.status_code, 400)
-        self.assertIn("already exists", r.json()["detail"])
-        # a different batch number on the same medicine still works
-        self.assertEqual(self.receive(po2, 3, batch="DUP-2").status_code, 200)
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            rows = db.query(MedicineBatch).filter(MedicineBatch.medicine_id == self.med_id,
+                                                  MedicineBatch.batch_number == "DUP-1").all()
+            self.assertEqual(len(rows), 1, "the remainder must pour into the batch already on the shelf")
+            self.assertEqual(rows[0].quantity, 6)
+        finally:
+            db.close()
+        # a different batch number on the same medicine is still its own batch
+        po3 = self.mk_po(sid, qty=3, cost=10.0)
+        self.assertEqual(self.receive(po3, 3, batch="DUP-2").status_code, 200)
 
     def test_15_payment_terms_parsing(self):
         from app.shared.services import payment_terms_days
@@ -373,18 +387,30 @@ class PurchaseTests(unittest.TestCase):
 
     def test_16_payables_aging_and_overdue_alert(self):
         sid = self.mk_supplier()  # default payment_terms Net 30
+        # the demo shop carries its own overdue delivery now, so every figure here is asserted as the change this test
+        # is worth rather than as an absolute: our supplier's row may already hold a balance (#2082)
+        _row = next((e for e in self.call("admin", "GET", "/api/purchases/payables-aging").json()["suppliers"]
+                     if e["supplier_id"] == sid), None)
+        _cur0 = float(_row["buckets"]["current"]) if _row else 0.0
+        _over0 = float(_row["overdue_total"]) if _row else 0.0
         po_id = self.mk_po(sid, qty=10, cost=20.0)
         self.receive(po_id, 10, batch="BAGE")
         r = self.call("admin", "GET", "/api/purchases/payables-aging")
         self.assertEqual(r.status_code, 200, r.text)
         entry = next(e for e in r.json()["suppliers"] if e["supplier_id"] == sid)
-        self.assertEqual(entry["buckets"]["current"], 200.0)
-        self.assertEqual(entry["overdue_total"], 0.0)
+        assert_money_delta(self, _cur0, entry["buckets"]["current"], 200.0, "the current bucket")
+        assert_money_delta(self, _over0, entry["overdue_total"], 0.0, "the overdue total")
         self.assertEqual(entry["overdue_pos"], [])
         # not overdue: no alert
         db = SessionLocal()
         try:
-            self.assertEqual(db.query(Notification).filter(Notification.category == "payables_overdue").count(), 0)
+            # the demo now carries a delivery from six weeks ago, so a payables alert may already exist: "no alert at
+            # all" was a property of the fixture, not of the code. What this test means is that no alert names the
+            # supplier it created, which is true whatever the seed holds (#2082)
+            _name = next(x["name_en"] for x in self.call("admin", "GET", "/api/suppliers").json() if x["id"] == sid)
+            _notes = db.query(Notification).filter(Notification.category == "payables_overdue").all()
+            self.assertFalse([n for n in _notes if _name in (n.message_en or "")],
+                             f"an overdue alert names {_name}, which is not overdue")
             # push the receipt 40 days into the past: due date (Net 30) passed 10 days ago
             po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
             po.order_date = clock.today() - timedelta(days=40)
@@ -394,19 +420,19 @@ class PurchaseTests(unittest.TestCase):
             db.close()
         r = self.call("admin", "GET", "/api/purchases/payables-aging")
         entry = next(e for e in r.json()["suppliers"] if e["supplier_id"] == sid)
-        self.assertEqual(entry["buckets"]["current"], 0.0)
-        self.assertEqual(entry["buckets"]["1-30"], 200.0)
-        self.assertEqual(entry["overdue_total"], 200.0)
+        assert_money_delta(self, _cur0, entry["buckets"]["current"], 0.0, "the current bucket")
+        assert_money_delta(self, 0.0, entry["buckets"]["1-30"], 200.0, "the 1-30 bucket")
+        assert_money_delta(self, _over0, entry["overdue_total"], 200.0, "the overdue total")
         self.assertEqual(entry["max_days_overdue"], 10)
         self.assertEqual(entry["overdue_pos"][0]["po_number"], self.po(po_id)["po_number"])
-        self.assertEqual(r.json()["overdue_total"], entry["overdue_total"])
+        self.assertGreaterEqual(r.json()["overdue_total"], entry["overdue_total"])
         # alert created once, not on every poll
         self.call("admin", "GET", "/api/purchases/payables-aging")
         db = SessionLocal()
         try:
             n = db.query(Notification).filter(Notification.category == "payables_overdue").all()
-            self.assertEqual(len(n), 1)
-            self.assertIn("200.00", n[0].message_en)
+            self.assertEqual(len(n), 1)  # one alert per category, not one per poll
+            self.assertIn(_name, n[0].message_en)  # ours is the longest overdue, so it is the one named
         finally:
             db.close()
         # pharmacist is not allowed

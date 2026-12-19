@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { desktopFailure } from '../lib/desktopErrors';
 import {
   Activity,
   AlertTriangle,
@@ -20,7 +21,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { formatSize, formatDate, formatNum } from '@/shared/i18n/i18n';
 import {
   DesktopBackupEntry,
   DesktopConfig,
@@ -73,16 +74,6 @@ const STATUS_STYLES: Record<DesktopEngineStatus['state'], { badge: string; ar: s
   },
 };
 
-function formatFileSize(bytes: number, lang: 'ar' | 'en'): string {
-  if (bytes >= 1024 * 1024) {
-    return `${formatNum(bytes / (1024 * 1024), lang, 2)} MB`;
-  }
-  if (bytes >= 1024) {
-    return `${formatNum(bytes / 1024, lang, 1)} KB`;
-  }
-  return `${formatNum(bytes, lang)} B`;
-}
-
 export const DesktopControlPanel: React.FC = () => {
   const { lang, notify } = useApp();
   const bridge = getDesktopBridge();
@@ -106,7 +97,6 @@ export const DesktopControlPanel: React.FC = () => {
   const [calibration, setCalibration] = useState<DesktopPrinterCalibration | null>(null);
   const [savingCalibration, setSavingCalibration] = useState(false);
   const [printingCalibration, setPrintingCalibration] = useState(false);
-  const [scannerCapturing, setScannerCapturing] = useState(false);
   const [scannerReading, setScannerReading] = useState<{
     event: DesktopScannerScanEvent;
     diagnostics: DesktopScannerDiagnostics | null;
@@ -210,10 +200,30 @@ export const DesktopControlPanel: React.FC = () => {
     setSaving(true);
     try {
       const saved = await bridge.saveConfig(cfg);
-      setCfg(saved);
+      if (!saved.ok || !saved.config) {
+        // A refusal comes back as a code: the sentence the operator reads is ours, in their language, and the English
+        // line the main process logged stays in the log. Never show that text in a toast.
+        console.warn('[desktop] save-config refused:', saved.code, saved.message);
+        const copy = desktopFailure(saved.code);
+        notify(copy ? L(copy[0], copy[1]) : L('تعذر حفظ إعدادات الديسكتوب', 'Error saving desktop config'), 'error');
+        return;
+      }
+      setCfg(saved.config);
       bridge.getStatus?.().then(setStatus).catch(() => {});
       bridge.getPrinterCalibration?.().then(setCalibration).catch(() => {});
-      notify(L('تم حفظ إعدادات تطبيق الديسكتوب بنجاح', 'Desktop settings saved'));
+      if (saved.restarted) {
+        // A port, database address, mode or backup-folder change restarts the bundled engine. On the counter that is a
+        // few seconds where the till cannot sell, so the toast says it rather than a plain "saved".
+        notify(
+          L(
+            'تم حفظ الإعدادات، والمحرك اتعاد تشغيله. الكاشير هيقف ثواني لحد ما يرجع.',
+            'Settings saved. The engine restarted, so the till pauses for a few seconds.'
+          ),
+          'info'
+        );
+      } else {
+        notify(L('تم حفظ إعدادات تطبيق الديسكتوب بنجاح', 'Desktop settings saved'));
+      }
     } catch (err: any) {
       notify(err?.message || L('تعذر حفظ إعدادات الديسكتوب', 'Error saving desktop config'), 'error');
     } finally {
@@ -339,7 +349,9 @@ export const DesktopControlPanel: React.FC = () => {
       if (res.ok) {
         notify(L('تم إرسال ورقة المعايرة للطابعة', 'Calibration slip sent to the printer'));
       } else {
-        notify(res.error || L('تعذر طباعة ورقة المعايرة', 'Failed to print the calibration slip'), 'error');
+        // the spooler's English is not a sentence a pharmacist can act on: say what to check, and keep the raw text
+        // in the log the panel already collects
+        notify(L('الطابعة مش متاحة دلوقتي — اتأكد إنها متوصلة ومشغّلة ومختارة في الإعدادات، وجرّب تاني.', 'The printer is not available right now. Check it is connected, switched on and selected in Settings, then try again.'), 'error');
       }
     } catch (err: any) {
       notify(err?.message || L('تعذر طباعة ورقة المعايرة', 'Failed to print the calibration slip'), 'error');
@@ -348,25 +360,6 @@ export const DesktopControlPanel: React.FC = () => {
     }
   };
 
-  const handleToggleScannerCapture = async () => {
-    if (!bridge) return;
-    const next = !scannerCapturing;
-    try {
-      const res = await bridge.setScannerCapture(next);
-      if (res.ok) {
-        setScannerCapturing(next);
-        notify(
-          next
-            ? L('بدأ التقاط الباركود — امسح عبوة الآن', 'Scanner capture started — scan a pack now')
-            : L('تم إيقاف التقاط الباركود', 'Scanner capture stopped')
-        );
-      } else {
-        notify(res.error || L('تعذر تشغيل التقاط الباركود', 'Failed to start scanner capture'), 'error');
-      }
-    } catch (err: any) {
-      notify(err?.message || L('تعذر تشغيل التقاط الباركود', 'Failed to start scanner capture'), 'error');
-    }
-  };
 
   const handleOpenCashDrawer = async () => {
     setOpeningDrawer(true);
@@ -842,7 +835,7 @@ export const DesktopControlPanel: React.FC = () => {
                 {printersFailed
                   ? L('مقدرناش نقرا قائمة الطابعات من الجهاز. اتأكد إن خدمة الطباعة شغالة وبعدين اضغط تحديث الطابعات.',
                       'The printer list could not be read from this machine. Check the print service, then refresh the list.')
-                  : L('مفيش طابعة متعرّفة على الجهاز. وصّل الطابعة وشغّلها وبعدين اضغط تحديث الطابعات.',
+                  : L('لا توجد طابعة متعرّفة على الجهاز. وصّل الطابعة وشغّلها وبعدين اضغط تحديث الطابعات.',
                       'No printer found on this machine. Connect and switch the printer on, then refresh the list.')}
               </p>
             )}
@@ -1061,24 +1054,15 @@ export const DesktopControlPanel: React.FC = () => {
             </div>
 
             <div className="border-t border-slate-200/80 pt-3 space-y-2">
+              {/* Capture is not offered as a switch: while it is on, the shell stops every printable keystroke
+                  before the page sees it, so the cashier's keyboard goes dead. The till does not need it either -
+                  a burst in a quantity cell is recognised in the page (pos/lib/scanIntake.ts) and the search box
+                  opens before the second character of a scan lands. Read-out below stays for support. */}
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleToggleScannerCapture}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-bold cursor-pointer ${
-                    scannerCapturing
-                      ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                      : 'border border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
-                  }`}
-                >
-                  {scannerCapturing
-                    ? L('إيقاف التقاط الباركود', 'Stop scanner capture')
-                    : L('بدء التقاط الباركود', 'Start scanner capture')}
-                </button>
                 <span className="text-[11px] text-slate-500">
                   {L(
-                    'يقرأ باركود GS1 ثنائي الأبعاد حتى لو كان المؤشر خارج خانة البحث',
-                    'Captures a GS1 2D scan even when the search field is not focused'
+                    'القراءة اللي تحت بتتعرض لما شاشة البيع تستقبل باركود. مفيش زرار لتشغيل الالتقاط لأن الالتقاط بيوقف الكيبورد كله وقت ما يكون شغال.',
+                    'The reading below appears when the till receives a barcode. There is no capture switch: while capture is on, the whole keyboard stops reaching the page.'
                   )}
                 </span>
               </div>
@@ -1172,7 +1156,7 @@ export const DesktopControlPanel: React.FC = () => {
                     {L('آخر نسخة محلية:', 'Latest local backup:')}
                   </span>{' '}
                   <code dir="ltr" className="font-mono text-slate-700">{backups[0].name}</code>{' '}
-                  <span>({formatFileSize(backups[0].sizeBytes, lang)})</span>
+                  <span>({formatSize(backups[0].sizeBytes, lang)})</span>
                   {' • '}
                   <span>{formatDate(backups[0].modifiedAt, lang, true)}</span>
                 </div>

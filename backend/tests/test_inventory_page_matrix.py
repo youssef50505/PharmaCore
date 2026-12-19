@@ -92,6 +92,20 @@ class Api:
         assert r.status_code == 200, r.text
         return r.json()["id"]
 
+    def expired_batch(self, medicine_id, quantity=5, days_ago=1, purchase_price=10.0, branch_id=None):
+        """A lot that is already expired. POST refuses an expired expiry now, so it is created live and dated back
+        in the table - what PATCH /api/medicines/batches/{id} does when a shelf check finds the date has passed."""
+        batch = self.batch(medicine_id, quantity=quantity, expiry=LATER(30), purchase_price=purchase_price,
+                           branch_id=branch_id)
+        db = SessionLocal()
+        try:
+            db.query(MedicineBatch).filter(MedicineBatch.id == batch).update(
+                {"expiry_date": clock.today() - timedelta(days=days_ago), "status": "expired"})
+            db.commit()
+        finally:
+            db.close()
+        return batch
+
     def quantity(self, batch_id):
         db = SessionLocal()
         try:
@@ -174,7 +188,7 @@ def test_valuation_counts_only_live_stock(api):
     before = api.overview("admin", branch_id=api.branch_main)["valuation"]
     med = api.medicine(purchase_price=10.0, selling_price=25.0)
     api.batch(med, quantity=4, purchase_price=10.0)
-    api.batch(med, quantity=3, expiry=LATER(-5), purchase_price=10.0)  # already expired: not live stock
+    api.expired_batch(med, quantity=3, days_ago=5, purchase_price=10.0)  # already expired: not live stock
     after = api.overview("admin", branch_id=api.branch_main)["valuation"]
 
     assert after["total_active_units"] - before["total_active_units"] == 4  # only the live batch
@@ -231,7 +245,7 @@ def test_search_folds_arabic_spelling_variants(api):
 def test_status_filter_matches_the_status_the_row_shows(api):
     med = api.medicine()
     live = api.batch(med, quantity=5)
-    gone = api.batch(med, quantity=5, expiry=LATER(-1))
+    gone = api.expired_batch(med, quantity=5)
 
     active = api.overview("admin", batch_status="active")["batches"]
     expired = api.overview("admin", batch_status="expired")["batches"]
@@ -356,7 +370,7 @@ def test_adjust_refuses_an_unknown_batch(api):
 
 
 def test_adjust_refuses_stock_in_on_an_expired_batch(api):
-    batch = api.batch(api.medicine(), quantity=5, expiry=LATER(-1))
+    batch = api.expired_batch(api.medicine(), quantity=5)
     r = api.adjust(batch, movement_type="adjustment_in", quantity=3)
     assert r.status_code == 400 and "batch_not_active" in r.text
     assert api.quantity(batch) == 5

@@ -5,12 +5,12 @@ report and the finance summary. Expected cash = opening cash + cash sales (and t
 cash supplier payments in the shift window; handovers restart the window at the last counted amount.
 """
 import json
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from decimal import Decimal
 from app.core import clock
 from app.core.errors import ApiError
 from app.core.permissions import (
@@ -22,11 +22,13 @@ from app.core.permissions import (
 from app.models import (
     AuditLog, Branch, CashOutRequest, ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleItem,
     StatutorySettlement,
-    SaleReturn, Shift, ShiftHandover, SupplierPayment, SystemSetting, User,
+    ReturnApprovalRequest, SaleReturn, Shift, ShiftHandover, SupplierPayment, SystemSetting, User,
 )
 from app.shared.services import D, money_float, money_round
 
-CASH_OUT_CATEGORIES = {"utilities", "maintenance", "other", "rent", "marketing", "supplies", "transport", "purchases", "hawader"}
+# "purchases" is not here: stock bought for the pharmacy is received against its purchase order, which is what creates
+# the batch and moves the inventory. A drawer payment for it paid for goods the stock ledger never saw.
+CASH_OUT_CATEGORIES = {"utilities", "maintenance", "other", "rent", "marketing", "supplies", "transport", "hawader"}
 CORRECTION_TYPES = {"cash_adjustment", "drawer_short", "drawer_over", "other"}
 DEFAULT_CASH_OUT_THRESHOLD = "200"
 
@@ -48,11 +50,23 @@ def shift_handovers(db: Session, shift: Shift) -> list:
 
 
 def drawer_segment(db: Session, shift: Shift):
-    """The drawer is counted again at every handover, so expected cash restarts from the last counted amount."""
+    """The drawer is counted again at every handover and at every reopen, so expected cash restarts from the last
+    counted amount - the one the person standing at the drawer stated.
+
+    A reopened drawer is a new segment: the money that went into it before the reopen was counted, taken out and
+    closed on, so counting it again expects cash the drawer no longer holds (a reopen after 200.00 in and 200.00
+    taken out expected 400.00 with 200.00 in the drawer, #2028). The reopen's own counted figure is the baseline; when
+    the person reopening did not state one, the segment starts at zero and the third value says so, so the page can
+    print "not counted" instead of a zero nobody measured. Three values, not two: every caller that has the segment
+    has the answer, and no caller pays a second query for it."""
     last = db.query(ShiftHandover).filter(ShiftHandover.shift_id == shift.id).order_by(ShiftHandover.id.desc()).first()
+    reopened = getattr(shift, "reopened_at", None)
+    if reopened and (last is None or reopened >= last.created_at):
+        stated = shift.reopen_counted_cash is not None
+        return reopened, (D(shift.reopen_counted_cash) if stated else Decimal("0")), stated
     if last:
-        return last.created_at, D(last.counted_cash)
-    return shift.opened_at, D(shift.opening_cash)
+        return last.created_at, D(last.counted_cash), True
+    return shift.opened_at, D(shift.opening_cash), True
 
 
 def shift_window(shift: Shift, start=None):
@@ -79,6 +93,22 @@ def drawer_condition(model, shift: Shift, start, end, time_col=None):
     )
 
 
+def claim_settlement_condition(shift: Shift, start, end):
+    """A cash settlement inside a drawer.
+
+    An open drawer counts only what is tagged to it: an untagged row is the safe, or a row written before drawers were
+    recorded, and it is not this till's cash (the daily closing counts it outside the drawers). A closed shift keeps
+    the figures it was closed on, so an untagged row inside its window still counts there, which is exactly the rule
+    `drawer_condition` documents.
+    """
+    cond = drawer_condition(ClaimSettlement, shift, start, end)
+    if shift.closed_at is None:
+        # a settlement taken back is money that left the drawer again, so an open drawer stops counting it (#1981).
+        # A closed drawer keeps the figures it was closed on, the same rule as every other row in it.
+        cond = and_(cond, ClaimSettlement.shift_id == shift.id, ClaimSettlement.reversed_at.is_(None))
+    return cond
+
+
 def drawers_open_at(db: Session, shift: Shift, start, end) -> list:
     """The branch's shifts that overlap this drawer's segment: the drawers an untagged cash row could belong to."""
     return (
@@ -87,6 +117,23 @@ def drawers_open_at(db: Session, shift: Shift, start, end) -> list:
                 or_(Shift.closed_at.is_(None), Shift.closed_at >= start))
         .all()
     )
+
+
+def drawer_counted(db: Session, branch_id: int, ts, shift_id) -> bool:
+    """Whether a cash row is counted by a drawer, for the surfaces that list rows instead of one drawer's figures.
+
+    It names a drawer, or exactly one drawer of its branch was open when it was written - the same rule
+    `untagged_cash_counts` applies inside a shift (#2228). Two drawers open means office cash and no drawer counted
+    it, which is what the daily closing reports as cash outside the drawers.
+    """
+    if shift_id is not None:
+        return True
+    if ts is None:
+        return False
+    open_at = (db.query(Shift.id)
+               .filter(Shift.branch_id == branch_id, Shift.opened_at <= ts,
+                       or_(Shift.closed_at.is_(None), Shift.closed_at >= ts)).all())
+    return len(open_at) == 1
 
 
 def untagged_cash_counts(drawers: list, ts) -> bool:
@@ -359,8 +406,86 @@ def credit_return_cash_parts(db: Session, returns: list) -> dict:
     return out
 
 
+def refund_rails(sale: Sale) -> dict:
+    """The rails a whole-invoice refund handed money back on.
+
+    A split sale refunds each leg on its own rail, so a wallet or card statement can be tied to the day. A credit or
+    pay-at-the-door sale only ever handed over what the customer actually paid: the rest of the refund cancelled debt
+    that never was money, and it stays out of the rails."""
+    if is_split(sale):
+        return {m: D(v) for m, v in split_method_amounts(sale).items() if m != "insurance" and D(v) != 0}
+    if sale.refund_debt_cancelled is not None or getattr(sale, "cash_at_door", False) or sale.payment_method == "credit":
+        paid = refund_cash_out(sale)
+        return {"cash": paid} if paid > 0 else {}
+    return {sale.payment_method: D(sale.total_amount)}
+
+
+def returns_breakdown(db: Session, returns: list, refunded_sales=()) -> dict:
+    """One definition of what a set of returns gave back, and where each pound of it came from.
+
+    A return gives back the value of what came back (`refund_amount`; a whole-invoice refund gives back the invoice).
+    That money comes from at most four places, and they always add up to the total:
+      cash            what left a drawer
+      card/wallet/... the rail a split-tender sale paid the customer back on
+      insurance       the insurer's share reversed (`company_part`), which was never the customer's money
+      debt_cancelled  the customer's debt cancelled (`debt_part`), which was never money at all
+    The day sheet, the shift slip and the profit and loss read this, so no two of them can disagree about what the
+    day gave back (#1543)."""
+    cash = Decimal("0")
+    insurance = Decimal("0")
+    debt_cancelled = Decimal("0")
+    rails: dict[str, Decimal] = {}
+    total = Decimal("0")
+    returns = list(returns)
+    credit_cash = credit_return_cash_parts(db, returns)
+    for ret in returns:
+        amount = D(ret.refund_amount)
+        total += amount
+        company = D(ret.company_part or 0)
+        insurance += company
+        stored = return_rails(ret)
+        if stored is not None:
+            for method, value in stored.items():
+                if method == "cash":
+                    cash += D(value)
+                elif D(value) != 0:
+                    rails[method] = rails.get(method, Decimal("0")) + D(value)
+            debt_cancelled += D(ret.debt_part or 0)
+            continue
+        if ret.refund_method == "credit":
+            paid = credit_cash.get(ret.id, Decimal("0"))
+            cash += paid
+            debt_cancelled += amount - company - paid
+            continue
+        rest = amount - company - D(ret.debt_part or 0)
+        debt_cancelled += D(ret.debt_part or 0)
+        if ret.refund_method == "cash":
+            cash += rest
+        elif rest != 0:
+            rails[ret.refund_method] = rails.get(ret.refund_method, Decimal("0")) + rest
+    for sale in refunded_sales:
+        total += D(sale.total_amount)
+        debt_cancelled += D(sale.refund_debt_cancelled or 0)
+        for method, value in refund_rails(sale).items():
+            if method == "cash":
+                cash += D(value)
+            elif D(value) != 0:
+                rails[method] = rails.get(method, Decimal("0")) + D(value)
+    by_method = {"cash": cash} if cash != 0 else {}
+    for method, value in rails.items():
+        by_method[method] = by_method.get(method, Decimal("0")) + value
+    return {
+        "total": total,
+        "cash": cash,
+        "insurance": insurance,
+        "debt_cancelled": debt_cancelled,
+        "by_method": by_method,
+        "parts_total": cash + sum(rails.values(), Decimal("0")) + insurance + debt_cancelled,
+    }
+
+
 def shift_figures(db: Session, shift: Shift) -> dict:
-    start, opening = drawer_segment(db, shift)
+    start, opening, baseline_stated = drawer_segment(db, shift)
     start, end = shift_window(shift, start)
     sales = (
         db.query(Sale).options(selectinload(Sale.payments))
@@ -402,9 +527,9 @@ def shift_figures(db: Session, shift: Shift) -> dict:
 
     # returns made in this shift (partial or full): money goes back the way the sale was paid
     returns = db.query(SaleReturn).filter(drawer_condition(SaleReturn, shift, start, end)).all()
-    returns_total = sum((D(r.refund_amount) for r in returns), Decimal("0"))
-    refunds_cash += sum((return_cash_part(r) for r in returns), Decimal("0"))
-    refunds_cash += sum(credit_return_cash_parts(db, returns).values(), Decimal("0"))
+    returns_parts = returns_breakdown(db, returns)
+    returns_total = returns_parts["total"]
+    refunds_cash += returns_parts["cash"]
     # the sales total of this shift is net of returns on its own invoices that are still open
     shift_sale_ids = {s.id for s in sales if s.status == "completed"}
     for r in returns:
@@ -442,7 +567,7 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     # cash a company handed over for its claims at this counter: it is in the drawer, so the count must expect it.
     # A settlement with no drawer (a transfer, the safe, or anything recorded before drawers were recorded) is not here.
     settle_cash = sum((D(s.amount) for s in db.query(ClaimSettlement).filter(
-        drawer_condition(ClaimSettlement, shift, start, end), ClaimSettlement.method == "cash").all()), Decimal("0"))
+        claim_settlement_condition(shift, start, end), ClaimSettlement.method == "cash").all()), Decimal("0"))
     # cash paid to the insurance and tax authority out of this till: it left the drawer like a cash expense, so the
     # count must expect less. A bank remittance carries no drawer and is not here.
     statutory_cash = sum(
@@ -456,24 +581,37 @@ def shift_figures(db: Session, shift: Shift) -> dict:
                            - supplier_cash - statutory_cash)
     return {
         "invoices": sum(1 for s in sales if s.status == "completed"),
+        # what the till actually rang, before returns: the slip has to show it beside the net, or "1 invoice,
+        # 46.00" for a shift that rang four invoices and 161.00 reads as a drawer that lost money (#1613)
+        "invoices_rung": len(sales),
+        "gross_sales": money_float(sum((D(s.total_amount) for s in sales), Decimal("0"))),
         "sales_total": money_float(sum(by_method.values(), Decimal("0"))),
         "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(by_method.items())],
+        # false only for a reopened drawer whose count nobody stated: the page says the baseline was not counted
+        # instead of printing a zero nobody measured (#2028)
+        "drawer_baseline_stated": baseline_stated,
         "cash_sales": money_float(cash_sales),
         "cash_debt_collections": money_float(debt_cash),
         "cash_delivery_remittances": money_float(remit_cash),
         "cash_claim_settlements": money_float(settle_cash),
         "cash_refunds": money_float(refunds_cash),
         "returns_total": money_float(returns_total),
+        "returns_cash": money_float(returns_parts["cash"]),
+        "returns_insurance": money_float(returns_parts["insurance"]),
+        "returns_debt_cancelled": money_float(returns_parts["debt_cancelled"]),
         "cash_expenses": money_float(expenses_cash),
         "cash_supplier_payments": money_float(supplier_cash),
         "cash_statutory_settlements": money_float(statutory_cash),
         "expected_cash": money_float(expected),
+        # what the drawer held when its segment began: the shift's float, or the cash counted at the last handover.
+        # `expected` is built from this number, so any block that explains `expected` has to start from it too (#2226)
+        "opening_cash": money_float(opening),
     }
 
 
 def figures_by_person(db: Session, shift: Shift) -> list:
     """Owner only: cash in and out of the drawer during the shift, per person, with the sessions they worked under."""
-    start, opening = drawer_segment(db, shift)
+    start, opening, _baseline_stated = drawer_segment(db, shift)
     start, end = shift_window(shift, start)
     acc: dict[int, dict] = {}
 
@@ -535,7 +673,9 @@ def figures_by_person(db: Session, shift: Shift) -> list:
     for cp in db.query(CustomerPayment).filter(drawer_condition(CustomerPayment, shift, start, end),
                                                CustomerPayment.method == "cash").all():
         row(cp.user_id, None)["cash_debt_collections"] += D(cp.amount)
-    for st in db.query(ClaimSettlement).filter(drawer_condition(ClaimSettlement, shift, start, end),
+    # only the settlement tagged to this drawer: a row with no shift_id is the safe or a row written before drawers
+    # were recorded, and it is not this till's cash (the daily closing counts it outside the drawers)
+    for st in db.query(ClaimSettlement).filter(claim_settlement_condition(shift, start, end),
                                                ClaimSettlement.method == "cash").all():
         row(st.user_id, None)["cash_claim_settlements"] += D(st.amount)
     # the same predicate shift_figures uses: a payment tagged with another drawer of the same branch must not be
@@ -647,10 +787,50 @@ def all_cash_out_requests(db: Session, shift: Shift) -> list:
              "decision_note": r.decision_note or ""} for r in rows]
 
 
+def pending_return_requests(db: Session, shift: Shift) -> list:
+    """Returns asked for at this drawer and still waiting for the owner (#2013).
+
+    The money is still in the drawer and the customer has already gone home: a slip that does not print this line
+    closes the shift looking balanced while the shop owes it. Nothing here moves money - it is what the drawer owes.
+    """
+    rows = (db.query(ReturnApprovalRequest)
+            .filter(ReturnApprovalRequest.shift_id == shift.id, ReturnApprovalRequest.status == "pending")
+            .order_by(ReturnApprovalRequest.id).all())
+    out = []
+    for r in rows:
+        sale = db.get(Sale, r.sale_id) if r.sale_id else None
+        out.append({
+            "id": r.id,
+            "at": r.created_at.isoformat() if r.created_at else None,
+            "requested_by": person_name(db.get(User, r.requested_by)),
+            "amount": money_float(D(r.total)),
+            "refund_method": r.refund_method or "cash",
+            "invoice_number": (getattr(sale, "invoice_number", "") or "") if sale is not None else "",
+            "reason": r.reason or "",
+        })
+    return out
+
+
+def returns_paid_here_from_another_shift(db: Session, shift: Shift) -> list:
+    """Returns this drawer paid for a request an earlier drawer took (#2013).
+
+    The refund comes out of this shift's cash, but the customer was asked for it at another till. Without the origin
+    line the slip reads as if this shift sold and refunded it itself, and the earlier drawer closes owing nothing.
+    """
+    rows = (db.query(ReturnApprovalRequest, SaleReturn)
+            .join(SaleReturn, SaleReturn.id == ReturnApprovalRequest.sale_return_id)
+            .filter(ReturnApprovalRequest.status == "approved", SaleReturn.shift_id == shift.id,
+                    or_(ReturnApprovalRequest.shift_id.is_(None), ReturnApprovalRequest.shift_id != shift.id))
+            .order_by(ReturnApprovalRequest.id).all())
+    return [{"id": r.id, "from_shift_id": r.shift_id, "amount": money_float(D(r.total)),
+             "sale_return_id": r.sale_return_id,
+             "decided_at": r.decided_at.isoformat() if r.decided_at else None} for r, _ret in rows]
+
+
 def slip_top_items(db: Session, shift: Shift, limit: int = 5) -> list:
     """Best-selling medicines of the drawer segment, by kept revenue (completed sales only; refunded invoices
     are what the returns_total line is for). Names only: the slip is printed and forwarded."""
-    start, _opening = drawer_segment(db, shift)
+    start, _opening, _baseline_stated = drawer_segment(db, shift)
     start, end = shift_window(shift, start)
     rows = (
         db.query(SaleItem.medicine_name_en, SaleItem.medicine_name_ar, func.sum(SaleItem.line_total))
@@ -664,7 +844,19 @@ def slip_top_items(db: Session, shift: Shift, limit: int = 5) -> list:
     return [{"name_en": r[0], "name_ar": r[1] or "", "total": money_float(D(r[2]))} for r in rows]
 
 
+def returns_not_sellable(db: Session, shift: Shift) -> dict:
+    """What this drawer refunded for goods that came back damaged, opened or expired (#2014)."""
+    from app.models import SaleReturnItem
+    count, amount = (db.query(func.count(SaleReturnItem.id), func.coalesce(func.sum(SaleReturnItem.amount), 0))
+                     .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
+                     .filter(SaleReturn.shift_id == shift.id, SaleReturnItem.condition.isnot(None),
+                             SaleReturnItem.condition != "sellable").one())
+    return {"not_sellable_count": int(count or 0), "not_sellable_amount": money_float(D(str(amount or 0)))}
+
+
 def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: bool) -> dict:
+    pending = pending_return_requests(db, shift)
+    earlier = returns_paid_here_from_another_shift(db, shift)
     slip = {
         "shift_id": shift.id, "branch_name_en": shift.branch.name_en if shift.branch else "", "branch_name_ar": shift.branch.name_ar if shift.branch else "",
         "register_name": shift.register.name if shift.register else "",
@@ -674,12 +866,47 @@ def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: boo
         "by_method": fig["by_method"], "counted_cash": shift.counted_cash, "notes": shift.notes,
         "cash_outs": cash_outs(db, shift),
         # the staff copy shows what was sold and handed back, never what the drawer should hold
-        "returns_total": fig["cash_refunds"], "top_items": slip_top_items(db, shift),
+        # what the customers gave back, not what left the drawer: the cash is one part of it (cash_refunds), the
+        # insurer's share and the debt cancelled are the others, and the three add up to returns_total (#1543)
+        "returns_total": fig["returns_total"], "top_items": slip_top_items(db, shift),
+        "invoices_rung": fig["invoices_rung"], "gross_sales": fig["gross_sales"],
+        "returns": {"total": fig["returns_total"], "cash": fig["returns_cash"],
+                    "insurance": fig["returns_insurance"], "debt_cancelled": fig["returns_debt_cancelled"],
+                    # the units this drawer took back that did not go onto the sellable shelf (#2014): the slip says
+                    # so, because the refund is in the drawer's cash and the stock is not on its shelf
+                    **returns_not_sellable(db, shift)},
+        # a return still waiting for the owner is money the drawer is holding and owes the customer. The slip prints
+        # it, so a shift cannot close "balanced" with the customer's money inside it (#2013). It is on both copies:
+        # the person who asked for the return needs to see it did not go through.
+        "pending_returns": {"count": len(pending),
+                            "total": money_float(sum((D(r["amount"]) for r in pending), Decimal("0"))),
+                            "items": pending},
+        # a return this drawer paid for that an earlier drawer asked for: the refund is in this shift's cash, and the
+        # slip says where it came from instead of reading as this shift's own return (#2013)
+        "returns_from_earlier_shifts": earlier,
     }
     if owner:
         slip.update(opening_cash=shift.opening_cash, expected_cash=shift.expected_cash, difference=shift.difference,
                     difference_reason=shift.difference_reason, cash_sales=fig["cash_sales"], cash_refunds=fig["cash_refunds"],
-                    by_person=figures_by_person(db, shift), cash_out_requests=all_cash_out_requests(db, shift))
+                    by_person=figures_by_person(db, shift), cash_out_requests=all_cash_out_requests(db, shift),
+                    # every line the drawer is made of, so the printed sheet adds up to Expected in front of the
+                    # reader instead of asking them to take the total on trust (#1613)
+                    drawer={"opening": money_float(D(str(shift.opening_cash))),
+                            # a drawer counted at a handover starts from that count, not from the shift's float: the
+                            # cash the outgoing person handed over is the difference, and without this line the block
+                            # printed an expected it could not add up to - 636.00 against components of 368.00 after
+                            # one handover (#2226)
+                            "handover_in": money_float(money_round(D(str(fig.get("opening_cash", shift.opening_cash)))
+                                                                   - D(str(shift.opening_cash)))),
+                            "handovers": db.query(ShiftHandover).filter(ShiftHandover.shift_id == shift.id).count(),
+                            "cash_sales": fig["cash_sales"],
+                            "other_cash_in": money_float(D(str(fig["cash_debt_collections"]))
+                                                         + D(str(fig["cash_delivery_remittances"]))
+                                                         + D(str(fig["cash_claim_settlements"]))),
+                            "refunds_cash": fig["cash_refunds"], "expenses_cash": fig["cash_expenses"],
+                            "supplier_cash": fig["cash_supplier_payments"],
+                            "statutory_cash": fig["cash_statutory_settlements"],
+                            "expected": fig["expected_cash"]})
     return slip
 
 
@@ -715,6 +942,9 @@ def shift_out(db: Session, shift: Shift, user: User, with_figures: bool = True, 
                           "cash_debt_collections", "cash_delivery_remittances", "cash_claim_settlements"):
                 fig.pop(k, None)  # the drawer is counted blind
         data["figures"] = fig
+        # a boolean, not money: it survives the blind-drawer strip below, so whoever counts the drawer sees that its
+        # baseline was never counted (#2028)
+        data["drawer_baseline_stated"] = fig["drawer_baseline_stated"]
     if owner and with_figures:
         data["by_person"] = figures_by_person(db, shift)
     if (can_close_shift(user) and with_figures) or owner:

@@ -10,8 +10,10 @@ from app.core.errors import ApiError
 from app.core.database import WRITE_LOCK
 from app.core.permissions import has_role, is_owner
 from app.core.security import in_own_branch, log_audit
-from app.models import BatchRecall, BatchRecallItem, Branch, Medicine, MedicineBatch, Sale, SaleItem, User
+from app.models import (BatchRecall, BatchRecallItem, Branch, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn,
+                        SaleReturnItem, StockTransfer, User)
 from app.shared.search import normalize_digits
+from app.shared.stock import _size_in_tablets, tablets_per_box
 from app.models.base import local_now
 
 SOLD_LIMIT = 500  # newest sales shown per lot
@@ -19,6 +21,24 @@ SOLD_LIMIT = 500  # newest sales shown per lot
 
 def _norm(v: str) -> str:
     return (v or "").strip().lower()
+
+
+def _line_tablets(qty: int, unit: str | None, pack: tuple, med) -> int:
+    """Tablets a sold or returned line stands for, under the pack the line was sold with (the medicine's pack for a
+    row from before packs were recorded). A unit that pack cannot express is counted as the pieces it was recorded in."""
+    tpb, tps = int(pack[0] or 0), int(pack[1] or 0)
+    if tpb <= 0:
+        tpb, tps = tablets_per_box(med), max(1, med.tablets_per_strip or 1)
+    try:
+        return int(qty) * _size_in_tablets((unit or "box").strip().lower(), tpb, tps)
+    except ValueError:
+        return int(qty)
+
+
+def _shape(tablets: int, per_box: int) -> dict:
+    """A tablet count as the sheet prints it: whole boxes plus the loose tablets of an opened one."""
+    per_box = max(1, per_box)
+    return {"boxes": tablets // per_box, "loose": tablets % per_box, "tablets": tablets}
 
 
 def is_recalled(db: Session, medicine_id: int, batch_number: str) -> bool:
@@ -119,9 +139,21 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
     r = db.query(BatchRecall).options(joinedload(BatchRecall.medicine), joinedload(BatchRecall.items).joinedload(BatchRecallItem.batch)).filter(BatchRecall.id == recall_id).first()
     if not r:
         raise ApiError(404, "recall_not_found", "Recall not found.")
-    branches = {b.id: b for b in db.query(Branch).filter(Branch.id.in_({i.branch_id for i in r.items} or {0})).all()}
-    boxes_now, loose_now = _units_now(db, [r]).get(r.id, (0, 0))
-    out = _head(r, held_now=boxes_now, loose_now=loose_now)
+    # The header counts exactly the rows the sheet lists. A branch pharmacist's sheet lists their branch, so its
+    # header is that branch's units; the owner's sheet lists every branch, so the same figures add up to the chain's
+    # (#1797). Before this, `units_held_now` was summed over the whole chain while the table below it showed one row,
+    # and a pharmacist read "7 held" over a sheet holding 3.
+    visible = [i for i in r.items if in_own_branch(current_user, i.branch_id)]
+    branches = {b.id: b for b in db.query(Branch).filter(Branch.id.in_({i.branch_id for i in visible} or {0})).all()}
+    boxes_now = sum(i.batch.quantity for i in visible if i.batch and i.batch.status == "recalled")
+    loose_now = sum(i.batch.loose_units or 0 for i in visible if i.batch and i.batch.status == "recalled")
+    out = _head(
+        r,
+        units=sum(i.quantity for i in visible),
+        held_now=boxes_now,
+        loose=sum(i.loose_units or 0 for i in visible),
+        loose_now=loose_now,
+    )
     out["batches"] = [
         {"batch_id": i.batch_id, "branch_id": i.branch_id,
          "branch_name_en": branches[i.branch_id].name_en if i.branch_id in branches else "",
@@ -129,7 +161,7 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
          "quantity_at_recall": i.quantity, "quantity_now": i.batch.quantity if i.batch else 0,
          "loose_at_recall": i.loose_units or 0, "loose_now": (i.batch.loose_units or 0) if i.batch else 0,
          "batch_status": i.batch.status if i.batch else ""}
-        for i in r.items if in_own_branch(current_user, i.branch_id)
+        for i in visible
     ]
     sold_q = (
         db.query(SaleItem, Sale).join(Sale, Sale.id == SaleItem.sale_id)
@@ -137,17 +169,103 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
     )
     if not is_owner(current_user):  # narrow in SQL, before the cap: other branches' sales must not use up the limit
         sold_q = sold_q.filter(Sale.branch_id == (current_user.branch_id if current_user.branch_id is not None else -1))
+    # the lot's own totals, in tablets, over every sale and every return: a recall sheet that counted only sales
+    # would tell the pharmacist to call customers who already handed the packs back
+    lot_batch_ids = [row[0] for row in db.query(MedicineBatch.id).filter(
+        MedicineBatch.medicine_id == r.medicine_id,
+        func.lower(MedicineBatch.batch_number) == _norm(r.batch_number)).all()]
+    sold_all = (
+        db.query(SaleItem.id, SaleItem.quantity, SaleItem.unit, SaleItem.tablets_per_box, SaleItem.tablets_per_strip)
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(SaleItem.medicine_id == r.medicine_id, func.lower(SaleItem.batch_number) == _norm(r.batch_number))
+    )
+    if not is_owner(current_user):
+        sold_all = sold_all.filter(Sale.branch_id == (current_user.branch_id if current_user.branch_id is not None else -1))
+    sold_all = sold_all.all()
+    sold_tablets = sum(_line_tablets(q, u, (tpb, tps), r.medicine) for _i, q, u, tpb, tps in sold_all)
+    ret_q = (
+        db.query(SaleReturnItem.quantity, SaleReturnItem.unit, SaleReturnItem.sale_item_id, SaleReturn.sale_id,
+                 SaleItem.tablets_per_box, SaleItem.tablets_per_strip)
+        .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
+        .outerjoin(SaleItem, SaleItem.id == SaleReturnItem.sale_item_id)
+        .filter(SaleReturnItem.medicine_id == r.medicine_id, SaleReturnItem.batch_id.in_(lot_batch_ids or [-1]))
+    )
+    if not is_owner(current_user):  # the same branches the sold figure counts, so sold minus returned never goes negative
+        ret_q = ret_q.filter(SaleReturn.branch_id == (current_user.branch_id if current_user.branch_id is not None else -1))
+    returned_by_item: dict = {}
+    returned_tablets = 0
+    # a return can name the lot without naming an invoice (a customer who lost the receipt). It still brings units
+    # back on the shelf, so the lot's still-out figure must count it - but no invoice line can show it, so the sheet
+    # names it apart instead of leaving a difference between the header and the lines (#1673)
+    returned_without_invoice = 0
+    for q, u, sale_item_id, return_sale_id, tpb, tps in ret_q.all():
+        tabs = _line_tablets(q, u, (tpb, tps), r.medicine)
+        returned_tablets += tabs
+        # "tied to an invoice" is whether the return named one (`SaleReturn.sale_id`), not whether its item carries the
+        # line it came off: a return with no invoice can still know its line (it has to, or the same line reads as
+        # returnable again), and that must not move it onto an invoice line the customer never named (#1979, #1673)
+        if sale_item_id and return_sale_id is not None:
+            returned_by_item[sale_item_id] = returned_by_item.get(sale_item_id, 0) + tabs
+        else:
+            returned_without_invoice += tabs
     sold = sold_q.order_by(Sale.created_at.desc(), Sale.id.desc()).limit(SOLD_LIMIT + 1).all()  # one extra row tells the page the list is capped
     sold = [(it, s) for it, s in sold if in_own_branch(current_user, s.branch_id)]
     out["sold_from_lot_truncated"] = len(sold) > SOLD_LIMIT
     sold = sold[:SOLD_LIMIT]
+    per_box = tablets_per_box(r.medicine)
     show_contact = has_role(current_user, "admin", "pharmacist")  # customer contact details stay with the pharmacy staff
-    out["sold_from_lot"] = [
-        {"sale_id": s.id, "invoice_number": s.invoice_number, "branch_id": s.branch_id, "status": s.status,
-         "sold_at": s.created_at.isoformat() if s.created_at else None, "quantity": it.quantity, "unit": it.unit,
-         "customer_name": (s.customer_name or "") if show_contact else "", "customer_phone": (s.customer_phone or "") if show_contact else ""}
-        for it, s in sold
+    lines = []
+    for it, s in sold:
+        line_tabs = _line_tablets(it.quantity, it.unit, (it.tablets_per_box, it.tablets_per_strip), r.medicine)
+        back = min(line_tabs, returned_by_item.get(it.id, 0))
+        lines.append({
+            "sale_id": s.id, "invoice_number": s.invoice_number, "branch_id": s.branch_id, "status": s.status,
+            "sold_at": s.created_at.isoformat() if s.created_at else None, "quantity": it.quantity, "unit": it.unit,
+            "returned": _shape(back, per_box), "still_out": _shape(line_tabs - back, per_box),
+            "customer_name": (s.customer_name or "") if show_contact else "",
+            "customer_phone": (s.customer_phone or "") if show_contact else "",
+        })
+    out["sold_from_lot"] = lines
+    # the three figures the sheet is read for: what went out, what came back, and what is still with customers
+    out["lot_totals"] = {
+        "sold": _shape(sold_tablets, per_box),
+        "returned": _shape(returned_tablets, per_box),
+        "still_out": _shape(max(0, sold_tablets - returned_tablets), per_box),
+        # the part of `returned` that no invoice line below can account for: what reconciles the header with the list
+        "returned_without_invoice": _shape(returned_without_invoice, per_box),
+    }
+    # Units of this lot that were shipped and have not arrived yet sit on no shelf, so the sheet did not count them at
+    # all: a lot of 5 with 2 in transit read as "3, complete" and the pharmacy reported that figure to the supplier
+    # (#1796). The sheet counts the units the lot is answerable for, so the in-transit ones get a line per receiving
+    # branch with the transfer number, and the header adds them beside what is still on a shelf. Whether they are
+    # sellable or not is a different question: a recalled lot is answerable for them either way.
+    transit: dict = {}
+    for t in (db.query(StockTransfer)
+              .filter(StockTransfer.medicine_id == r.medicine_id,
+                      func.lower(StockTransfer.batch_number) == _norm(r.batch_number),
+                      StockTransfer.status == "in_transit")
+              .order_by(StockTransfer.id.asc()).all()):
+        # a shipment this person has no end of is not theirs to read: a branch sees what it sent and what it is owed
+        if not (in_own_branch(current_user, t.to_branch_id) or in_own_branch(current_user, t.from_branch_id)):
+            continue
+        row = transit.setdefault(t.to_branch_id, {"to_branch_id": t.to_branch_id, "transfer_numbers": [], "tablets": 0})
+        row["transfer_numbers"].append(t.transfer_number)
+        row["tablets"] += _line_tablets(t.quantity, t.unit,
+                                        (per_box, int(getattr(r.medicine, "tablets_per_strip", 1) or 1)), r.medicine)
+    transit_branches = {b.id: b for b in db.query(Branch).filter(Branch.id.in_(set(transit) or {0})).all()}
+    out["in_transit"] = [
+        {
+            **row,
+            "to_branch_name_en": transit_branches[row["to_branch_id"]].name_en if row["to_branch_id"] in transit_branches else "",
+            "to_branch_name_ar": transit_branches[row["to_branch_id"]].name_ar if row["to_branch_id"] in transit_branches else "",
+            **_shape(row["tablets"], per_box),
+        }
+        for row in transit.values()
     ]
+    transit_tablets = sum(row["tablets"] for row in transit.values())
+    out["units_in_transit"] = _shape(transit_tablets, per_box)
+    # the figure the sheet is read for: on a shelf plus on its way, never one without the other
+    out["units_accounted_now"] = _shape(boxes_now * per_box + loose_now + transit_tablets, per_box)
     return out
 
 

@@ -32,9 +32,10 @@ Sales there are gross (tax included) minus refunds on the refund day; an invoice
 The counter-role (cashier, pharmacist, assistant) dashboard is net of refunds through `accounting.cashier_effects`, so a refund comes off the cashier who made the sale (test_my_sales_dashboard_net).
 
 Ledger (`/api/ledger/*`, modules/finance/ledger.py): read-only double entry derived from sales, refunds (via sale_effects, so it agrees with the P&L and VAT report), goods received, supplier payments, supplier credit notes, customer debt payments and expenses.
-Accounts: cash 1000 (cash payments and the down payment of a credit sale), bank and cards 1010 (every other method), cash with delivery drivers 1050 (pay-at-the-door invoices debit it instead of cash; a `delivery_remittances` row moves the amount to 1000 on the day it is handed over; what the customer did not hand over is debited to 1100 as his debt); a return of a door invoice credits 1050 for the part the driver still holds and never touches customer debt unless the order was delivered short, so returning a failed or cancelled order empties its custody, customer receivables 1100, insurance and company receivables 1110, inventory 1200, payables 2000, VAT payable 2100, sales 4000, returns 4900, cost of goods 5000, expenses 61xx-69xx.
+Accounts: cash 1000 (cash payments and the down payment of a credit sale), bank and cards 1010 (every other method), cash with delivery drivers 1050 (pay-at-the-door invoices debit it instead of cash; a `delivery_remittances` row moves the amount to 1000 on the day it is handed over; what the customer did not hand over is debited to 1100 as his debt); a return of a door invoice credits 1050 for the part the driver still holds and never touches customer debt unless the order was delivered short, so returning a failed or cancelled order empties its custody, customer receivables 1100, insurance and company receivables 1110, inter-branch current account 1150 (money one branch collected for an invoice another branch owns), inventory 1200, payables 2000, VAT payable 2100, sales 4000, returns 4900, cost of goods 5000, expenses 61xx-69xx.
 The daily closing names the cash still with the drivers: pay-at-the-door orders delivered by the end of that day, minus what was handed into a drawer by then (`cash_with_drivers`); it is not drawer cash and is not in the day's recorded cash.
 A credit sale debits 1100 for its unpaid part only (total minus `amount_paid`); a customer debt payment (`customer_payments`) credits 1100 against cash or bank by its method; a return or refund on a credit sale credits 1100 for the debt it cancels (`credit_debt_part`, debt first) and the rest goes back as cash.
+A payment collected in one branch for an invoice another branch owns splits at the branch level: the collecting branch credits 1100 for its own invoices and 1150 for the part that belongs to the other branch, and the invoice's branch debits 1150 and credits 1100 by the same amount, so each branch's trial balance balances on its own while 1150 nets to zero shop-wide; the shop-wide journal keeps the single cash-or-bank / 1100 entry. Tested in test_customer_payment_branch_ruling.
 `GET /api/ledger/reconciliation` compares 1100 with the sum of customer `debt_balance` (`receivables`).
 The company's share of an insured sale (`sale_claims.company_share`) debits 1110 instead of cash or bank, a return credits 1110 for its `company_part` and the rest goes back as cash, and a company settlement (`claim_settlements`) debits cash or bank by its method and credits 1110.
 A cash settlement can name the drawer it was paid into (`branch_id`, `shift_id`): that drawer's expected cash counts it, so the pharmacist's count matches and the close posts no overage.
@@ -52,7 +53,8 @@ Tested in test_opening_parties.
 The balance sheet (`/api/ledger/balance-sheet`) is the opening balances plus every record since; equity is opening equity plus profit since, before any payroll estimate.
 A closed shift's drawer variance posts on its closing day (`shift_variance`): a shortage (counted below expected) debits cash-drawer-shortage 6600 and credits cash 1000, an overage debits 1000 and credits cash-drawer-overage 4700; open shifts post nothing, and a branch-filtered journal sees only its own drawers.
 A drawer counted at a handover posts the same way on the day it was taken (`handover_variance`), because the shift's expected cash restarts from that count and the shortage or overage never appears in the closing difference.
-Tested in test_accounting_rules, test_ledger_opening_balance_sheet, test_shift_variance_ledger and test_handover_variance_ledger.
+The profit and loss names that same drawer difference as its own expense line (`drawer_variance`), read from the 6600 and 4700 entries rather than counted a second time, so closing a shift short or over moves the report and the books by the same amount.
+Tested in test_accounting_rules, test_ledger_opening_balance_sheet, test_shift_variance_ledger, test_handover_variance_ledger and test_stock_loss_pnl_tie.
 
 Drawer cash paths (`shift_figures`, `figures_by_person`, `/api/finance/daily-closing`): every way cash enters or leaves a drawer is counted the same way in all three.
 Cash a company pays for its claims into a drawer, and cash a customer pays toward his debt, are drawer cash: the shift's expected cash counts them, the day's recorded cash counts them (`reconciliation.claim_settlements_cash` names the company part) and the per-person breakdown counts them against the person who took the money, so the persons' nets add up to the drawer.
@@ -119,6 +121,8 @@ Tested in test_supplier_credit_balance.
 Supplier payment methods are stored trimmed and lowercase (an empty one becomes bank_transfer), and a cash payment comes out of the drawer.
 Payments already stored with another spelling are left as they are.
 Tested in test_supplier_payment_method.
+An expense's payment method decides the money account: cash credits the drawer 1000, `bank` and every other method credit the bank 1010, and only a cash expense names a shift, so the day's drawer report and the cash reconciliation never count a bank expense.
+Tested in test_expense_bank_method.
 
 The shift manager's own dashboard is net of refunds made inside his shifts today (accounting.sale_effects per shift window), tested in test_my_shift_dashboard_net.
 
@@ -153,3 +157,4 @@ The VAT report gains `input_vat`, `input_vat_recorded` and `net_vat_payable` (ne
 `net_tax_due` stays the output-only figure it always was.
 Orders without a tax book exactly like before.
 Tested in test_input_vat.
+A debt the owner writes off books the loss to 6110 against the receivable 1100, once, from the expense row the write-off records - the write-off document is the reason for the entry, not a second one.

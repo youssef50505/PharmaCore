@@ -35,6 +35,28 @@ describe('FinancePage expense retry after a dropped connection', () => {
     render(<AppProvider><FinancePage /></AppProvider>);
     return writes;
   }
+  it('a 422 says the expense is recorded already, and Save stays disabled while the banner is up', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      if (url.includes('/api/finance/expenses') && init?.method === 'POST') {
+        return Promise.resolve(json(422, { code: 'idempotency_key_reused', detail: 'idempotency_key_reused', detail_ar: 'الفاتورة دي اتسجلت خلاص.' }));
+      }
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/finance/daily-closing')) return Promise.resolve(json(403, { detail: 'no' }));
+      if (url.includes('/api/finance/summary')) return Promise.resolve(json(200, { pnl: {}, branches: [], expenses: [] }));
+      if (url.includes('/api/branches')) return Promise.resolve(json(200, [{ id: 1, name_en: 'Main', name_ar: 'الرئيسي', code: 'B1' }]));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><FinancePage /></AppProvider>);
+    const desc = await screen.findByLabelText('Description');
+    fireEvent.change(desc, { target: { value: 'Electricity' } });
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '450.5' } });
+    fireEvent.submit(desc.closest('form')!);
+    const banner = await screen.findByTestId('idempotency-banner');
+    expect(banner).toHaveAttribute('data-kind', 'recorded');
+    // the same moment: the banner is up and the save button is not pressable
+    expect(screen.getByRole('button', { name: /Save Expense/ })).toBeDisabled();
+  });
+
   it('reuses the Idempotency-Key when Save is tapped again after a network failure', async () => {
     const writes = setup();
     const desc = await screen.findByLabelText('Description');

@@ -13,6 +13,9 @@ export interface ReturnSplit {
   company_part: number;
   debt_part: number;
   net_to_customer: number;
+  /** The rail the money actually goes back on, and how much of it on each: {card: 68.00} on a card sale. */
+  refund_method?: string | null;
+  rails?: Record<string, number> | null;
 }
 
 export interface POSReturnModalProps {
@@ -26,7 +29,27 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
 
   const title = L('مرتجع فاتورة', 'Return items');
+  // The money goes back on the rail the server recorded, and the dialog says which one: a card refund read as cash
+  // sends the cashier to the drawer for money the card already returned (#1505).
+  const railLabel = (method: string) => {
+    switch ((method || '').toLowerCase()) {
+      case 'cash': return L('كاش للعميل', 'Cash to customer');
+      case 'card': return L('يرجع على الفيزا', 'Refunded to the card');
+      case 'wallet': return L('يرجع على المحفظة', 'Refunded to the wallet');
+      case 'instapay': return L('يرجع على إنستاباي', 'Refunded to InstaPay');
+      case 'bank_transfer': return L('يرجع على التحويل البنكي', 'Refunded by bank transfer');
+      case 'credit': return L('خصم من المديونية', 'Credited to the account');
+      default: return method || L('طريقة غير معروفة', 'Unknown rail');  // an unknown rail prints as stored, never as cash
+    }
+  };
+  const returnRails = (split: ReturnSplit): { method: string; amount: number }[] =>
+    Object.entries(split.rails || {})
+      .filter(([, amount]) => Number(amount) > 0)
+      .map(([method, amount]) => ({ method, amount: Number(amount) }));
   const [returnQty, setReturnQty] = useState<Record<number, number>>({});
+  // what condition each returned line came back in: the server refuses a line that does not say (#2014), and a
+  // unit that came back opened or expired must not go back on the sellable shelf
+  const [returnCondition, setReturnCondition] = useState<Record<number, string>>({});
   // the unit each line is being handed back in: a customer who bought a box often brings two strips of it
   const [returnUnit, setReturnUnit] = useState<Record<number, string>>({});
   const [returnReason, setReturnReason] = useState('');
@@ -142,10 +165,21 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
       .filter(([, q]) => q > 0)
       .map(([id, q]) => {
         const line = sale.items.find((it) => it.id === Number(id));
-        return { sale_item_id: Number(id), quantity: q, unit: line ? unitOf(line) : '' };
+        return {
+          sale_item_id: Number(id),
+          quantity: q,
+          unit: line ? unitOf(line) : '',
+          condition: returnCondition[Number(id)] || '',
+        };
       });
     if (lines.length === 0) {
       notify(L('اختار كمية للمرتجع', 'Pick a quantity to return'), 'error');
+      return;
+    }
+    if (lines.some((l) => !l.condition)) {
+      // no default: "sellable" is a decision the pharmacist makes about the goods in their hand, not a guess
+      notify(L('اختار حالة كل صنف راجع: سليم، مفتوح، تالف، منتهي',
+               'Say what condition each returned item is in: sellable, opened, damaged or expired'), 'error');
       return;
     }
     if (!canConfirm) {
@@ -161,7 +195,15 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
           body: JSON.stringify({ items: lines, reason: returnReason }),
         });
         idemKeyRef.current = newIdempotencyKey();
-        notify(L('تم تسجيل المرتجع وإرجاع الكميات للمخزون', 'Return saved and stock restored'), 'info');
+        if (res?.pending) {
+          // above the owner's approval limit: the return waits for the owner, so nothing was refunded and no stock moved
+          notify(L(`المرتجع فوق حد الموافقة (${money(res.total)} من الدرج). اتبعت للمالك للموافقة، ومفيش كاش خرج ولا مخزون رجع لسه.`,
+                   `The ${money(res.total)} that would leave the drawer is above the owner's limit. It was sent to the owner for approval; no cash has gone back and no stock has moved yet.`), 'success');
+          onClose();
+          onDone();
+          return;
+        }
+        notify(L('تم تسجيل المرتجع', 'Return saved'), 'info');
         onClose();
         onDone(res);
       } catch (err: any) {
@@ -256,6 +298,20 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
                     }}
                     className="w-20 border border-slate-300 rounded-lg px-2 py-1 text-center text-sm"
                   />
+                  {(returnQty[it.id] || 0) > 0 && (
+                    <select
+                      aria-label={`${L('حالة الصنف الراجع', 'Condition')}: ${pick(it.medicine_name_en, it.medicine_name_ar)}`}
+                      value={returnCondition[it.id] || ''}
+                      onChange={(e) => setReturnCondition({ ...returnCondition, [it.id]: e.target.value })}
+                      className="w-32 border border-slate-300 rounded-lg px-2 py-1 text-sm"
+                    >
+                      <option value="">{L('اختار الحالة', 'Condition…')}</option>
+                      <option value="sellable">{L('سليم', 'Sellable')}</option>
+                      <option value="opened">{L('مفتوح', 'Opened')}</option>
+                      <option value="damaged">{L('تالف', 'Damaged')}</option>
+                      <option value="expired">{L('منتهي', 'Expired')}</option>
+                    </select>
+                  )}
                 </div>
               </div>
             );
@@ -284,9 +340,20 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
                     {L('منها إلغاء مديونية', 'Of it debt cancelled')}: <b>{money(split.debt_part)}</b>
                   </div>
                 )}
-                <div>
-                  {L('اللي بيطلع للعميل', 'Cash to customer')}: <b data-testid="preview-net">{money(split.net_to_customer)}</b>
-                </div>
+                {returnRails(split).length > 1 ? (
+                  returnRails(split).map(({ method, amount }) => (
+                    <div key={method} data-testid={`preview-rail-${method}`}>
+                      {railLabel(method)}: <b>{money(amount)}</b>
+                    </div>
+                  ))
+                ) : (
+                  // one rail, or a server that did not send its split: the label comes from the rail the response
+                  // names, never from an assumption that money leaving the till is cash (#1505)
+                  <div data-testid={`preview-rail-${returnRails(split)[0]?.method || split.refund_method || 'unknown'}`}>
+                    {railLabel(returnRails(split)[0]?.method || split.refund_method || '')}:{' '}
+                    <b data-testid="preview-net">{money(split.net_to_customer)}</b>
+                  </div>
+                )}
               </>
             ) : splitFailed ? (
               <>

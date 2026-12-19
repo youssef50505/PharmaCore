@@ -11,29 +11,31 @@ The **Windows desktop app (Electron installer)** is the main product: a pharmacy
 
 | Stage | Where | What it does |
 | --- | --- | --- |
-| Pull request | `.github/workflows/ci.yml` | 14 checks: backend tests on Python 3.12 and 3.13, PostgreSQL smoke, frontend type check and tests, e2e with screenshot baselines, desktop tests and resilience drill, compose stack build + `deploy/smoke.sh`, dependency audit, secret scan. Merge only when all are green (squash, pinned to the head commit). |
+| Pull request | `.github/workflows/ci.yml` | 14 checks: backend tests on Python 3.12 and 3.13, PostgreSQL smoke, frontend type check and tests, e2e with screenshot baselines, desktop tests and resilience drill, compose stack build + `deploy/smoke.sh`, dependency audit, secret scan. Merge only when all are green (squash, pinned to the head commit). `compose-smoke` is a required check and the only one that runs production mode: the stack boots with `PHARMACORE_STRICT_CONFIG=1`, `deploy/write_day.py` receives stock, sells, returns, reads and exports the closing and closes the drawer, then `safe_upgrade` has to report the database up to date. |
 | Code scanning | `codeql.yml` | CodeQL on push, pull request and weekly. |
 | Image scan | `image-scan.yml` | Trivy on the api and web images. HIGH or CRITICAL with a fix available fails the run. Separate from CI so a new advisory does not turn main red. |
 | Nightly | `nightly.yml` | Long checks, and the ledger restore drill (see Backups). |
 | Weekly | `db-resilience.yml` | PostgreSQL migration and restore drill. |
 | Dependencies | by hand | No update bot: dependency and base-image bumps are raised by hand, one small PR through the same 14 checks. Dependabot was removed on 5 Dec 2026 (config file and the repo's security-update setting are gone). |
-| Release | `auto-release.yml`, `desktop-release.yml` | A version-bump PR merges; when CI on that commit is green the tag is created and the installer is built, installed on a clean Windows runner (silent install, health check, first-run wizard, uninstall keeps data) and published. Steps in `docs/operations/desktop-release.md`. |
+| Release | `auto-release.yml`, `desktop-release.yml` | A version-bump PR merges; when CI on that commit is green the installer is built, installed on a clean Windows runner (silent install, health check, first-run wizard, uninstall keeps data) and only then tagged and published, so a build that will not start leaves no tag behind. Steps in `docs/operations/desktop-release.md`, the ordering and why in `docs/operations/release-automation.md`. |
 | SBOM | `image-sbom.yml` | After a release, a CycloneDX list of what is inside each image is attached to the release. |
 | Container images | `ghcr-publish.yml` | After a release, the api and web images are built from the tag and pushed to GHCR as `ghcr.io/<owner>/<repo>/api` and `/web`, tagged with the release and `latest`. Pull with `docker pull`. |
 | Staging | `staging.yml` | Every push to main: builds the compose stack, waits for `/api/health`, runs `deploy/smoke.sh`, keeps the logs as an artifact, tears it down. The path to a real staging host is one repository variable; see `docs/operations/staging.md`. |
 | Coverage | `ci.yml` (backend job) | The backend job writes a coverage summary into the run's job summary and its log. Reported, never enforced: no threshold turns main red. |
+| Identity guard | `main-validation.yml` | Every push to main: `backend/scripts/check_commit_authors.py` fails the push if a commit carries an author email outside the three developers' five addresses (see AGENTS.md). |
+| Long soaks and drills | `soak.yml`, `desktop-soak.yml`, `perf-load.yml`, `tests-alone.yml`, `covmap.yml`, `poppler-probe.yml`, `stuck-run-watchdog.yml` | Scheduled/on-demand checks that are not part of the PR lane: long-running soak and load runs, every test file run alone, a coverage map, a PDF toolchain probe, and a watchdog for stuck workflow runs. |
 
 ## Environments
 
 - **Desktop (production for most pharmacies):** SQLite on the pharmacy PC, engine on port 18420, data in the user's app-data folder.
 - **LAN server:** one PC runs the server, other tills connect (`deploy/lan/`, `docs/operations/lan-multi-pos.md`).
-- **Docker compose:** PostgreSQL 16 + API + nginx web, optional HTTPS with Caddy (`docker-compose.yml`, `deploy/Caddyfile`).
+- **Docker compose:** PostgreSQL 16 + API + nginx web, optional HTTPS with Caddy (`docker-compose.yml`, `deploy/Caddyfile`). Container logs are capped at 10 MB × 3 files per service, so a server left running for months cannot fill the disk the database writes to; `docker compose logs` still shows the recent past.
 - **CI:** throwaway databases and the compose stack on GitHub runners. There is no shared staging server.
 - **GitHub Environments:** `staging` (used by `staging.yml`) and `production` (reserved for the day a deploy step exists). Free on a public repository; protection rules live in the repository settings, not in the workflow files.
 
 ## Images
 
-| Image | Source | Base (floating tag, watched by Dependabot) |
+| Image | Source | Base (floating tag, bumped by hand: no update bot since 5 Dec 2026) |
 | --- | --- | --- |
 | api | `backend/Dockerfile` | `python:3.13-slim` plus the PostgreSQL 16 client (must match the database image major, checked by `tests/test_deploy_files.py`) |
 | web | `frontend/Dockerfile` | `node:22-alpine` to build, `nginx:1.30-alpine` to serve |

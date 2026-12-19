@@ -107,7 +107,7 @@ class MedicinesMatrix(unittest.TestCase):
         self.assertEqual([(x["movement_type"], x["quantity_change"]) for x in h], [("adjustment_in", 12)])
 
     def test_med_08_opening_stock_with_expired_date_is_not_sellable(self):
-        r = self.new(initial_quantity=5, branch_id=self.branch, expiry_date=EXP(-1))
+        r = self.new(batch_number="OPEN-2", initial_quantity=5, branch_id=self.branch, expiry_date=EXP(-1))
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["available_quantity"], 0)
         self.assertEqual(r.json()["expired_quantity"], 5)
@@ -120,7 +120,7 @@ class MedicinesMatrix(unittest.TestCase):
     def test_med_10_update_with_stale_etag_412_fresh_ok(self):
         m = self.new().json()
         h = dict(self.h["admin"], **{"If-Match": m["etag"]})
-        self.assertEqual(self.c.put(f"/api/medicines/{m['id']}", headers=h, json={"selling_price": 20}).status_code, 200)
+        self.assertEqual(self.c.put(f"/api/medicines/{m['id']}", headers=h, json={"selling_price": 20, "allow_large_price_change": True}).status_code, 200)
         r = self.c.put(f"/api/medicines/{m['id']}", headers=h, json={"selling_price": 21})
         self.assertEqual((r.status_code, r.json()["code"]), (412, "medicine_changed_elsewhere"))
 
@@ -143,7 +143,7 @@ class MedicinesMatrix(unittest.TestCase):
         self.assertIn(m["id"], ids(search=m["barcode"], include_inactive=True))
 
     def test_med_14_deactivate_keeps_stock_and_history(self):
-        m = self.new(initial_quantity=3, branch_id=self.branch, expiry_date=EXP(100)).json()
+        m = self.new(batch_number="OPEN-3", initial_quantity=3, branch_id=self.branch, expiry_date=EXP(100)).json()
         self.c.delete(f"/api/medicines/{m['id']}", headers=self.h["admin"])
         h = self.c.get(f"/api/medicines/{m['id']}/history", headers=self.h["admin"]).json()
         self.assertEqual(len(h), 1)
@@ -157,7 +157,7 @@ class MedicinesMatrix(unittest.TestCase):
 
     def test_med_16_deactivate_stale_etag_412(self):
         m = self.new().json()
-        self.c.put(f"/api/medicines/{m['id']}", headers=self.h["admin"], json={"selling_price": 99})
+        self.c.put(f"/api/medicines/{m['id']}", headers=self.h["admin"], json={"selling_price": 99, "allow_large_price_change": True})
         r = self.c.delete(f"/api/medicines/{m['id']}", headers=dict(self.h["admin"], **{"If-Match": m["etag"]}))
         self.assertEqual(r.status_code, 412)
 
@@ -211,12 +211,18 @@ class MedicinesMatrix(unittest.TestCase):
         self.assertTrue(listing)
         self.assertTrue(all("purchase_price" not in m and "margin_percent" not in m for m in listing))
 
-    def test_med_24_image_endpoint_is_readable_without_login(self):
-        """Documents current behavior: the box photo is served unauthenticated (images are not sensitive)."""
+    def test_med_24_image_endpoint_needs_a_session(self):
+        """The box photo is a catalogue read, so it needs a session like every other one. Without a
+        token the answer is 401, and an anonymous walk of /1..N/image learns nothing about the shop."""
         m = self.new().json()
         self.c.put(f"/api/medicines/{m['id']}/image", headers=self.h["admin"], json={"data_url": PNG})
-        r = self.c.get(f"/api/medicines/{m['id']}/image")
+        anon = self.c.get(f"/api/medicines/{m['id']}/image")
+        self.assertEqual(anon.status_code, 401)
+        self.assertNotIn("image/png", anon.headers.get("content-type", ""))
+        r = self.c.get(f"/api/medicines/{m['id']}/image", headers=self.h["admin"])
         self.assertEqual((r.status_code, r.headers["content-type"]), (200, "image/png"))
+        self.assertEqual(r.content[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(r.headers["cache-control"], "private, max-age=86400")
 
     # ---- search / filters
     def test_med_30_search_arabic_spellings_and_english_case(self):
@@ -270,7 +276,7 @@ class MedicinesMatrix(unittest.TestCase):
         self.assertEqual(g(offset=10_000_000).json(), [])
 
     def test_med_34_low_stock_filter_and_unknown_branch(self):
-        m = self.new(min_stock=50, initial_quantity=2, branch_id=self.branch, expiry_date=EXP(100)).json()
+        m = self.new(min_stock=50, batch_number="OPEN-4", initial_quantity=2, branch_id=self.branch, expiry_date=EXP(100)).json()
         low = [x["id"] for x in self.c.get("/api/medicines", headers=self.h["admin"], params={"low_stock_only": True, "limit": 500}).json()]
         self.assertIn(m["id"], low)
         r = self.c.get("/api/medicines", headers=self.h["admin"], params={"branch_id": 99999})
@@ -285,7 +291,7 @@ class MedicinesMatrix(unittest.TestCase):
 
     def test_med_41_barcode_lookup_of_deactivated_medicine(self):
         """Scanning a deactivated medicine must not return it as sellable stock."""
-        m = self.new(initial_quantity=4, branch_id=self.branch, expiry_date=EXP(100)).json()
+        m = self.new(batch_number="OPEN-5", initial_quantity=4, branch_id=self.branch, expiry_date=EXP(100)).json()
         self.c.delete(f"/api/medicines/{m['id']}", headers=self.h["admin"])
         r = self.c.get(f"/api/medicines/barcode/{m['barcode']}", headers=self.h["admin"])
         self.assertTrue(r.status_code == 404 or r.json()["is_active"] is False, r.text)
@@ -311,10 +317,20 @@ class MedicinesMatrix(unittest.TestCase):
         self.assertEqual(post(batch_number="PN", quantity=1, purchase_price=-1).status_code, 422)
 
     def test_med_52_batch_already_expired_goes_to_expired_not_available(self):
+        """A batch cannot be created already expired any more: POST refuses it with the same code the purchase path
+        uses (batch_expired, issue #1448). Expired stock still has to exist in the shop, so it gets there by being
+        created live and then corrected to its real date, and from that moment it is expired and not available."""
         m = self.new().json()
-        r = self.c.post("/api/medicines/batches", headers=self.h["admin"], json={
-            "medicine_id": m["id"], "branch_id": self.branch, "batch_number": "EXP-1", "expiry_date": EXP(0), "quantity": 4, "purchase_price": 1})
-        self.assertEqual(r.status_code, 200, r.text)
+        body = {"medicine_id": m["id"], "branch_id": self.branch, "batch_number": "EXP-1", "expiry_date": EXP(0), "quantity": 4, "purchase_price": 1}
+        refused = self.c.post("/api/medicines/batches", headers=self.h["admin"], json=body)
+        self.assertEqual((refused.status_code, refused.json().get("code")), (400, "batch_expired"), refused.text)
+
+        ok = self.c.post("/api/medicines/batches", headers=self.h["admin"], json={**body, "expiry_date": EXP(90)})
+        self.assertEqual(ok.status_code, 200, ok.text)
+        bid = ok.json()["id"]
+        fixed = self.c.patch(f"/api/medicines/batches/{bid}", headers=self.h["admin"], json={"expiry_date": EXP(0)})
+        self.assertEqual(fixed.status_code, 200, fixed.text)
+        self.assertEqual(fixed.json()["status"], "expired")
         got = self.c.get(f"/api/medicines/barcode/{m['barcode']}", headers=self.h["admin"]).json()
         self.assertEqual((got["available_quantity"], got["expired_quantity"]), (0, 4))
 
@@ -351,7 +367,7 @@ class MedicinesMatrix(unittest.TestCase):
         m = self.new().json()
         self.c.put(f"/api/medicines/{m['id']}/image", headers=self.h["admin"], json={"data_url": PNG})
         self.assertEqual(self.c.delete(f"/api/medicines/{m['id']}/image", headers=self.h["admin"]).json(), {"image_url": ""})
-        self.assertEqual(self.c.get(f"/api/medicines/{m['id']}/image").status_code, 404)
+        self.assertEqual(self.c.get(f"/api/medicines/{m['id']}/image", headers=self.h["admin"]).status_code, 404)
 
     def test_med_62_image_on_missing_medicine_404_and_non_object_body(self):
         self.assertEqual(self.c.put("/api/medicines/99999999/image", headers=self.h["admin"], json={"data_url": PNG}).status_code, 404)
@@ -374,12 +390,17 @@ class MedicinesMatrix(unittest.TestCase):
         self.assertEqual(post(b"\xff\xfe\x00bad").json()["code"], "csv_encoding_invalid")
         self.assertEqual(post(b"barcode,name_en,selling_price\nA1,x,-1\n").json()["code"], "csv_negative_values")
         self.assertEqual(post(b"barcode,name_en,min_stock\nA1,x,abc\n").json()["code"], "csv_numeric_invalid")
-        self.assertEqual(post(b"barcode,name_en\n").json(), {"created": 0, "updated": 0, "reactivated": 0})
+        empty = post(b"barcode,name_en\n").json()
+        self.assertEqual((empty["created"], empty["updated"], empty["reactivated"]), (0, 0, 0))
+        # a file with no strip columns is reported rather than answered with a bare 200 (the import keeps the pack)
+        self.assertEqual([w["code"] for w in empty.get("warnings", [])], ["strips_columns_missing"])
 
     def test_med_72_import_arabic_file_with_bom_and_crlf(self):
         data = ("\ufeffbarcode,name_en,name_ar,selling_price\r\nIMP-AR-1,Imp One,دواء مستورد,12.5\r\n").encode("utf-8")
         r = self.c.post("/api/medicines/import/csv", headers=self.h["admin"], files={"file": ("m.csv", data)})
-        self.assertEqual(r.json(), {"created": 1, "updated": 0, "reactivated": 0}, r.text)
+        body = r.json()
+        self.assertEqual((body["created"], body["updated"], body["reactivated"]), (1, 0, 0), r.text)
+        self.assertEqual([w["code"] for w in body.get("warnings", [])], ["strips_columns_missing"])
         got = self.c.get("/api/medicines/barcode/IMP-AR-1", headers=self.h["admin"]).json()
         self.assertEqual(got["name_ar"], "دواء مستورد")
 
@@ -411,7 +432,7 @@ class MedicinesMatrix(unittest.TestCase):
     # ---- audit
     def test_med_90_price_change_is_audited_create_and_delete_too(self):
         m = self.new().json()
-        self.c.put(f"/api/medicines/{m['id']}", headers=self.h["admin"], json={"selling_price": 77})
+        self.c.put(f"/api/medicines/{m['id']}", headers=self.h["admin"], json={"selling_price": 77, "allow_large_price_change": True})
         self.c.delete(f"/api/medicines/{m['id']}", headers=self.h["admin"])
         from app.models import AuditLog
         db = SessionLocal()

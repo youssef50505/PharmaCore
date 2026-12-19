@@ -40,6 +40,8 @@ export interface FailureInput {
   logFile: string;
   /** Set when the shell itself found the port taken, before starting anything. */
   portInUse?: boolean;
+  /** Set when the shell found a packaged install with no frozen engine in it, before spawning anything. */
+  installIncomplete?: boolean;
 }
 
 /** `0017_xyz` -> 17. Revisions are numbered, so a bigger number is a newer database. */
@@ -59,6 +61,9 @@ export function databaseIsNewerThanApp(text: string): boolean {
 
 export function classifyFailureKind(input: FailureInput): EngineFailureKind {
   const text = `${input.logTail}\n${input.message}`;
+  // Before anything the output might say: a packaged install that has no engine cannot be fixed by an interpreter,
+  // and it is the one cause where "run the installer again" is the wrong advice.
+  if (input.installIncomplete) return 'install_incomplete';
   if (input.portInUse || /address already in use|errno 98|errno 10048|only one usage of each socket|already in use by another program/i.test(text)) {
     return 'port_in_use';
   }
@@ -66,6 +71,9 @@ export function classifyFailureKind(input: FailureInput): EngineFailureKind {
     return 'database_newer';
   }
   if (/SchemaOutOfDate|database schema is older than this version/i.test(text)) return 'schema_out_of_date';
+  // safe_upgrade exits 1 both when the backup failed and when a migration stopped, and only the second one
+  // leaves a backup behind. Telling them apart here is what keeps the screen's promise of a backup true.
+  if (/STOP: the backup failed|the backup failed \(/i.test(text)) return 'backup_failed';
   if (input.phase === 'upgrade') return 'upgrade_blocked';
   if (/refusing to start|CONFIG ERROR/i.test(text)) return 'config_refused';
   if (/ENOENT|no such file or directory.*(python|pharmacore-engine)|failed to spawn|is not recognized|python was not found/i.test(text) && /spawn|python|engine/i.test(text)) {
@@ -130,6 +138,19 @@ const COPY: Record<EngineFailureKind, Copy> = {
     canRunUpgrade: true,
     dataUntouched: true,
   },
+  backup_failed: {
+    title: { ar: 'لم تُؤخذ نسخة احتياطية، فلم تبدأ الترقية', en: 'No backup was taken, so the upgrade did not start' },
+    summary: {
+      ar: 'لم يستطع البرنامج كتابة نسخة احتياطية، فتوقف قبل أن يلمس قاعدة البيانات. لم يتغير أي شيء، ولا توجد نسخة احتياطية جديدة.',
+      en: 'PharmaCore could not write a backup, so it stopped before touching the database. Nothing was changed and no new backup was taken.',
+    },
+    steps: {
+      ar: ['فرّغ مساحة على الجهاز، أو اختر مجلد نسخ احتياطي آخر من الإعدادات.', 'ثم اضغط «ترقية آمنة» مرة أخرى.', 'ملف قاعدة البيانات سليم ولم يُحذف؛ لا تحذفه.'],
+      en: ['Free some space on this PC, or choose another backup folder in Settings.', 'Then press "Safe upgrade" again.', 'The database file itself is untouched and still there; do not delete it.'],
+    },
+    canRunUpgrade: true,
+    dataUntouched: true,
+  },
   port_in_use: {
     title: { ar: 'المنفذ مشغول ببرنامج آخر', en: 'The port is used by another program' },
     summary: {
@@ -165,6 +186,27 @@ const COPY: Record<EngineFailureKind, Copy> = {
     steps: {
       ar: ['افتح السجلات واقرأ سطر «CONFIG ERROR».', 'صحّح الإعداد المذكور ثم اضغط «إعادة المحاولة».'],
       en: ['Open the logs and read the "CONFIG ERROR" line.', 'Fix the setting it names, then press "Try again".'],
+    },
+    canRunUpgrade: false,
+    dataUntouched: true,
+  },
+  install_incomplete: {
+    title: { ar: 'التثبيت غير مكتمل', en: 'This installation is incomplete' },
+    summary: {
+      ar: 'البرنامج مثبّت على هذا الجهاز بدون محركه، فلم يبدأ. هذا ليس عطلاً في بياناتك: لم تُفتح قاعدة البيانات ولم يتغير شيء.',
+      en: 'PharmaCore is installed on this PC without its engine, so it did not start. This is not a fault in your data: the database was not opened and nothing was changed.',
+    },
+    steps: {
+      ar: [
+        'احذف ملف التثبيت القديم ونزّل مثبّت PharmaCore مرة أخرى، ثم ثبّته فوق هذا التثبيت. بياناتك ونسخك الاحتياطية تُحفظ.',
+        'إذا تكرر الأمر مع مثبّت جديد، فبرنامج الحماية منع ملف المحرك أثناء التثبيت: اسمح بمجلد البرنامج ثم أعد التثبيت.',
+        'لا تحذف مجلد البيانات ولا قاعدة البيانات؛ لا علاقة لهما بهذه المشكلة.',
+      ],
+      en: [
+        'Delete the installer file you have, download the PharmaCore installer again, and install it over this copy. Your data and backups are kept.',
+        'If it happens again with a fresh installer, antivirus blocked the engine file during the install: allow the PharmaCore folder and install again.',
+        'Do not delete the data folder or the database; they have nothing to do with this.',
+      ],
     },
     canRunUpgrade: false,
     dataUntouched: true,

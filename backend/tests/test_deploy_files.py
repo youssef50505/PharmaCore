@@ -22,6 +22,29 @@ GUARD_SCRIPT = (ROOT / "backend" / "scripts" / "ci_tip_guard.py").read_text()
 CADDY = (ROOT / "deploy" / "Caddyfile").read_text()
 
 
+# A container keeps its log for as long as it lives unless the compose file caps it. The compose stack is the
+# setup a pharmacy leaves running for months, the API logs every request, and the disk the log grows on is the same
+# disk PostgreSQL writes to: when it fills, the database stops accepting writes and the stack is down at a pharmacy.
+LOG_CAP = re.compile(
+    r"logging:\n"
+    r"\s+driver: json-file\n"
+    r"\s+options:\n"
+    r'\s+max-size: "?(?P<size>\d+[mMgG])"?\n'
+    r'\s+max-file: "?(?P<files>\d+)"?'
+)
+
+
+def services(compose_text: str) -> dict[str, str]:
+    """The service blocks of a compose file, keyed by name, as text."""
+    body = compose_text.split("\nservices:\n", 1)[1].split("\nvolumes:\n", 1)[0]
+    return dict(re.findall(r"(?m)^  ([a-z][\w-]*):\n(.*?)(?=^  [a-z][\w-]*:\n|\Z)", body, re.S))
+
+
+def services_without_a_log_cap(compose_text: str) -> list[str]:
+    """The services whose container log nothing caps, so the daemon keeps every line of it forever."""
+    return [name for name, block in services(compose_text).items() if not LOG_CAP.search(block)]
+
+
 class DeployFiles(unittest.TestCase):
     def test_pg_client_major_matches_db_image(self):
         db_major = re.search(r"image:\s*postgres:(\d+)", COMPOSE)
@@ -49,6 +72,28 @@ class DeployFiles(unittest.TestCase):
         self.assertIn("condition: service_healthy", COMPOSE)
         self.assertIn("service_healthy", COMPOSE.split("web:")[1].split("caddy:")[0])
 
+    def test_every_service_caps_its_container_log(self):
+        """A log nothing caps grows until the disk PostgreSQL writes to is full.
+
+        Docker's default json-file driver keeps every line for the life of the container, and the API logs every
+        request. On a server left running for months the disk fills slowly and then the database stops accepting
+        writes - at a pharmacy, with nobody watching a server log. 10 MB x 3 files per service bounds a year of
+        ordinary use at tens of megabytes, and `docker compose logs` still shows the recent past, which is what
+        anyone debugs with.
+        """
+        self.assertEqual(services_without_a_log_cap(COMPOSE), [], "these services keep their container log forever")
+        for name, block in services(COMPOSE).items():
+            found = LOG_CAP.search(block)
+            self.assertEqual(found.group("size").lower(), "10m", f"service '{name}' has an unexpected log cap")
+            self.assertEqual(found.group("files"), "3", f"service '{name}' keeps an unexpected number of log files")
+
+    def test_a_service_that_lost_its_cap_is_named(self):
+        """The smallest case the guard must catch: one service drops the block, the other three keep it."""
+        cap = ("    logging:\n      driver: json-file\n      options:\n"
+               '        max-size: "10m"\n        max-file: "3"\n')
+        self.assertEqual(COMPOSE.count(cap), 4, "the log cap is not written the same way in all four services")
+        self.assertEqual(services_without_a_log_cap(COMPOSE.replace(cap, "", 1)), ["db"])
+
 
 class CiWorkflow(unittest.TestCase):
     """A job that runs pytest needs pytest installed, and no job may run unbounded."""
@@ -57,12 +102,19 @@ class CiWorkflow(unittest.TestCase):
     # shard that fails leaves its required name skipped instead of green. There is deliberately no py3.13
     # fan-in: it was never a required context, its three shards report their own results, and a summary job
     # created only after its shards finish enters the back of a deep queue (see the test below).
-    REQUIRED_CHECKS = ("backend (py3.12)", "frontend", "frontend-tests", "desktop")
+    REQUIRED_CHECKS = ("backend (py3.12)", "frontend", "frontend-tests", "desktop", "compose-smoke",
+                       "installer-unsigned")
 
     # The one job-level condition allowed besides the allow-lists below: the tip guard. It never names an event,
     # so the matrix still expands and every required context still appears on the commit; what it skips is the
     # work on a head that is no longer main, and that run says so in its own job list.
     TIP_GATE = "needs.tip-guard.outputs.is_tip == 'true'"
+
+    # A path gate: the tip guard, then the flags the `changes` job answers. It must always include `run_all`, which is
+    # what keeps the gate fail-open - a change nobody classified runs the whole matrix instead of nothing.
+    PATH_GATE = re.compile(
+        re.escape(TIP_GATE) + r" && \(needs\.changes\.outputs\.\w+ == 'true'( \|\| needs\.changes\.outputs\.\w+ == 'true')*\)"
+    )
 
     def jobs(self) -> dict[str, str]:
         body = CI.split("\njobs:\n", 1)[1]
@@ -78,11 +130,33 @@ class CiWorkflow(unittest.TestCase):
                 return text
         self.fail(f"no CI job reports the required check '{check}'")
 
+    def test_the_money_zero_guard_runs_when_only_the_frontend_changed(self):
+        """The guard reads frontend/src but lives in the backend suite, so a frontend-only diff used to skip it.
+
+        #1708 put `Number(ret.refund_amount ?? 0)` in POSReceiptModal.tsx and every check on that pull request was
+        green: the `changes` job answers backend=false for a diff under frontend/, so the shards that carry the guard
+        never started, and the guard that names that exact line did not run. A guard that skips the diff it is about
+        is a file that always says OK, so it gets its own job, gated on the frontend and gated fail-open like the rest.
+        """
+        job = self.jobs().get("guards")
+        self.assertIsNotNone(job, "no 'guards' job: a frontend-only pull request skips the money-zero guard")
+        self.assertIn("needs.changes.outputs.frontend == 'true'", job)
+        self.assertIn("needs.changes.outputs.run_all == 'true'", job)
+        self.assertIn("test_no_fabricated_money_zero.py", job)
+        self.assertNotIn("services:", job, "the money-zero guard needs no service: it reads files")
+
     def test_every_job_that_runs_pytest_installs_the_test_dependencies(self):
         for name, job in self.jobs().items():
             if "pytest" in job:
                 self.assertIn("requirements-dev.txt", job,
                               f"CI job '{name}' runs pytest without installing backend/requirements-dev.txt")
+
+    def test_the_desktop_job_checks_the_packaging_manifest(self):
+        """The Windows installer is only built on a tag, on a Windows runner, so every path electron-builder
+        reads is unproven on a pull request: a renamed icon or a moved NSIS include merges green and fails at
+        release time. The manifest check runs in the desktop job instead."""
+        job = self.jobs()["desktop"]
+        self.assertIn("verify-packaging-manifest.mjs", job, "the desktop job must check the packaging manifest")
 
     def test_every_job_is_bounded_and_the_token_is_read_only(self):
         self.assertRegex(CI, r"(?m)^permissions:\n\s+contents: read")
@@ -104,6 +178,21 @@ class CiWorkflow(unittest.TestCase):
                       "the postgres suite leaves deadlock_timeout at its default minute")
         self.assertIn("pg_reload_conf()", job, "the setting is written but never reloaded")
 
+    def test_the_compose_job_reads_the_https_profile_too(self):
+        """`docker compose config -q` without the profile never reads the caddy service.
+
+        The https profile is the only part of docker-compose.yml with no automated read at all: a profile that
+        stopped interpolating, or a Caddyfile that stopped parsing, passed every check and failed at the first
+        pharmacy that put a domain in front of the stack. The job that already has Docker and the CI .env now
+        interpolates the profile and has Caddy itself parse the file it would serve. A certificate is out of
+        reach in CI (no DNS for the placeholder DOMAIN), and the comment in the step says so.
+        """
+        job = self.jobs()["compose-smoke"]
+        self.assertIn("docker compose --profile https config -q", job,
+                      "the compose job validates the default profile only, so the caddy service is never read")
+        self.assertIn("caddy validate", job, "the Caddyfile is never parsed by Caddy")
+        self.assertIn("deploy/Caddyfile", job, "the Caddyfile Caddy parses is not the one in the repository")
+
     # The only job allowed to narrow itself to an event: the nightly reporter runs after the matrix on the
     # scheduled run, and has nothing to do on a pull request or a merge.
     NIGHTLY_ONLY_JOBS = {"nightly-report"}
@@ -122,7 +211,7 @@ class CiWorkflow(unittest.TestCase):
                 r"(?m)^    steps:\n +- name: Runner\n +run: .*RUNNER_NAME.*",
                 f"CI job '{name}' does not stamp the runner it got as its first step",
             )
-    # Main-only jobs: a pull request carries 17 jobs instead of 26, and these are the ones it does not carry.
+    # Main-only jobs: a pull request carries 18 jobs instead of 27, and these are the ones it does not carry.
     # They still run on every push to main and nightly, and ci.yml's header names each of them with its reason.
     # No required check may appear here: a required context that never runs on a pull request can never be
     # satisfied there.
@@ -197,13 +286,30 @@ class CiWorkflow(unittest.TestCase):
                 continue
             if condition is None:
                 continue
-            self.assertEqual(
-                condition.group(1),
+            self.assertIn(
                 self.TIP_GATE,
-                f"CI job '{name}' narrows itself ({condition.group(1)}), so a push to main skips it and its "
-                "matrix never expands",
+                condition.group(1),
+                f"CI job '{name}' narrows itself ({condition.group(1)}) without checking the tip guard",
             )
             self.assertIn("tip-guard", job, f"CI job '{name}' gates on the tip guard without depending on it")
+            if condition.group(1) == self.TIP_GATE:
+                continue
+            if condition.group(1) == "always() && " + self.TIP_GATE:
+                self.assertEqual(name, "backend-py312", "only the required py3.12 fan-in may run with always()")
+                continue
+            self.assertIsNotNone(
+                self.PATH_GATE.fullmatch(condition.group(1)),
+                f"CI job '{name}' narrows itself ({condition.group(1)}); the allowed shapes are the tip guard, the "
+                "tip guard plus a path gate, and always() on the required fan-in",
+            )
+            self.assertIn(
+                "needs.changes.outputs.run_all == 'true'",
+                condition.group(1),
+                f"CI job '{name}' gates on a path without failing open: an unclassified change would skip it",
+            )
+            needs = re.search(r"(?m)^    needs: \[(.*)\]$", job)
+            self.assertIsNotNone(needs, f"CI job '{name}' gates on a path but depends on nothing")
+            self.assertIn("changes", needs.group(1), f"CI job '{name}' gates on a path without depending on 'changes'")
 
     def test_a_superseded_main_push_skips_its_jobs_instead_of_taking_runners(self):
         """A queued run for a head that is no longer main must not take the full matrix.
@@ -259,9 +365,10 @@ class CiWorkflow(unittest.TestCase):
                 continue
             deps = re.findall(r"[\w.-]+", need.group(1))
             self.assertTrue(deps, f"required check '{name}' has an empty needs list")
-            # The tip guard decides whether this run does its work at all. It is not a test job, so it is not what
-            # a fan-in is checked against; a check that depends on it still has to fan in over the suite.
-            deps = [dep for dep in deps if dep != "tip-guard"]
+            # The tip guard decides whether this run does its work at all, and `changes` decides which paths it has
+            # to cover. Neither is a test job, so neither is what a fan-in is checked against; a check that depends
+            # on them still has to fan in over the suite.
+            deps = [dep for dep in deps if dep not in ("tip-guard", "changes")]
             if not deps:
                 self.assertRegex(job, r"(?m)^\s+(?:- )?run: ", f"required check '{name}' runs nothing")
                 continue
@@ -270,15 +377,18 @@ class CiWorkflow(unittest.TestCase):
                 self.assertIn("pytest", jobs[dep], f"'{name}' fans in over '{dep}', which runs no tests")
 
     def test_each_suite_is_sharded_and_every_shard_selects_its_own_share(self):
-        """Shards are file-level round robins: the modulus must equal the shard count, or a shard would
-        run a subset twice or not at all, and the union would stop being the whole suite."""
+        """Shards partition the file list by the file name's checksum: the modulus must equal the shard count, or a
+        shard would run a subset twice or not at all, and the union would stop being the whole suite. The key is the
+        name, not the file's position in the list, so adding one test file cannot move another file's shard."""
         jobs = self.jobs()
         for job_id, count in (("backend-312", 4), ("backend-313", 3)):
             self.assertIn(job_id, jobs, f"suite shard job '{job_id}' is missing from ci.yml")
             job = jobs[job_id]
             self.assertIn("shard: [%s]" % ", ".join(str(i) for i in range(1, count + 1)), job)
-            self.assertIn("NR%%%d==k%%%d" % (count, count), job,
-                          f"'{job_id}' does not split the file list {count} ways")
+            self.assertIn("cksum", job, f"'{job_id}' does not key the shard on the file name")
+            self.assertIn("h %% %d" % count, job, f"'{job_id}' does not split the file list {count} ways")
+            self.assertIn("${{ matrix.shard }} %% %d" % count, job,
+                          f"'{job_id}' does not compare against the shard number {count} ways")
 
     def test_the_postgres_suite_is_sharded_wider_on_main_than_on_a_pull_request(self):
         """Both widths must stay a partition of the whole suite: the modulus is the job total, not a literal.
@@ -290,10 +400,45 @@ class CiWorkflow(unittest.TestCase):
         self.assertIn("fromJSON('[1, 2, 3, 4]')", job, "the pull request lane is not four postgres shards")
         self.assertIn("fromJSON('[1, 2, 3, 4, 5, 6, 7, 8]')", job, "main is not eight postgres shards")
         self.assertIn("github.event_name == 'pull_request'", job)
-        self.assertIn("NR%${{ strategy.job-total }}==k%${{ strategy.job-total }}", job,
+        self.assertIn("cksum", job, "the postgres shard is not keyed on the file name")
+        self.assertIn("h % ${{ strategy.job-total }}", job,
                       "the shard modulus is not the job total, so a shard would not be a partition")
+        self.assertIn("${{ matrix.shard }} % ${{ strategy.job-total }}", job,
+                      "the shard number is not compared against the job total")
         self.assertIn("${{ strategy.job-total }}", job.split("name: postgres suite", 1)[1].split("\n", 1)[0],
                       "the check name does not carry the shard total, so a PR and a main run report the same name")
+
+    def test_the_changes_job_answers_before_the_matrix_does(self):
+        """The flags have to be known before any heavy job takes a runner, and they have to come from the diff.
+
+        A job that guesses its own paths from `github.event` cannot tell a docs change from a sale change, and a job
+        that reads the diff itself pays a checkout for every answer. One job answers, everyone else asks it.
+        """
+        job = self.jobs()["changes"]
+        for flag in ("backend", "frontend", "desktop", "docker", "run_all"):
+            self.assertIn(f"      {flag}: ${{{{ steps.paths.outputs.{flag} }}}}", job,
+                          f"the changes job does not publish '{flag}'")
+        self.assertIn("backend/scripts/ci_changed_paths.py", job, "the changes job runs no classifier")
+        self.assertIn("fetch-depth: 0", job, "the classifier cannot see the base commit")
+
+    def test_the_classifier_is_driven_by_tests(self):
+        """A fail-open rule that nobody tests is a rule that quietly starts failing closed."""
+        tests = (ROOT / "backend" / "tests" / "test_ci_changed_paths.py")
+        self.assertTrue(tests.exists(), "the path classifier has no tests")
+        body = tests.read_text()
+        for case in ("run_all", "classify(", "push", "schedule"):
+            self.assertIn(case, body, f"the classifier tests never exercise '{case}'")
+
+    def test_the_required_py312_fan_in_cannot_be_green_on_a_skipped_shard(self):
+        """A skipped job reports Success, so `needs` alone would let a red shard through as a green required check.
+
+        The fan-in therefore runs with always() and asserts the shards' result itself: success passes, skipped means
+        nothing backend changed, and anything else fails the required context.
+        """
+        job = self.jobs()["backend-py312"]
+        self.assertIn("always()", job, "the fan-in relies on `needs` to skip it, which reports Success")
+        self.assertIn("needs.backend-312.result", job, "the fan-in never looks at what the shards concluded")
+        self.assertIn("exit 1", job, "the fan-in cannot fail, so a red shard would merge")
 
     def test_a_failing_nightly_opens_an_issue_and_a_passing_one_closes_it(self):
         """A red scheduled run is too quiet to be the only trace of a drift break on main."""
@@ -331,7 +476,15 @@ class CiWorkflow(unittest.TestCase):
             self.assertIn(dep, needs.group(1), f"the nightly reporter does not watch '{dep}'")
 
     def test_a_push_to_main_gets_its_own_run_and_is_not_cancelled_by_the_next_merge(self):
-        """Two merges in a row used to leave one commit with a cancelled, job-less run: no checks at all."""
+        """The NEXT MERGE never cancels a push run: the group is keyed by the commit, so no commit is left without checks.
+
+        Two merges in a row used to leave one commit with a cancelled, job-less run: no checks at all. This still
+        asserts exactly that, and nothing more. It does not forbid the tip guard from cancelling a run it has
+        decided is superseded (see CiTipGuardCancel): that is a decision about a head a newer head contains, made
+        by the guard from the live remote, not GitHub's concurrency rule cancelling a queued run for the wrong
+        reason. The old docstring called any cancel of a push run a failure, and a skipped matrix that finishes as
+        success is the worse lie.
+        """
         group = re.search(r"(?m)^  group:\s*(.+)$", CI).group(1)
         self.assertIn("github.sha", group,
                       "the concurrency group is per ref, so a queued push run is cancelled by the next merge")
@@ -350,6 +503,28 @@ class CiWorkflow(unittest.TestCase):
         self.assertNotIn("${{", group, "the staging group is per ref, so two deploys can run at once")
         self.assertRegex(STAGING, r"(?m)^  cancel-in-progress: false$",
                          "a running staging deploy is cancelled by the next merge, so the chain never completes")
+
+    def test_a_superseded_staging_run_deploys_nothing(self):
+        """Serialising the deploys let a queued deploy go stale: its head can stop being main while it waits.
+
+        With one running and one pending run, the pending one holds the newest head when it is queued and can then
+        wait twenty minutes for a runner. If main moves in that time, deploying it would put an old head on staging,
+        which is the one thing serialising was meant to prevent. The same tip guard ci.yml uses gates the deploy, and
+        it fails open: a guard that cannot prove the head is stale lets the deploy run.
+        """
+        guard = re.search(r"(?m)^  tip-guard:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)", STAGING, re.S)
+        self.assertIsNotNone(guard, "staging has no tip guard, so a queued deploy can land an old head")
+        self.assertIn("backend/scripts/ci_tip_guard.py", guard.group(1), "the staging guard is not the same guard")
+        self.assertIn('--sha "$GITHUB_SHA"', guard.group(1))
+        self.assertIn('--event "$GITHUB_EVENT_NAME"', guard.group(1),
+                      "a manual run would be gated, and deploying a chosen ref on purpose is what a manual run is for")
+        deploy = re.search(r"(?m)^  staging:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)", STAGING, re.S).group(1)
+        self.assertIn("needs: [tip-guard]", deploy, "the deploy does not wait for the guard")
+        self.assertIn("needs.tip-guard.outputs.is_tip == 'true'", deploy,
+                      "the deploy runs without checking whether its head is still main")
+        superseded = re.search(r"(?m)^  superseded:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)", STAGING, re.S)
+        self.assertIsNotNone(superseded, "a skipped deploy and a deploy that never ran would look the same")
+        self.assertIn("nothing was deployed", superseded.group(1), "the skipped deploy says nothing")
 
     def test_the_workflow_says_which_checks_are_deliberately_not_on_main(self):
         head = CI.split("\njobs:", 1)[0]
@@ -377,15 +552,21 @@ class CiWorkflow(unittest.TestCase):
                       "the shard passes --timeout without installing pytest-timeout")
 
     def test_a_stalled_postgres_shard_costs_minutes_not_half_an_hour(self):
-        """A healthy shard runs in 200 to 300 seconds; a stalled one used to hold a runner for 30 minutes.
+        """A healthy shard runs in 574 to 1012 seconds (measured 2026-12-10); a stalled one used to hold a runner
+        for 30 minutes.
 
-        The wall still has to contain both stall-dump snapshots at seven and fourteen minutes, so it stays
-        well above a healthy run while no longer costing the merge queue half an hour per stall.
+        The wall has to contain both stall-dump snapshots at seven and fourteen minutes, and the slowest measured
+        shard plus its setup: on 2026-12-10 the four shards took 574.14s, 609.49s, 711.31s and 1011.70s of pytest
+        on the same image with the same tests, and the heaviest (shard 1, 1524 tests) swung from 660.43s to
+        1011.70s within an hour. That range is the runner, not the suite, so the wall follows the range: 25
+        minutes, which is the slow end plus setup and still under the hard ceiling this guard enforces - half an
+        hour, 30 minutes. A shard that reaches 25 minutes is a shard-split problem, not a number to raise again.
         """
         job = self.jobs()["postgres-suite"]
         limit = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", job).group(1))
-        self.assertGreaterEqual(limit, 10, "the wall leaves no headroom over a 200-300s shard")
-        self.assertLessEqual(limit, 20, "a stalled shard holds a runner far longer than its dumps need")
+        self.assertGreaterEqual(limit, 10, "the wall leaves no headroom over a 574-1012s shard")
+        self.assertLessEqual(limit, 25, "a stalled shard holds a runner far longer than its dumps need")
+        self.assertLess(limit, 30, "half an hour is the ceiling: past it a stall costs what the wall was made to stop")
 
     def test_lint_runs_the_configured_ruff_rules(self):
         # pyproject.toml selects the rules; a configured linter that never runs catches nothing.
@@ -394,16 +575,38 @@ class CiWorkflow(unittest.TestCase):
 
 
 class CodeQlWorkflow(unittest.TestCase):
-    """Code scanning is narrowed to the paths that changed, and the merge no longer rescans the tree."""
+    """Code scanning follows the merge, scoped to the paths it changed; a pull request no longer pays for it."""
 
-    def test_codeql_does_not_run_on_a_merge(self):
+    def test_codeql_runs_on_a_merge(self):
+        """Not a required context, so on a pull request it only reported after the merge was decided."""
         on_block = CODEQL.split("\njobs:", 1)[0]
-        self.assertNotRegex(on_block, r"(?m)^  push:")
+        self.assertRegex(on_block, r"(?m)^  push:\n\s+branches: \[main\]$")
+
+    def test_codeql_does_not_run_on_a_pull_request(self):
+        """334 pull-request runs a day for a check that never held a merge; the merge scan replaces them."""
+        on_block = CODEQL.split("\njobs:", 1)[0]
+        self.assertNotRegex(on_block, r"(?m)^  pull_request:")
 
     def test_codeql_scans_the_whole_tree_on_a_schedule(self):
         on_block = CODEQL.split("\njobs:", 1)[0]
         self.assertIn('"0 0 * * *"', on_block, "the nightly whole-tree scan is missing")
         self.assertIn('"0 6 * * 1"', on_block, "the weekly scan is missing")
+
+    def test_a_path_no_glob_recognises_scans_every_language(self):
+        """Fail open: a workflow or a helper script is exactly where a supply-chain change hides.
+
+        A run may only skip when every changed path is documentation or belongs to a language another run
+        analyses. Anything else scans every language.
+        """
+        self.assertIn('BENIGN:', CODEQL)
+        self.assertIn('unrecognised=$(printf', CODEQL)
+
+    def test_the_fail_open_union_covers_every_language_glob(self):
+        union = re.search(r"(?m)^\s+UNION: '(.+)'$", CODEQL).group(1)
+        globs = re.findall(r"(?m)^\s+paths: (\S+)$", CODEQL)
+        self.assertTrue(globs, "the matrix declares no language globs")
+        for glob in globs:
+            self.assertIn(glob, union, "a language glob the union does not list would be read as unknown")
 
     def test_each_language_is_scoped_to_the_paths_it_analyses(self):
         self.assertIn("^backend/", CODEQL)
@@ -459,6 +662,52 @@ class WebServerHeaders(unittest.TestCase):
 
     def test_https_profile_sends_hsts(self):
         self.assertRegex(CADDY, r'Strict-Transport-Security\s+"max-age=\d+"')
+
+
+class ProductionGate(unittest.TestCase):
+    """The only job that runs production mode has to do more than render and log in.
+
+    QA read the production path (issue #1539): the smoke was read-only, so a stack where every write answered
+    500 passed every gate, the strict config guard was off in every CI run of the stack, and the job was not a
+    required check. These tests keep the three of them from quietly going back.
+    """
+
+    def test_compose_smoke_boots_with_the_production_guard_on(self):
+        job = CI.split("\n  compose-smoke:\n", 1)[1].split("\n  nightly-report:", 1)[0]
+        self.assertIn("PHARMACORE_STRICT_CONFIG=1", job,
+                      "compose-smoke boots with the strict guard off, so production boots with a guard CI never runs")
+        self.assertNotIn("PHARMACORE_STRICT_CONFIG=0", job)
+        self.assertIn("PHARMACORE_DEMO_DATA=0", job, "compose-smoke must not seed demo accounts")
+
+    def test_compose_smoke_runs_the_write_day_and_the_upgrade_check(self):
+        job = CI.split("\n  compose-smoke:\n", 1)[1].split("\n  nightly-report:", 1)[0]
+        self.assertIn("./deploy/smoke.sh", job)
+        self.assertIn("app.modules.platform.safe_upgrade", job,
+                      "compose-smoke never checks the schema is where the app left it after writing to it")
+        self.assertIn('grep -q "Already up to date"', job)
+
+    def test_the_smoke_runs_the_write_day(self):
+        smoke = (ROOT / "deploy" / "smoke.sh").read_text(encoding="utf-8")
+        self.assertIn("write_day.py", smoke, "the deploy smoke is read-only: a stack where every write answers 500 passes it")
+        self.assertIn("SMOKE_WRITE_DAY", smoke, "a live pharmacy needs a documented way to skip the write day")
+        write_day = ROOT / "deploy" / "write_day.py"
+        self.assertTrue(write_day.is_file(), "deploy/smoke.sh names a write day script that does not exist")
+        source = write_day.read_text(encoding="utf-8")
+        for path in ("/api/shifts/open", "/api/sales", "/returns", "/api/purchases", "/receive",
+                     "/api/finance/daily-closing", "/export", "/api/ledger/trial-balance", "/close"):
+            self.assertIn(path, source, f"the write day never exercises {path}")
+
+    def test_staging_runs_the_production_guard_too(self):
+        self.assertIn("PHARMACORE_STRICT_CONFIG=1", STAGING)
+        self.assertNotIn("PHARMACORE_STRICT_CONFIG=0", STAGING)
+
+    def test_the_startup_line_reads_the_same_demo_flag_the_seeding_reads(self):
+        main_py = (ROOT / "backend" / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertNotIn('os.getenv("PHARMACORE_DEMO_DATA", "1")', main_py,
+                         "the startup log line has its own default for demo data, so it can tell an operator demo "
+                         "accounts are on while seeding has them off")
+        starting = main_py.split('"PharmaCore starting:', 1)[1][:600]
+        self.assertIn("_demo_enabled()", starting)
 
 
 class ShellScripts(unittest.TestCase):
@@ -647,6 +896,103 @@ class CiTipGuard(unittest.TestCase):
         for event in ("pull_request", "schedule"):
             outputs, _ = self.run_guard("%s\trefs/heads/main" % self.OLD, event=event)
             self.assertIn("is_tip=true", outputs, "a %s run was gated on the tip of main" % event)
+
+
+class CiTipGuardCancel(unittest.TestCase):
+    """A superseded head ends cancelled; a tip head runs everything; a failed cancel falls back to the skip."""
+
+    SCRIPT = ROOT / "backend" / "scripts" / "ci_tip_guard.py"
+    TIP = "a" * 40
+    OLD = "b" * 40
+
+    def run_guard(self, remote_tip, token="tok", api_status=202, then=None):
+        """Run the guard with a stub git and a fake GitHub API. Returns (outputs, summary, calls)."""
+        import http.server
+        import threading
+        calls = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                calls.append(self.path)
+                self.send_response(api_status)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                bindir = Path(tmp) / "bin"
+                bindir.mkdir()
+                stub = bindir / "git"
+                # The first look prints `remote_tip`; every later look prints `then` (default: the same answer).
+                later = then or remote_tip
+                stub.write_text("#!/bin/sh\nc=%s/count\nif [ -f $c ]; then echo '%s\trefs/heads/main'; "
+                                "else touch $c; echo '%s\trefs/heads/main'; fi\n" % (tmp, later, remote_tip))
+                stub.chmod(0o755)
+                out, summary = Path(tmp) / "out", Path(tmp) / "summary"
+                out.write_text("")
+                summary.write_text("")
+                shim = Path(tmp) / "run.py"
+                shim.write_text(
+                    "import importlib.util,sys\n"
+                    "spec=importlib.util.spec_from_file_location('g', %r)\n"
+                    "m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+                    "orig=m.cancel_run\n"
+                    "m.cancel_run=lambda repo,run,tok,api=None,opener=None: orig(repo,run,tok,'http://127.0.0.1:%d')\n"
+                    "sys.exit(m.main(sys.argv[1:]))\n" % (str(self.SCRIPT), server.server_port))
+                env = {**os.environ, "PATH": "%s:%s" % (bindir, os.environ["PATH"]),
+                       "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary)}
+                env.pop("GITHUB_ACTIONS", None)
+                env.pop("GITHUB_TOKEN", None)
+                if token:
+                    env["GITHUB_TOKEN"] = token
+                proc = subprocess.run([sys.executable, str(shim), "--repo", "o/r", "--sha", self.TIP,
+                                       "--cancel-run-id", "4242"], capture_output=True, text=True, env=env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                return out.read_text(), summary.read_text(), list(calls)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_a_superseded_head_cancels_its_own_run(self):
+        outputs, summary, calls = self.run_guard(self.OLD)
+        self.assertIn("is_tip=false", outputs)
+        self.assertEqual(calls, ["/repos/o/r/actions/runs/4242/cancel"], "a superseded run was not cancelled")
+        self.assertIn("Cancelling this run", summary)
+
+    def test_a_tip_head_runs_everything_and_cancels_nothing(self):
+        outputs, summary, calls = self.run_guard(self.TIP)
+        self.assertIn("is_tip=true", outputs)
+        self.assertEqual(calls, [], "the tip head cancelled its own run")
+        self.assertNotIn("Cancelling", summary)
+
+    def test_the_second_check_must_agree_before_a_cancel(self):
+        # First look: superseded. Second look, just before the cancel: the head is the tip after all.
+        outputs, summary, calls = self.run_guard(self.OLD, then=self.TIP)
+        self.assertIn("is_tip=false", outputs, "the first answer was lost")
+        self.assertEqual(calls, [], "a run was cancelled although the second check disagreed")
+        self.assertIn("SECOND tip check", summary, "the summary does not say which check saved the run")
+
+    def test_a_failing_second_check_does_not_cancel(self):
+        outputs, summary, calls = self.run_guard(self.OLD, then="not-a-sha")
+        self.assertEqual(calls, [], "a run was cancelled on a second check that could not be read")
+        self.assertIn("NOT CANCELLED", summary)
+
+    def test_a_failed_cancel_falls_back_to_the_skip_and_says_so(self):
+        for kwargs in ({"api_status": 403}, {"token": ""}):
+            outputs, summary, _ = self.run_guard(self.OLD, **kwargs)
+            self.assertIn("is_tip=false", outputs, "the fallback lost the superseded answer")
+            self.assertIn("CANCEL FAILED", summary, "a failed cancel was not said in the summary (%r)" % kwargs)
+
+    def test_the_guard_job_can_cancel_and_nothing_else_can(self):
+        guard = CI.split("\n  tip-guard:", 1)[1].split("\n  superseded:", 1)[0]
+        self.assertRegex(guard, r"(?m)^    permissions:\n      contents: read\n      actions: write")
+        self.assertIn("--cancel-run-id", guard)
+        self.assertEqual(len(re.findall(r"(?m)^\s+actions: write$", CI)), 1, "actions: write must be on the guard job alone")
+
 
 
 if __name__ == "__main__":

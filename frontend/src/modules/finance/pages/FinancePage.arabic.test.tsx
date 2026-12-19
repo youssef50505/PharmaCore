@@ -48,9 +48,13 @@ function setup(opts?: { user?: any; pnl?: any; expenses?: any[] }) {
 }
 
 /** Finds an element whose textContent carries the fragment (money strings span several text nodes). */
+// formatEGP keeps the amount and the currency on one line with a word joiner (U+2060) inside ج.م,
+// so the fragment match ignores the invisible marks the formatter adds.
+const plain = (s: string) => s.replace(/[\u2060\u00A0]/g, (m) => (m === '\u00A0' ? ' ' : ''));
+
 async function findInText(fragment: string) {
   await waitFor(() => {
-    const hit = Array.from(document.querySelectorAll('div,span,b,td')).some((el) => el.textContent?.includes(fragment));
+    const hit = Array.from(document.querySelectorAll('div,span,b,td')).some((el) => plain(el.textContent || '').includes(plain(fragment)));
     expect(hit, `expected some element to contain ${JSON.stringify(fragment)}`).toBe(true);
   });
 }
@@ -65,7 +69,7 @@ describe('FinancePage Arabic (RTL) rendering', () => {
 
   it('shows a negative net profit in Arabic-Indic digits with the minus in front, inside an LTR isolate', async () => {
     setup();
-    // formatEGP: LRI + '-' + ١٬٢٣٤٫٥٠ + LRM + ' ج.م' + PDI - the sign must lead the digits even inside RTL text
+    // formatEGP: LRI + '-' + ١٬٢٣٤٫٥٠ + LRM + NBSP + ج.م + PDI - the sign must lead the digits even inside RTL text
     await findInText(`${LRI}-١٬٢٣٤٫٥٠`);
     await findInText('ج.م');
   });

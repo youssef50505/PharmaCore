@@ -5,40 +5,32 @@ Moved out of pos/api/daily_closing.py unchanged (a pure move): the router file k
 All money is Decimal; floats appear only in the JSON output."""
 
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 
 from fastapi.responses import Response
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from decimal import Decimal
 from app.models import AuditLog, Branch, ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleReturn, Shift, ShiftCorrection, StatutorySettlement, SupplierPayment, User
 from app.core.errors import ApiError
 from app.core.permissions import can_see_expected_cash, has_role, is_owner
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round
 from app.modules.pos.shift_read_model import (
     person_name as _name, shift_figures as _figures,
-    credit_down_payment, credit_return_cash_parts, is_split, return_cash_part, return_rails, refund_cash_out, split_cash_in,
-    split_method_amounts,
+    credit_down_payment, credit_return_cash_parts, is_split, refund_rails, return_cash_part, return_rails,
+    refund_cash_out, returns_breakdown, split_cash_in, split_method_amounts,
 )
 from app.core import clock
+from app.shared.print_format import document_date, document_datetime, document_digits, document_money
 
 
 AR_METHODS = {"cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي"}
 
 
 def _refund_rails(sale: Sale) -> dict:
-    """The rails a whole-invoice refund handed money back on.
-
-    A split sale refunds each leg on its own rail, so a wallet or card statement can be tied to the day. A credit or
-    pay-at-the-door sale only ever handed over what the customer actually paid: the rest of the refund cancelled debt
-    that never was money, and it stays out of the rails."""
-    if is_split(sale):
-        return {m: D(v) for m, v in split_method_amounts(sale).items() if m != "insurance" and D(v) != 0}
-    if sale.refund_debt_cancelled is not None or getattr(sale, "cash_at_door", False) or sale.payment_method == "credit":
-        paid = refund_cash_out(sale)
-        return {"cash": paid} if paid > 0 else {}
-    return {sale.payment_method: D(sale.total_amount)}
+    """The rails a whole-invoice refund handed money back on (one definition, in shift_read_model)."""
+    return refund_rails(sale)
 
 
 def _return_rails(ret) -> dict:
@@ -109,34 +101,26 @@ def _sales_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int
         if branch_id:
             rq = rq.filter(Sale.branch_id == branch_id)
         refunded = rq.options(selectinload(Sale.payments)).all()
-    refunds_total = sum((D(s.total_amount) for s in refunded), Decimal("0"))
-    refunds_cash = sum((refund_cash_out(s) for s in refunded), Decimal("0"))
     # partial and stand-alone returns (return invoices) count on the day they were made
     retq = db.query(SaleReturn).filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
     if branch_id:
         retq = retq.filter(SaleReturn.branch_id == branch_id)
     returns_rows = retq.all()
-    refunds_total += sum((D(r.refund_amount) for r in returns_rows), Decimal("0"))
-    refunds_cash += sum((return_cash_part(r) for r in returns_rows), Decimal("0"))
-    refunds_cash += sum(credit_return_cash_parts(db, returns_rows).values(), Decimal("0"))
-    # the rail each refund went back on: cash is already the drawer figure above (it includes the cash part of a credit
-    # return paid later), so only the card, wallet and instapay rails are added here
-    refunds_by_method = {"cash": refunds_cash}
-    for s in refunded:
-        for method, amount in _refund_rails(s).items():
-            if method != "cash" and amount != 0:
-                refunds_by_method[method] = refunds_by_method.get(method, Decimal("0")) + amount
-    for ret in returns_rows:
-        for method, amount in _return_rails(ret).items():
-            if method != "cash" and amount != 0:
-                refunds_by_method[method] = refunds_by_method.get(method, Decimal("0")) + amount
-    refunds_by_method = {k: v for k, v in refunds_by_method.items() if v != 0}
+    # one definition of what the day gave back, shared with the shift slip and the profit and loss (#1543): the rails
+    # the money went back on (cash included), the insurer's share reversed, and the debt cancelled. They add up.
+    parts = returns_breakdown(db, returns_rows, refunded)
+    refunds_total = parts["total"]
+    refunds_cash = parts["cash"]
+    refunds_insurance = parts["insurance"]
+    refunds_debt_cancelled = parts["debt_cancelled"]
+    refunds_by_method = dict(parts["by_method"])
     cash_sales = by_method.get("cash", Decimal("0")) + sum((credit_down_payment(s) for s in sales), Decimal("0"))
     # a pay-at-the-door delivery is not cash at the till; the driver's handover is what reaches a drawer
     cash_sales -= sum((D(s.total_amount) for s in sales if s.cash_at_door and not is_split(s)), Decimal("0"))
     return {
         "sales": sales, "by_method": by_method, "gross": gross, "refunded": refunded, "returns_rows": returns_rows,
         "refunds_total": refunds_total, "refunds_cash": refunds_cash, "refunds_by_method": refunds_by_method,
+        "refunds_insurance": refunds_insurance, "refunds_debt_cancelled": refunds_debt_cancelled,
         "cash_sales": cash_sales,
     }
 
@@ -156,9 +140,12 @@ def _expenses_side(db: Session, day: date, lo: datetime, hi: datetime, branch_id
     if branch_id:
         recq = recq.filter(Expense.branch_id == branch_id)
     expenses_written = recq.all()
-    written_elsewhere = [e for e in expenses_written if e.expense_date != day]
-    written_elsewhere_total = sum((D(e.amount) for e in written_elsewhere), Decimal("0"))
-    written_elsewhere_cash = sum((D(e.amount) for e in written_elsewhere if e.payment_method == "cash"), Decimal("0"))
+    # the same block the expense register prints, from the same function: one rule, two pages (#2146)
+    from app.modules.finance.finance_service import written_elsewhere_block  # local import: finance is a leaf here
+    elsewhere = written_elsewhere_block(expenses_written, day, day)
+    written_elsewhere = elsewhere["rows"]
+    written_elsewhere_total = elsewhere["total"]
+    written_elsewhere_cash = elsewhere["cash"]
     expenses_written_cash = sum((D(e.amount) for e in expenses_written if e.payment_method == "cash"), Decimal("0"))
     spq = db.query(SupplierPayment).filter(SupplierPayment.paid_at >= lo, SupplierPayment.paid_at < hi)
     if branch_id:
@@ -359,6 +346,9 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
         },
         "returns": {"count": len(money_in["refunded"]) + len(money_in["returns_rows"]), "total": money_float(money_in["refunds_total"]),
                     "cash": money_float(money_in["refunds_cash"]),
+                    # the two parts of a return that never were drawer money, stated so the block adds up to the total
+                    "insurance": money_float(money_in["refunds_insurance"]),
+                    "debt_cancelled": money_float(money_in["refunds_debt_cancelled"]),
                     "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(money_in["refunds_by_method"].items())]},
         "expenses": {"count": len(money_out["expenses"]), "total": money_float(money_out["expenses_total"]),
                      "cash": money_float(money_out["expenses_cash"]),
@@ -418,11 +408,14 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     }
 
 
-def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
+def closing_export_rows(d: dict, ar: bool, paper: bool = False) -> list[list[str]]:
     """The exported day sheet's rows (the PDF/xlsx export and the tests share them). Every cash path the closing counts
-    gets a line, and the sheet ends with the day's recorded cash, so the owner can add the sheet up to that figure."""
+    gets a line, and the sheet ends with the day's recorded cash, so the owner can add the sheet up to that figure.
+    paper=True is the PDF: paper prints Arabic-Indic money, while the xlsx keeps numeric cells with the Latin point."""
     t = (lambda en, a: a if ar else en)
-    m = lambda x: f"{x:.2f}"  # noqa: E731
+    m = (lambda x: document_money(x, "ar" if ar else "en")) if paper else (lambda x: f"{x:.2f}")  # noqa: E731
+    # the count and note column prints its own figures too: no Latin 5 beside ١٬٥٥٣٫١٥
+    digit = (lambda text: document_digits(text, "ar" if ar else "en")) if paper else (lambda text: text)  # noqa: E731
     pm = lambda k: AR_METHODS.get(k, k) if ar else k  # noqa: E731
     rows: list[list[str]] = [[t("Sales (gross)", "المبيعات (قبل المرتجعات)"), m(d["sales"]["gross"]), str(d["sales"]["invoices"])]]
     rows += [[f"  {pm(x['method'])}", m(x["amount"]), ""] for x in d["sales"]["by_method"]]
@@ -430,6 +423,10 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
         [t("Returns", "المرتجعات"), m(d["returns"]["total"]), str(d["returns"]["count"])],
     ]
     rows += [[f"  {pm(x['method'])}", m(x["amount"]), ""] for x in d["returns"].get("by_method", [])]
+    if d["returns"].get("insurance"):
+        rows.append([t("  of which the insurer's share reversed", "  منها حصة التأمين المرتجعة"), m(d["returns"]["insurance"]), ""])
+    if d["returns"].get("debt_cancelled"):
+        rows.append([t("  of which debt cancelled", "  منها ديون اتلغت"), m(d["returns"]["debt_cancelled"]), ""])
     rows += [
         [t("Net sales", "صافي المبيعات"), m(d["net_sales"]), ""],
         [t("Expenses", "المصروفات"), m(d["expenses"]["total"]), str(d["expenses"]["count"])],
@@ -491,6 +488,10 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
         [t("Cash still with delivery drivers", "كاش لسه مع المناديب"), m(r.get("cash_with_drivers", 0)), ""],
         [t("Cash recorded for the day", "الكاش المسجل لليوم"), m(r.get("net_cash_recorded", 0)), ""],
     ]
+    if paper:
+        # the labels carry figures of their own (a shift's expected and counted cash) and the last column counts rows
+        # of invoices: on paper they read in the same digits as the amount column, or the sheet looks two products
+        rows = [[digit(row[0]), row[1], digit(row[2]) if len(row) > 2 else ""] for row in rows]
     return rows
 
 
@@ -524,10 +525,12 @@ def closing_export(day: Optional[date], branch_id: Optional[int], fmt: str, lang
     d = build_closing(db, day or clock.today(), _branch(db, branch_id))
     ar = lang == "ar"
     t = (lambda en, a: a if ar else en)
-    rows = closing_export_rows(d, ar)
+    rows = closing_export_rows(d, ar, paper=(fmt == "pdf"))
     headers = [t("Item", "البند"), t("Amount (EGP)", "المبلغ (ج.م)"), t("Count / note", "العدد / ملاحظة")]
-    stamp = clock.now().strftime("%Y-%m-%d %H:%M")
-    title = f"فارما كور: الإغلاق اليومي {d['day']}" if ar else f"PharmaCore Daily Closing {d['day']}"
+    # the same shape every printed document uses: ٠٦/١٢/٢٠٢٦ ٢١:٥٤ in Arabic, never ISO inside Arabic text
+    stamp = document_datetime(clock.now(), lang)
+    day_text = document_date(d["day"], lang)
+    title = f"فارما كور: الإغلاق اليومي {day_text}" if ar else f"PharmaCore Daily Closing {d['day']}"
     subtitle = (f"تاريخ الإصدار: {stamp} | أصدره: {current_user.full_name_ar or current_user.full_name_en}" if ar
                 else f"Generated on {stamp} | by {current_user.full_name_en}")
     if fmt == "pdf":

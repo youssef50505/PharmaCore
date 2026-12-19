@@ -68,10 +68,16 @@ class InsuranceEdgeTests(unittest.TestCase):
 
     def test_wallet_fee_is_on_the_customer_share_only(self):
         _, cu, pol = self.setup_policy(50)
-        plain = self.sell(cu, pol, payment_method="wallet")
-        fee = Decimal(str(plain["wallet_fee"]))
-        cust = Decimal(str(plain["insurance"]["customer_share"]))
-        self.assertEqual(fee, (cust * Decimal("0.01")).quantize(Decimal("0.01")))
+        # a cash sale first, to learn this basket's customer share: the wallet leg cannot be paid above what is due
+        # (#1486), and the fee is part of what it pays, so the wallet tender is the share plus its own 1%
+        first = self.sell(cu, pol)
+        cust = Decimal(str(first["insurance"]["customer_share"]))
+        fee = (cust * Decimal("0.01")).quantize(Decimal("0.01"))
+        plain = self.sell(cu, pol, payment_method="wallet", amount_paid=str(cust + fee))
+        self.assertEqual(Decimal(str(plain["wallet_fee"])), fee)
+        self.assertEqual(Decimal(str(plain["insurance"]["customer_share"])), cust)
+        # 1% of the customer's half, not of the invoice: the company share is never charged a wallet fee
+        self.assertNotEqual(fee, (Decimal(str(first["total_amount"])) * Decimal("0.01")).quantize(Decimal("0.01")))
 
     def test_loyalty_redemption_and_insurance_together(self):
         _, cu, pol = self.setup_policy(80)

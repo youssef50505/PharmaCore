@@ -23,7 +23,7 @@ from app.schemas.auth_users import (
     UserUpdate,
 )
 from app.schemas.catalog_inventory import (
-    BatchCreate,
+    BatchCreate, BatchExpiryCorrect,
     BranchCreate,
     BranchUpdate,
     MedicineCreate,
@@ -44,6 +44,7 @@ from app.schemas.sales_customers import (
     ReturnLine,
     SaleCreate,
     SaleItemIn,
+    RefundIn,
     SaleReturnCreate,
     ShiftClose,
     ShiftHandoverIn,
@@ -84,6 +85,7 @@ __all__ = [
     "MedicineCreate",
     "MedicineUpdate",
     "BatchCreate",
+    "BatchExpiryCorrect",
     "StockAdjustmentIn",
     "StocktakeItemIn",
     "ControlledDispensingIn",

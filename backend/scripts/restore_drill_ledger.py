@@ -41,6 +41,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.security import verify_password  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Branch, Customer, PurchaseOrder, Sale, Supplier, SupplierPayment, User  # noqa: E402
+from app.modules.auth.setup_token import TOKEN_HEADER, ensure_setup_token  # noqa: E402
 from app.modules.finance import ledger  # noqa: E402
 from app.modules.platform.backups import consistent_backup, inspect_backup  # noqa: E402
 
@@ -51,7 +52,9 @@ def build_source() -> None:
     Base.metadata.create_all(bind=engine)
     c = TestClient(app)
     # a real first run: the setup wizard endpoint, then the owner logs in (no demo data)
-    r = c.post("/api/setup/bootstrap", json={
+    # The first-run write is guarded by the one-time code the server prints (app/modules/auth/setup_token.py), so the
+    # drill presents it exactly as the wizard does. That is the same door a client walks through, not a way around it.
+    r = c.post("/api/setup/bootstrap", headers={TOKEN_HEADER: ensure_setup_token() or ""}, json={
         "pharmacy_name_ar": "صيدلية التجربة", "pharmacy_name_en": "Drill Pharmacy", "branch_name_ar": "الرئيسي", "branch_name_en": "Main",
         "owner_username": "owner", "owner_full_name_ar": "المالك", "owner_full_name_en": "Owner", "owner_password": OWNER_PASSWORD})
     assert r.status_code == 200, r.text
@@ -88,8 +91,11 @@ def build_source() -> None:
     call("POST", "/api/suppliers/payments", {"supplier_id": s1, "amount": 400, "method": "cash"})
     call("POST", "/api/shifts/open", {"branch_id": branch_id, "opening_cash": 5000})
     # sales: cash, card, and a credit sale to the customer
+    # the card leg pays its own bill: a card payment cannot be above the bill (#1486), and cash still can
+    card_due = call("GET", f"/api/sales/line-price?medicine_id={med_id}&branch_id={branch_id}&quantity=2")["line_total"]
     for pm in ("cash", "cash", "card"):
-        call("POST", "/api/sales", {"branch_id": branch_id, "items": [{"medicine_id": med_id, "quantity": 2}], "payment_method": pm, "amount_paid": 100000})
+        paid = card_due if pm == "card" else 100000
+        call("POST", "/api/sales", {"branch_id": branch_id, "items": [{"medicine_id": med_id, "quantity": 2}], "payment_method": pm, "amount_paid": paid})
     call("POST", "/api/sales", {"branch_id": branch_id, "items": [{"medicine_id": med_id, "quantity": 1}], "payment_method": "credit", "customer_id": c1, "amount_paid": 0})
     call("POST", "/api/finance/expenses", {"branch_id": branch_id, "category": "rent", "description": "drill rent", "amount": 300, "payment_method": "cash"})
 

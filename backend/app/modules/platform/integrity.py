@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     AdvanceInstallment,
+    AuditLog,
     Attendance,
     Branch,
     CashOutRequest,
@@ -31,99 +32,26 @@ from app.models import (
     WorkSession,
 )
 from app.core import clock
-
-SAMPLE = 10
-EPS = 0.01
-
-
-def _ids(db: Session, col, *conds) -> list[int]:
-    return [r[0] for r in db.query(col).filter(*conds).order_by(col).limit(5000).all()]
-
-
-def _orphan(db, model, fk_col, parent_model):
-    return _ids(db, model.id, fk_col.isnot(None), ~exists().where(parent_model.id == fk_col))
-
-
-def _advance_sums(db: Session):
-    sums = dict(db.query(AdvanceInstallment.advance_id, func.coalesce(func.sum(AdvanceInstallment.amount), 0.0)).group_by(AdvanceInstallment.advance_id).all())
-    counts = dict(db.query(AdvanceInstallment.advance_id, func.count(AdvanceInstallment.id)).group_by(AdvanceInstallment.advance_id).all())
-    bad_sum, bad_count, no_sched = [], [], []
-    for a in db.query(EmployeeAdvance).filter(EmployeeAdvance.status != "cancelled").all():
-        if a.id not in counts:
-            no_sched.append(a.id)
-            continue
-        if abs(float(sums.get(a.id, 0)) - float(a.amount)) > EPS:
-            bad_sum.append(a.id)
-        if counts[a.id] != a.installments:
-            bad_count.append(a.id)
-    return sorted(bad_sum), sorted(bad_count), sorted(no_sched)
-
-
-def _settled_with_due(db: Session) -> list[int]:
-    return _ids(db, EmployeeAdvance.id, EmployeeAdvance.status == "settled",
-                exists().where(and_(AdvanceInstallment.advance_id == EmployeeAdvance.id, AdvanceInstallment.status == "due")))
-
-
-def _two_open_shifts(db: Session) -> list[int]:
-    """One drawer can only have one open shift. A branch may run several drawers at once, so the branch is not the unit."""
-    rows = (db.query(Shift.register_id).filter(Shift.status == "open", Shift.register_id.isnot(None))
-            .group_by(Shift.register_id).having(func.count(Shift.id) > 1).all())
-    return sorted(r[0] for r in rows)
-
-
-def _open_shifts_without_register(db: Session) -> list[int]:
-    return _ids(db, Shift.id, Shift.status == "open", Shift.register_id.is_(None))
-
-
-SALE_EPS = 0.02  # money columns are rounded to 2 places; a rounding step may differ by one cent per line
-
-
-def _sales_money(db: Session):
-    """(total does not equal subtotal - discount + tax, subtotal does not equal the sum of its lines). Read-only."""
-    bad_total = []
-    for sid, sub, disc, tax, total in db.query(Sale.id, Sale.subtotal, Sale.discount_amount, Sale.tax_amount, Sale.total_amount).all():
-        if abs(float(total or 0) - (float(sub or 0) - float(disc or 0) + float(tax or 0))) > SALE_EPS:
-            bad_total.append(sid)
-    lines = (db.query(SaleItem.sale_id.label("sid"), func.sum(SaleItem.line_total).label("s"), func.count(SaleItem.id).label("n"))
-             .group_by(SaleItem.sale_id).subquery())
-    bad_lines = []
-    for sid, sub, line_sum, n in db.query(Sale.id, Sale.subtotal, lines.c.s, lines.c.n).join(lines, lines.c.sid == Sale.id).all():
-        if abs(float(sub or 0) - float(line_sum or 0)) > SALE_EPS + 0.01 * int(n or 0):
-            bad_lines.append(sid)
-    return sorted(bad_total), sorted(bad_lines)
-
-
-def _sales_stock(db: Session):
-    """(sales whose lines and sale stock movements disagree per batch, sales with lines but no sale movement at all).
-    Returns (RETURN movements) are a different reference type and never count here."""
-    sold = {}
-    items_seen = set()
-    moved = {}
-    moved_sales = set()
-    stamp = {}
-    # the ledger counts tablets, so a line sold by the box is converted with what one box meant when it was posted
-    for sid, bid, qty, upb in (db.query(StockMovement.reference_id, StockMovement.batch_id, func.sum(StockMovement.quantity_change),
-                                        func.max(StockMovement.units_per_box))
-                               .filter(StockMovement.reference_type == "SALE", StockMovement.movement_type == "sale",
-                                       StockMovement.reference_id.isnot(None)).group_by(StockMovement.reference_id, StockMovement.batch_id).all()):
-        moved_sales.add(sid)
-        if bid is not None:
-            moved[(sid, bid)] = -int(qty or 0)
-            stamp[(sid, bid)] = max(1, int(upb or 1))
-    for sid, bid, unit, qty, tps in (db.query(SaleItem.sale_id, SaleItem.batch_id, SaleItem.unit, SaleItem.quantity, Medicine.tablets_per_strip)
-                                     .outerjoin(Medicine, Medicine.id == SaleItem.medicine_id).all()):
-        items_seen.add(sid)
-        if bid is not None:
-            size = {"tablet": 1, "strip": max(1, tps or 1)}.get(unit or "box", stamp.get((sid, bid), 1))
-            sold[(sid, bid)] = sold.get((sid, bid), 0) + int(qty or 0) * size
-    mismatch = sorted({k[0] for k in set(sold) | set(moved) if k[0] in moved_sales and k[0] in items_seen and sold.get(k, 0) != moved.get(k, 0)})
-    return mismatch, sorted(items_seen - moved_sales)
-
+from app.modules.platform.integrity_checks import (  # noqa: F401  (moved out; these names stay importable here)
+    SAMPLE,
+    EPS,
+    SALE_EPS,
+    _ids,
+    _orphan,
+    _advance_sums,
+    _settled_with_due,
+    _two_open_shifts,
+    _open_shifts_without_register,
+    _sales_money,
+    _sales_stock,
+    _customer_balance_gaps
+)
 
 def run_checks(db: Session) -> list[dict]:
     day_ago = clock.now() - timedelta(days=1)
     three_days = clock.now() - timedelta(days=3)
     bad_sum, bad_count, no_sched = _advance_sums(db)
+    unexplained_balances, hand_edited_balances = _customer_balance_gaps(db)
     sale_bad_total, sale_bad_lines = _sales_money(db)
     sale_stock_bad, sale_no_movement = _sales_stock(db)
     checks = [
@@ -176,16 +104,40 @@ def run_checks(db: Session) -> list[dict]:
         ("sales_lines_dont_add_up", "error", "Sales whose subtotal is not the sum of their lines", "فواتير مجموعها مش بيساوي مجموع بنودها", sale_bad_lines),
         ("sales_stock_mismatch", "error", "Sales whose lines and stock movements disagree", "فواتير بنودها مش مطابقة لحركة المخزون", sale_stock_bad),
         ("sales_without_stock_movement", "warning", "Sales with lines but no stock movement (stock may not have been deducted)", "فواتير ليها بنود من غير حركة مخزون (ممكن المخزون ما اتخصمش)", sale_no_movement),
+        ("customers_balance_unexplained", "error", "Customer balances no movement explains", "أرصدة عملاء مش مشروحة بأي حركة", unexplained_balances),
+        ("customers_balance_hand_edited", "warning", "Customer balances a hand edit changed (the audit log records it)", "أرصدة عملاء اتغيرت باليد (مسجلة في سجل التدقيق)", hand_edited_balances),
         ("customers_negative_debt", "error", "Customers with a negative debt balance", "عملاء رصيد مديونيتهم بالسالب", _ids(db, Customer.id, Customer.debt_balance < 0)),
         ("suppliers_negative_balance", "warning", "Suppliers with a negative balance due (overpaid)", "موردين رصيدهم بالسالب (مدفوع زيادة)", _ids(db, Supplier.id, Supplier.balance_due < 0)),
     ]
     return [{"key": k, "severity": sev, "label_en": en, "label_ar": ar, "count": len(ids), "sample_ids": ids[:SAMPLE]} for k, sev, en, ar, ids in checks]
+
+def stock_reconciliation(db: Session) -> dict:
+    """The stock line against the stock records: two figures with one meaning, and the difference (#2078).
+
+    Every check in `run_checks` names rows that look wrong. This one compares two totals, so it states figures rather
+    than ids: the balance `1200` carries on today's sheet, what the stock records say the shelf is worth, and the gap
+    between them. `shelf_cost_value` counts the batch rows at cost, so a gap means one of the two is
+    wrong, and an owner reading a balance sheet needs both numbers to see which way it went. Nothing here changes a
+    row."""
+    from app.modules.finance import ledger as fin
+    from app.shared.services import D, money_float, money_round
+
+    day = clock.today()
+    sheet = fin.balance_sheet(db, day)
+    ledger_value = next((D(str(r["amount"])) for r in sheet.get("assets") or [] if r.get("code") == "1200"), D("0"))
+    shelf = fin.shelf_cost_value(db)
+    gap = money_round(shelf - ledger_value)
+    return {"as_of": day.isoformat(), "account": "1200", "ledger_value": money_float(ledger_value),
+            "shelf_value": money_float(shelf), "difference": money_float(gap),
+            "tolerance": money_float(fin.STOCK_GAP_TOLERANCE),
+            "agrees": abs(gap) <= fin.STOCK_GAP_TOLERANCE}
 
 
 def build_report(db: Session) -> dict:
     results = run_checks(db)
     problems = [r for r in results if r["count"]]
     return {
+        "reconciliation": {"inventory": stock_reconciliation(db)},
         "checked_at": clock.now().isoformat(timespec="seconds"),
         "read_only": True,
         "checks_run": len(results),

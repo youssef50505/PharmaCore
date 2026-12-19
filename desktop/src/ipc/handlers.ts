@@ -20,6 +20,7 @@ import {
 import { diagnoseWedge } from '../hardware/scanner';
 import { ScannerCapture } from '../hardware/scannerCapture';
 import { readLogTail } from '../logging/logger';
+import { restartForConfigChange } from './restart';
 import { IPC_CHANNELS } from '../shared/channels';
 import {
   DesktopConfig,
@@ -90,21 +91,24 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   handle(IPC_CHANNELS.GET_CONFIG, () => configStore.loadConfig());
 
   handle(IPC_CHANNELS.SAVE_CONFIG, async (_event, rawPatch: unknown) => {
-    const patch = v.validateConfigPatch(rawPatch);
+    let patch: Partial<DesktopConfig>;
+    try {
+      patch = v.validateConfigPatch(rawPatch);
+    } catch (err) {
+      // A value the operator can fix comes back as a code plus its parameters: the panel words the sentence in both
+      // languages and the English stays in this log. Anything without a code is a bug and keeps throwing.
+      if (err instanceof v.InvalidIpcArgument && err.code) {
+        deps.log?.(`save-config refused (${err.code}): ${err.message}`);
+        return { ok: false, code: err.code, params: err.params, message: err.message };
+      }
+      throw err;
+    }
     const prev = configStore.loadConfig();
     const next = configStore.saveConfig(patch);
     sidecar.setDirs(configStore.getUserDataDirs());
 
-    const localRestartNeeded =
-      next.mode === 'local' &&
-      (prev.mode !== 'local' ||
-        prev.localPort !== next.localPort ||
-        prev.databaseUrl !== next.databaseUrl ||
-        prev.backupDir !== next.backupDir);
-
-    if (localRestartNeeded) {
-      await sidecar.start(next);
-    } else if (next.mode === 'lan' && (prev.mode !== 'lan' || prev.lanServerUrl !== next.lanServerUrl)) {
+    const restart = restartForConfigChange(prev, next);
+    if (restart !== 'none') {
       await sidecar.start(next);
     }
 
@@ -115,7 +119,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       }
     }
 
-    return next;
+    // The panel says the engine restarted: a save that stops the till for a few seconds is never silent.
+    return { ok: true, config: next, restarted: restart !== 'none' };
   });
 
   handle(IPC_CHANNELS.GET_STATUS, () => sidecar.getStatus());

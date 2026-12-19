@@ -8,6 +8,29 @@ const sidecarBinary = path.join(
 );
 const hasFrozenSidecar = fs.existsSync(sidecarBinary);
 
+/**
+ * The freeze is the only thing that makes a self-contained install.
+ *
+ * Without it this config used to package `../backend` - the Python source - and produce a normal-looking installer.
+ * The installed app then needed a `python` on the customer's PC: either none, or somebody else's without our
+ * dependencies. Both end at a counter with a screen whose first step is "run the installer again", which cannot work
+ * because the installer never contained an engine. .github/workflows/desktop-release.yml already throws when the
+ * freeze produced nothing; this is the same line for a local or hand-run `npm run dist:win`.
+ *
+ * The refusal is tied to a packaging run (electron-builder loads this file in its own process, so argv names it) and
+ * not to the file being read at all: tools that inspect the paths this config names, like the packaging manifest
+ * check, load it on a runner where the engine has not been built yet.
+ */
+const isPackagingRun = process.argv.some((arg) => typeof arg === 'string' && arg.includes('electron-builder'));
+if (!hasFrozenSidecar && isPackagingRun) {
+  throw new Error(
+    'The frozen engine is missing: ' +
+      sidecarBinary +
+      ' does not exist. Refusing to build an installer that cannot start on a machine without Python. ' +
+      'Run `npm run build:sidecar` (PyInstaller) first, or use the release workflow, which builds it before packaging.'
+  );
+}
+
 const extraResources = [
   {
     from: '../frontend/dist',

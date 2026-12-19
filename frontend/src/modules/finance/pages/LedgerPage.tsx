@@ -9,15 +9,18 @@ import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { PartyOpeningPanel } from '@/modules/finance/components/PartyOpeningPanel';
+import { StatutoryDuesPanel } from '@/modules/finance/components/StatutoryDuesPanel';
 
-type Tab = 'cash' | 'trial' | 'journal' | 'balance' | 'opening' | 'periods' | 'accounts';
+type Tab = 'cash' | 'trial' | 'journal' | 'balance' | 'opening' | 'periods' | 'dues' | 'accounts';
 
-interface TbRow { code: string; name_en: string; name_ar: string; type: string; debit: number; credit: number; balance: number }
-interface TrialBalance { accounts: TbRow[]; total_debit: number; total_credit: number; balanced: boolean; net_income: number; opening_balances_recorded: boolean; opening_as_of?: string | null; opening_included?: boolean }
+interface TbRow { code: string; name_en: string; name_ar: string; type: string; opening_balance: number; debit: number; credit: number; period_balance: number; balance: number }
+interface TrialBalance { accounts: TbRow[]; total_debit: number; total_credit: number; balanced: boolean; net_income: number; opening_balances_recorded: boolean; opening_as_of?: string | null; opening_included?: boolean; carried_forward?: boolean; carried_forward_from?: string | null }
 interface CashFlow { opening_known: boolean; opening: number; lines: { source: string; inflow: number; outflow: number; net: number }[]; net_change: number; closing: number }
 interface JournalEntry { date: string; source: string; memo: string; lines: { account: string; debit: number; credit: number }[] }
 interface BsRow { code: string; name_en: string; name_ar: string; amount: number }
-interface BalanceSheet { as_of: string; opening_balances_recorded: boolean; opening_as_of: string | null; assets: BsRow[]; total_assets: number; liabilities: BsRow[]; total_liabilities: number; equity: { opening_equity: number; profit_since_opening: number; total: number }; balanced: boolean }
+interface StockReconciliation { as_of: string; account: string; ledger_value: number; shelf_value: number; difference: number; tolerance: number; agrees: boolean }
+interface SheetWarning { code: string; severity: 'error' | 'warning'; message_en: string; message_ar: string; difference?: number; ledger_value?: number; shelf_value?: number }
+interface BalanceSheet { as_of: string; opening_balances_recorded: boolean; opening_as_of: string | null; assets: BsRow[]; total_assets: number; liabilities: BsRow[]; total_liabilities: number; equity: { opening_equity: number; profit_since_opening: number; total: number }; balanced: boolean; warnings?: SheetWarning[]; stock_reconciliation?: StockReconciliation }
 interface Opening { recorded: boolean; version?: number; as_of?: string; note?: string; cash?: number; bank?: number; inventory?: number; payables?: number; receivables?: number; insurance_receivables?: number }
 interface RecPart { ledger: number; difference: number; matches: boolean }
 interface Reconciliation { payables: RecPart & { suppliers: number }; receivables: RecPart & { customers: number }; insurance: RecPart & { claims: number } }
@@ -88,6 +91,9 @@ export const LedgerPage: React.FC = () => {
   const [asOf, setAsOf] = useState(iso(new Date()));
   const [opening, setOpening] = useState<Opening | null>(null);
   const [opForm, setOpForm] = useState({ as_of: iso(new Date()), cash: '0', bank: '0', inventory: '0', payables: '0', receivables: '0', insurance_receivables: '0', note: '' });
+  // What the item records say the shelf costs, read to sit beside the figure the owner types (#1720). Information
+  // only: nothing here touches the write path, and a failed read never blocks a save.
+  const [stockRecords, setStockRecords] = useState<{ as_of: string; value: number; batches: number; has: boolean; unvalued: number; comparable: boolean } | null>(null);
   const [rec, setRec] = useState<Reconciliation | null>(null);
   const [periods, setPeriods] = useState<PeriodClose[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -142,6 +148,30 @@ export const LedgerPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, dFrom, dTo, asOf, selectedBranchId, tick]);
 
+  // the item records' own figure for the opening date: information for the owner, never the figure that gets saved
+  // (#1720). The source is the batch rows at cost, the same rows the balance sheet compares 1200 against (#2078).
+  useEffect(() => {
+    if (tab !== 'opening') return;
+    let cancelled = false;
+    const asked = opForm.as_of;
+    apiRequest<{ stock_value?: number; batch_rows?: number; has_records?: boolean; unvalued_batches?: number; comparable?: boolean }>(`/api/ledger/stock-value?as_of=${asked}`)
+      .then((r) => {
+        if (cancelled) return;
+        const v = Number(r?.stock_value);
+        if (!Number.isFinite(v)) { setStockRecords(null); return; }
+        setStockRecords({ as_of: asked, value: v, batches: Number(r?.batch_rows ?? 0),
+          has: Boolean(r?.has_records), unvalued: Number(r?.unvalued_batches ?? 0),
+          comparable: Boolean(r?.comparable) });
+      })
+      .catch(() => { if (!cancelled) setStockRecords(null); });
+    return () => { cancelled = true; };
+  }, [tab, opForm.as_of]);
+
+  // what was read only counts for the date it was read for
+  const recordsFor = stockRecords && stockRecords.as_of === opForm.as_of ? stockRecords : null;
+  // the figure the owner typed, as the save will read it
+  const typedStock = opForm.inventory.trim() === '' ? 0 : parseMoney(opForm.inventory);
+
   // a result message belongs to the tab that produced it
   useEffect(() => { setMsg(''); }, [tab]);
 
@@ -153,6 +183,8 @@ export const LedgerPage: React.FC = () => {
     const vals = nums as number[];
     setBusy(true); setMsg('');
     try {
+      // the figure written to 1200 is the owner's, exactly as before this change: the records are shown beside it, not
+      // in place of it
       await apiRequest('/api/ledger/opening-balances', { method: 'PUT', body: JSON.stringify({ as_of: opForm.as_of, cash: vals[0], bank: vals[1], inventory: vals[2], payables: vals[3], receivables: vals[4], insurance_receivables: vals[5], note: opForm.note }) });
       setMsg(pick('Opening balances saved. Earlier versions are kept.', 'تم حفظ الأرصدة الافتتاحية. النسخ القديمة محفوظة.'));
       setTick((t) => t + 1);
@@ -194,8 +226,10 @@ export const LedgerPage: React.FC = () => {
           {tabBtn('balance', 'Balance sheet', 'الميزانية')}
           {tabBtn('opening', 'Opening balances', 'الأرصدة الافتتاحية')}
           {tabBtn('periods', 'Month close', 'قفل الشهور')}
+          {tabBtn('dues', 'Dues', 'المستحقات')}
           {tabBtn('accounts', 'Chart of accounts', 'دليل الحسابات')}
         </div>
+        {tab === 'dues' && <StatutoryDuesPanel />}
         {tab === 'balance' && (
           <label className="text-xs text-slate-600">{pick('As of', 'حتى تاريخ')}
             <input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" />
@@ -247,7 +281,7 @@ export const LedgerPage: React.FC = () => {
                   </tbody>
                 </table>
               </div>
-              {cf.lines.length === 0 && <p className="text-xs text-slate-500">{pick('No cash movements in this period.', 'مفيش حركة نقدية في الفترة دي.')}</p>}
+              {cf.lines.length === 0 && <p className="text-xs text-slate-500">{pick('No cash movements in this period.', 'لا توجد حركة نقدية في الفترة دي.')}</p>}
             </div>
           )}
           {tab === 'trial' && tb && (
@@ -257,18 +291,25 @@ export const LedgerPage: React.FC = () => {
                   {pick('Opening balances are not recorded: cash, bank and inventory show only what moved in this period.', 'الأرصدة الافتتاحية غير مسجلة: الخزنة والبنك والمخزون بتعرض حركة الفترة بس.')}
                 </p>
               )}
-              {tb.opening_balances_recorded && tb.opening_included === false && (
+              {tb.carried_forward && (
+                <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  {pick(`Brought forward from ${tb.carried_forward_from}: the opening column is what the account held then, and the balance column is where it ends.`,
+                        `مرحّل من ${formatDate(tb.carried_forward_from, lang)}: عمود الافتتاحي هو رصيد الحساب ساعتها، وعمود الرصيد هو اللي بينتهي عليه.`)}
+                </p>
+              )}
+              {tb.opening_balances_recorded && tb.opening_included === false && !tb.carried_forward && (
                 <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-3">
                   {pick('Amounts show this period\'s movement only: the opening balances are not part of this view.', 'المبالغ بتعرض حركة الفترة بس: الأرصدة الافتتاحية مش داخلة في العرض ده.')}
                 </p>
               )}
               {tb.accounts.length === 0 ? (
-                <p className="text-sm text-slate-500 p-6 text-center">{pick('No entries in this period.', 'مفيش قيود في الفترة دي.')}</p>
+                <p className="text-sm text-slate-500 p-6 text-center">{pick('No entries in this period.', 'لا توجد قيود في الفترة دي.')}</p>
               ) : (
                 <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
                   <table className="w-full">
                     <thead className="bg-slate-50"><tr>
                       <th className={th}>{pick('Code', 'الكود')}</th><th className={th}>{pick('Account', 'الحساب')}</th><th className={th}>{pick('Type', 'النوع')}</th>
+                      {tb.carried_forward && <th className={th}>{pick('Opening', 'افتتاحي')}</th>}
                       <th className={th}>{pick('Debit', 'مدين')}</th><th className={th}>{pick('Credit', 'دائن')}</th><th className={th}>{pick('Balance', 'الرصيد')}</th>
                     </tr></thead>
                     <tbody className="divide-y divide-slate-100">
@@ -276,12 +317,13 @@ export const LedgerPage: React.FC = () => {
                         <tr key={a.code}>
                           <td className={td}>{a.code}</td><td className="px-4 py-2.5 text-xs font-medium">{pick(a.name_en, a.name_ar)}</td>
                           <td className="px-4 py-2.5 text-xs">{pick(...(TYPES[a.type] || [a.type, a.type]))}</td>
+                          {tb.carried_forward && <td className={td}>{money(a.opening_balance)}</td>}
                           <td className={td}>{money(a.debit)}</td><td className={td}>{money(a.credit)}</td><td className={`${td} font-bold`}>{money(a.balance)}</td>
                         </tr>
                       ))}
                     </tbody>
                     <tfoot className="bg-slate-50 font-bold"><tr>
-                      <td className={td} colSpan={3}>{pick('Totals', 'الإجمالي')}</td>
+                      <td className={td} colSpan={tb.carried_forward ? 4 : 3}>{pick('Totals', 'الإجمالي')}</td>
                       <td className={td}>{money(tb.total_debit)}</td><td className={td}>{money(tb.total_credit)}</td>
                       <td className={td}>{tb.balanced ? pick('Balanced', 'متزن') : pick('Not balanced', 'غير متزن')}</td>
                     </tr></tfoot>
@@ -292,7 +334,7 @@ export const LedgerPage: React.FC = () => {
             </div>
           )}
           {tab === 'journal' && entries && (
-            entries.length === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No entries in this period.', 'مفيش قيود في الفترة دي.')}</p> : (
+            entries.length === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No entries in this period.', 'لا توجد قيود في الفترة دي.')}</p> : (
               <div className="space-y-3">
                 {entries.map((e, i) => (
                   <div key={`${e.date}-${e.source}-${i}`} className="bg-white rounded-2xl border border-slate-200 p-3">
@@ -320,6 +362,30 @@ export const LedgerPage: React.FC = () => {
                 <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-3">
                   {pick('No opening balances yet: the sheet starts from nothing. Enter them in the Opening balances tab.', 'مفيش أرصدة افتتاحية لسه: الميزانية بتبدأ من صفر. سجلها من تبويب الأرصدة الافتتاحية.')}
                 </p>
+              )}
+              {(bs.warnings || []).map((w) => (
+                <p key={w.code} role="alert" data-testid={`sheet-warning-${w.code}`}
+                  className={`text-xs rounded-xl p-3 border ${w.severity === 'error' ? 'bg-rose-50 border-rose-200 text-rose-900' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
+                  {pick(w.message_en, w.message_ar)}
+                </p>
+              ))}
+              {bs.stock_reconciliation && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-3" data-testid="stock-reconciliation">
+                  <h2 className="text-sm font-bold text-slate-800 mb-2">{pick('Stock on the shelf against the books', 'المخزون على الرف مقابل الدفتر')}</h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs tabular-nums">
+                    <div className={td}>{pick('Records say', 'السجلات بتقول')}: <span className="font-bold">{money(bs.stock_reconciliation.shelf_value)}</span></div>
+                    <div className={td}>{pick('Ledger', 'الدفتر')}: <span className="font-bold">{money(bs.stock_reconciliation.ledger_value)}</span></div>
+                    <div className={`${td} font-bold ${bs.stock_reconciliation.agrees ? 'text-emerald-700' : bs.stock_reconciliation.difference > 0 ? 'text-rose-700' : 'text-amber-700'}`}>
+                      {pick('Difference', 'الفرق')}: {money(bs.stock_reconciliation.difference)}
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {bs.stock_reconciliation.agrees
+                      ? pick(`The two agree within ${money(bs.stock_reconciliation.tolerance)}. The difference is printed even so: it is what the gap does over time that matters.`,
+                             `الاتنين متطابقين في حدود ${money(bs.stock_reconciliation.tolerance)}. والفرق مطبوع برضه: اللي يهم هو الفرق بيكبر إزاي مع الوقت.`)
+                      : pick('The two do not agree: the warning above says which number to look at.', 'الاتنين مش متطابقين: التحذير اللي فوق بيقول تبص على أنهي رقم.')}
+                  </p>
+                </div>
               )}
               <div className="grid md:grid-cols-2 gap-3">
                 {([['Assets', 'الأصول', bs.assets, bs.total_assets], ['Liabilities', 'الالتزامات', bs.liabilities, bs.total_liabilities]] as const).map(([en, ar, rows, total]) => (
@@ -363,10 +429,28 @@ export const LedgerPage: React.FC = () => {
               <p className="text-xs text-slate-600">{opening.recorded ? pick(`Version ${opening.version}, as of ${formatDate(opening.as_of, lang)}. Saving creates a new version; older ones are kept.`, `النسخة ${formatNum(opening.version, lang)} بتاريخ ${formatDate(opening.as_of, lang)}. الحفظ بيعمل نسخة جديدة والقديمة بتتحفظ.`) : pick('Not recorded yet. Enter what the shop had on the opening date.', 'لسه متسجلتش. اكتب اللي كان موجود في المحل يوم الافتتاح.')}</p>
               <label className="block text-xs text-slate-600">{pick('As of date', 'بتاريخ')}
                 <input type="date" required value={opForm.as_of} onChange={(e) => setOpForm({ ...opForm, as_of: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
-              {([['cash', 'Cash in drawer and safe', 'النقدية'], ['bank', 'Bank and cards', 'البنك والبطاقات'], ['inventory', 'Stock value at cost', 'قيمة المخزون بالتكلفة'], ['payables', 'Owed to suppliers', 'مستحق للموردين'], ['receivables', 'Owed by customers', 'مستحق على العملاء'], ['insurance_receivables', 'Owed by insurers and companies', 'مستحق على شركات التأمين']] as const).map(([k, en, ar]) => (
+              {([['cash', 'Cash in drawer and safe', 'النقدية'], ['bank', 'Bank and cards', 'البنك والبطاقات'], ['payables', 'Owed to suppliers', 'مستحق للموردين'], ['receivables', 'Owed by customers', 'مستحق على العملاء'], ['insurance_receivables', 'Owed by insurers and companies', 'مستحق على شركات التأمين']] as const).map(([k, en, ar]) => (
                 <label key={k} className="block text-xs text-slate-600">{pick(en, ar)}
                   <input type="text" inputMode="decimal" value={opForm[k]} onChange={(e) => setOpForm({ ...opForm, [k]: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
               ))}
+              <label className="block text-xs text-slate-600">{pick('Stock value at cost', 'قيمة المخزون بالتكلفة')}
+                <input type="text" inputMode="decimal" value={opForm.inventory} onChange={(e) => setOpForm({ ...opForm, inventory: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
+              {stockRecords === null
+                ? <p className="text-xs text-rose-700">{pick('The item records could not be read, so the figure is saved without a comparison against them. What you save is what gets written.', 'سجلات الأصناف مقدرتش تتقرا، فالرقم هيتحفظ من غير مقارنة بالسجلات. اللي بتحفظه هو اللي بيتكتب.')}</p>
+                : recordsFor === null
+                  ? <p className="text-xs text-slate-500">{pick(`Reading the item records for ${formatDate(opForm.as_of, lang)}...`, `بيقرا سجلات الأصناف في ${formatDate(opForm.as_of, lang)}...`)}</p>
+                  : !recordsFor.comparable
+                    ? <p className="text-xs text-slate-500">{pick('The item records are only compared on today\'s date: the shelf has moved since an earlier date, and the records hold today\'s quantities, so they cannot say what the shelf was then. The figure is yours to state.', 'سجلات الأصناف بتتقارن بتاريخ النهاردة بس: الرف اتحرك بعد أي تاريخ أقدم، والسجلات شايلة كميات النهاردة، فمش قادرة تقول الرف كان كام ساعتها. الرقم بتاعك إنت.')}</p>
+                    : !recordsFor.has
+                      ? <p className="text-xs text-slate-500">{pick(`No item records exist for ${formatDate(opForm.as_of, lang)} yet, so there is nothing to compare this figure against. The figure is yours to state; the records agree with it once the shelf is counted.`, `مفيش سجلات أصناف في ${formatDate(opForm.as_of, lang)} لسه، فمفيش حاجة نقارن بيها الرقم. الرقم بتاعك إنت؛ والسجلات هتتفق معاه لما الرف يتجرد.`)}</p>
+                      : <p className="text-xs text-slate-500">{pick(`The item records say ${money(recordsFor.value)} today: ${formatNum(recordsFor.batches, lang)} batch rows at cost. The figure you save is the one you type.`, `سجلات الأصناف بتقول ${money(recordsFor.value)} النهاردة: ${formatNum(recordsFor.batches, lang)} صف دفعة بالتكلفة. الرقم اللي بيتحفظ هو اللي بتكتبه إنت.`)}</p>}
+              {recordsFor?.comparable && recordsFor.has && recordsFor.unvalued > 0 && (
+                <p className="text-xs text-amber-700">{pick(`${formatNum(recordsFor.unvalued, lang)} batches hold stock with no purchase price, so the records carry them as worth nothing.`, `${formatNum(recordsFor.unvalued, lang)} دفعة فيها كمية من غير سعر شراء، فالسجلات شايلاها بصفر.`)}</p>
+              )}
+              {recordsFor?.comparable && recordsFor.has && typedStock !== null && typedStock !== recordsFor.value && (
+                <p className="text-xs text-amber-700">{pick(`The figure you entered is ${money(typedStock)} and the item records say ${money(recordsFor.value)} - a difference of ${money(typedStock - recordsFor.value)}. Saving keeps your figure; the difference stays on the sheet until the shelf and the records agree.`,
+                  `الرقم اللي كتبته ${money(typedStock)} وسجلات الأصناف بتقول ${money(recordsFor.value)} - الفرق ${money(typedStock - recordsFor.value)}. الحفظ بيسيب رقمك؛ والفرق بيفضل على الميزانية لحد ما الرف والسجلات يتفقوا.`)}</p>
+              )}
               <label className="block text-xs text-slate-600">{pick('Note', 'ملاحظة')}
                 <input type="text" maxLength={255} value={opForm.note} onChange={(e) => setOpForm({ ...opForm, note: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
               <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50">{pick('Save opening balances', 'حفظ الأرصدة الافتتاحية')}</button>
@@ -383,7 +467,7 @@ export const LedgerPage: React.FC = () => {
                   </button>
                 )}
               </div>
-              {periods.length === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No month has been closed yet.', 'لسه مفيش شهر اتقفل.')}</p> : (
+              {periods.length === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No month has been closed yet.', 'لا يوجد شهر اتقفل بعد.')}</p> : (
                 <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
                   <table className="w-full">
                     <thead className="bg-slate-50"><tr><th className={th}>{pick('Month', 'الشهر')}</th><th className={th}>{pick('Revenue', 'الإيرادات')}</th><th className={th}>{pick('Net income', 'صافي الدخل')}</th><th className={th}>{pick('Note', 'ملاحظة')}</th><th className={th}></th></tr></thead>

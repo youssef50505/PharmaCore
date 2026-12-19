@@ -116,7 +116,7 @@ const dict: Record<string, { en: string; ar: string }> = {
   myTransactionsToday: { en: 'My invoices today', ar: 'فواتيري النهارده' },
   myRecentSales: { en: 'My recent sales', ar: 'أحدث مبيعاتي' },
   mySalesOverview: { en: 'My sales over time', ar: 'مبيعاتي مع الوقت' },
-  noSalesYet: { en: 'No sales yet.', ar: 'مفيش مبيعات لسه.' },
+  noSalesYet: { en: 'No sales yet.', ar: 'لا توجد مبيعات بعد.' },
   myHoursThisMonth: { en: 'My hours this month', ar: 'ساعاتي الشهر ده' },
   daysWorked: { en: 'Days worked', ar: 'أيام العمل' },
   checkedInNow: { en: 'Checked in now', ar: 'مسجل حضور الآن' },
@@ -128,8 +128,8 @@ const dict: Record<string, { en: string; ar: string }> = {
   salesTotalCol: { en: 'Sales', ar: 'المبيعات' },
   openNow: { en: 'Open now', ar: 'مفتوح الآن' },
   closedState: { en: 'Closed', ar: 'مقفول' },
-  noShiftsYet: { en: 'No shifts yet.', ar: 'مفيش شفتات لسه.' },
-  noAttendanceYet: { en: 'No attendance records yet.', ar: 'مفيش تسجيل حضور لسه.' },
+  noShiftsYet: { en: 'No shifts yet.', ar: 'لا توجد شفتات بعد.' },
+  noAttendanceYet: { en: 'No attendance records yet.', ar: 'لا يوجد تسجيل حضور بعد.' },
   inCol: { en: 'In', ar: 'حضور' },
   outCol: { en: 'Out', ar: 'انصراف' },
   hoursCol: { en: 'Hours', ar: 'الساعات' },
@@ -144,16 +144,18 @@ export function pickLang(lang: Lang, en?: string | null, ar?: string | null): st
   return en || ar || '';
 }
 
-export function formatEGP(value: number | undefined | null, lang: Lang = 'en'): string {
+/** `decimals` exists for one caller: a unit price that has to print at four decimals so its row multiplies out (#2458). */
+export function formatEGP(value: number | undefined | null, lang: Lang = 'en', decimals = 2): string {
   const num = Number(value || 0);
   // format the absolute value and add the sign ourselves: the locale puts invisible direction marks around "-" and it jumps to the wrong side in RTL
   const formatted = Math.abs(num).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
   });
   const neg = num <= -0.005 ? '-' : '';
   // Arabic: isolate the whole amount as left-to-right (LRI ... PDI) so the sign stays in front of the digits and the currency after them, whatever the surrounding RTL text does
-  return lang === 'ar' ? `\u2066${neg}${formatted}\u200E ج.م\u2069` : `${neg}EGP ${formatted}`;
+  // NBSP between the amount and the currency, and a word joiner inside the currency: a money token must never split across two lines
+  return lang === 'ar' ? `\u2066${neg}${formatted}\u200E\u00A0ج.\u2060م\u2069` : `${neg}EGP ${formatted}`;
 }
 
 /** Percent in the same digit style as formatEGP. In Arabic it is isolated left-to-right like the money format, so the sign stays in front of the digits. */
@@ -170,6 +172,30 @@ export function formatNum(value: number | undefined | null, lang: Lang = 'en', m
   return Number(value || 0).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', { maximumFractionDigits: maxFractionDigits });
 }
 
+/**
+ * A file or database size, in one place so every screen words it the same way.
+ *
+ * Before this, four screens each did their own: the health panel printed "MB" with two decimals, the backup page
+ * printed "ك.ب" with none, the first-run restore printed a Latin "KB" inside an Arabic sentence, and the desktop
+ * panel had its own local helper. The same backup could read three different ways depending on the page.
+ *
+ * Digits stay Latin in both languages: a size is a technical figure and reads the same in Arabic and English. Only the
+ * unit is translated.
+ */
+export function formatSize(bytes: number | undefined | null, lang: Lang = 'en'): string {
+  const n = Math.max(Number(bytes || 0), 0);
+  const units = lang === 'ar' ? ['ب', 'ك.ب', 'م.ب', 'ج.ب'] : ['B', 'KB', 'MB', 'GB'];
+  let value = n;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  // Whole bytes need no decimals; anything scaled keeps at most two, and drops a trailing zero pair.
+  const digits = unit === 0 ? 0 : value < 10 ? 2 : value < 100 ? 1 : 0;
+  return `${formatNum(value, 'en', digits)} ${units[unit]}`;
+}
+
 /** Compact day/month in the same digit style as formatEGP ('٢٧/١١' in Arabic). For tight ranges like chart spans. */
 export function formatDayMonth(value: string | Date, lang: Lang = 'en'): string {
   const d = value instanceof Date ? value : new Date(typeof value === 'string' && value.length === 10 ? `${value}T00:00:00` : value);
@@ -177,7 +203,7 @@ export function formatDayMonth(value: string | Date, lang: Lang = 'en'): string 
   return d.toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB', { month: 'numeric', day: 'numeric' });
 }
 
-export { formatDate } from '@/shared/i18n/dateFormat';
+export { formatDate, formatDateLong, formatTime } from '@/shared/i18n/dateFormat';
 
 /** Server-written text (notifications, alerts) carries Western digits like "1,392.00". In the Arabic UI show them as Arabic-Indic digits with Arabic separators, the same style as formatEGP. English text is returned unchanged. */
 export function localizeDigits(text: string | null | undefined, lang: Lang): string {

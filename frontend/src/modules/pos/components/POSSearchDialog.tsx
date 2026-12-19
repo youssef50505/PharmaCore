@@ -29,11 +29,12 @@ export const POSSearchDialog: React.FC<Props> = ({
   const { lang, t, pick, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-start justify-center p-4 pt-16" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div data-testid="pos-search-dialog" className="fixed inset-0 z-50 bg-slate-900/50 flex items-start justify-center p-4 pt-16" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
         <div className="p-3 border-b border-slate-100 relative">
           <ScanBarcode className="w-5 h-5 text-teal-700 absolute start-6 top-6" />
           <input
+            data-testid="pos-search-input"
             ref={inputRef}
             autoFocus
             type="text"
@@ -48,7 +49,7 @@ export const POSSearchDialog: React.FC<Props> = ({
           {search.trim() === '' && <div className="text-center text-xs text-slate-400 py-8">{L('اكتب اسم الدواء أو الباركود. ↑ ↓ للتنقل، Enter للإضافة، Esc للإغلاق', 'Type a name or barcode. Arrows to move, Enter to add, Esc to close')}</div>}
           {search.trim() !== '' && filteredMeds.length === 0 && (
             <div className="text-center py-8 space-y-2.5">
-              <div className="text-xs text-slate-400">{L('مفيش نتائج', 'No results')}</div>
+              <div className="text-xs text-slate-400">{L('لا توجد نتائج', 'No results')}</div>
               <button
                 type="button"
                 onClick={() => onLogShortage(search.trim(), null)}

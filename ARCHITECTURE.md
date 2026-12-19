@@ -10,13 +10,13 @@
                             │ IPC + Loopback HTTP Proxy
 ┌───────────────────────────┴──────────────────────────────────┐
 │  FRONTEND (React 19 + TypeScript + Vite 8 SPA)               │
-│  src/app/ · src/modules/ (13 domains) · src/shared/ · test/  │
+│  src/app/ · src/modules/ (14 domains) · src/shared/ · test/  │
 └───────────────────────────┬──────────────────────────────────┘
                             │ REST /api/* + JWT Bearer
 ┌───────────────────────────┴──────────────────────────────────┐
 │  BACKEND (FastAPI Domain-Driven Modular Monolith)            │
 │  app/main.py · app/api/ · app/core/ · app/shared/            │
-│  app/models/ · app/schemas/ · app/modules/ (11 domains)      │
+│  app/models/ · app/schemas/ · app/modules/ (12 domains)      │
 └───────────────────────────┬──────────────────────────────────┘
                             │ SQLAlchemy 2 + Alembic
 ┌───────────────────────────┴──────────────────────────────────┐
@@ -32,14 +32,14 @@
 backend/
   app/
     core/              Cross-cutting infrastructure (database, security, errors, i18n, clock, permissions)
-    modules/<domain>/  DDD bounded contexts (analytics, auth, catalog, customers, eptts, finance, hr, inventory, platform, pos, purchasing)
+    modules/<domain>/  DDD bounded contexts (analytics, auth, catalog, contacts, customers, eptts, finance, hr, inventory, platform, pos, purchasing)
     models/            Domain-split SQLAlchemy ORM models
     schemas/           Domain-split Pydantic v2 schemas
     shared/            Shared utilities (pagination, search, dedupe, services, fonts)
     api/               Router registry (router_registry.py) + thin legacy aggregators
     main.py            FastAPI application factory & lifespan
-  migrations/          Alembic database migrations (0001..0021)
-  tests/               pytest test suite (run one file per process)
+  migrations/          Alembic database migrations (0001..0100)
+  tests/               pytest test suite (the whole suite runs in one process, like CI)
   scripts/             CLI utilities, sample datasets, maintenance & benchmark scripts
 ```
 
@@ -49,7 +49,7 @@ Full map: [`backend/app/ARCHITECTURE_MAP.md`](backend/app/ARCHITECTURE_MAP.md)
 ```
 frontend/src/
   app/                 Composition root (App, Layout, ErrorBoundary, cross-module guards)
-  modules/<name>/      13 feature-sliced domains (each exposes index.ts barrel)
+  modules/<name>/      14 feature-sliced domains (each exposes index.ts barrel)
   shared/              Shared UI, hooks, API client, i18n, state, types (never imports modules/app)
   test/                Vitest setup + test helpers
 ```
@@ -80,12 +80,12 @@ Full map: [`desktop/src/ARCHITECTURE_MAP.md`](desktop/src/ARCHITECTURE_MAP.md)
 
 | Layer      | Technology |
 |------------|------------|
-| Backend    | Python 3.12, FastAPI, SQLAlchemy 2, Pydantic v2, Alembic |
+| Backend    | Python 3.12+ (3.13 shipped), FastAPI, SQLAlchemy 2, Pydantic v2, Alembic |
 | Frontend   | React 19, TypeScript, Vite 8, Tailwind CSS 4 |
-| Desktop    | Electron 35 + PyInstaller FastAPI sidecar (NSIS Windows installer) |
+| Desktop    | Electron 45 + PyInstaller FastAPI sidecar (NSIS Windows installer) |
 | Database   | SQLite WAL (single-PC local) / PostgreSQL 16 (LAN multi-POS & Docker server) |
-| Testing    | pytest (207 files), Vitest (frontend + desktop), Playwright E2E + visual baselines |
-| Quality    | Ruff, TypeScript strict check, 400 KB gzip frontend bundle budget |
+| Testing    | pytest (~930 files), Vitest (frontend + desktop), Playwright E2E + visual baselines |
+| Quality    | Ruff, TypeScript strict check, gzip frontend bundle budget: 110 KB entry, 130 KB heaviest chunk, 160 KB first load, 415 KB total (the setup screens sit in their own 25 KB chunk outside the total) |
 | CI / CD    | GitHub Actions (`ci.yml`, `desktop-release.yml`) |
 
 ## Quick Start

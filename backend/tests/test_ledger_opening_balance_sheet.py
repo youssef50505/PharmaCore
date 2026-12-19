@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Branch, Expense, OpeningBalance, Sale, User  # noqa: E402
+from app.models import Branch, Expense, OpeningBalance, PartyOpeningBalance, Sale, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 import pytest  # noqa: E402
@@ -37,6 +37,9 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         db = SessionLocal()
         try:
             seed_database(db)
+            # the seed records the demo customers' opening debt as party rows; this scenario sets the aggregate
+            # openings itself, so those rows come out first (they would make receivables itemised)
+            db.query(PartyOpeningBalance).delete()
             admin = db.query(User).filter(User.username == "admin").first()
             br = db.query(Branch).order_by(Branch.id).first()
             db.add(Sale(invoice_number="BS-1", branch_id=br.id, cashier_id=admin.id, subtotal=100, tax_amount=14, total_amount=114,
@@ -83,6 +86,9 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         amounts = {a["code"]: a["amount"] for a in b["assets"]}
         self.assertEqual(amounts["1000"], 1000 + 114 - 30)      # cash: opening + the sale - the rent
         self.assertEqual(amounts["1200"], 2000 - 60)            # stock: opening - cost of what was sold
+        # the figure is booked, and the review says how the stock records compare with it (#1516)
+        review = self.c.get("/api/ledger/opening-balances", headers=self.h).json()["inventory_review"]
+        self.assertEqual(review["entered"], 2000.0)
         self.assertEqual(b["equity"]["opening_equity"], 1000 + 500 + 2000 - 800)
         self.assertEqual(b["equity"]["profit_since_opening"], 100 - 60 - 30)
         self.assertEqual({a["code"]: a["amount"] for a in b["liabilities"]}["2100"], 14.0)

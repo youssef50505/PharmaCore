@@ -151,6 +151,10 @@ class SupplierCreditNote(Base):
     # "25" alone would not say which it was. Every note written before this column existed counted boxes.
     unit = Column(String(10), default="box", server_default="box", nullable=False)
     amount = Column(Money, nullable=False)
+    # The VAT share of the goods that came back. The receipt books the order's tax as a 2100 debit and adds it to the
+    # payable (ledger.py, purchases_service.py), so a return has to give its share back on both. Notes written before
+    # this column existed carry 0 and keep reading exactly as they did.
+    tax_amount = Column(Money, default=0.0, server_default="0")
     applied_amount = Column(Money, default=0.0)
     reason = Column(String(255), default="")
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)

@@ -20,6 +20,7 @@ from app.core.db_availability import DISK_FULL_BODY, RETRY_AFTER_SECONDS, UNAVAI
 from app.core.db_startup import wait_for_database
 from app.core.attribution import SessionAttributionMiddleware
 from app.core.idempotency import IdempotencyMiddleware
+from app.core.json_money import ExactJSONResponse
 from app.api.router_registry import register_routers
 from app.core.schema_guard import assert_schema_current
 from app.core.monitoring import capture_client_error, capture_exception, init_monitoring, is_enabled as error_reporting_on
@@ -27,7 +28,7 @@ from app.core.config_checks import admin_password_problem, api_docs_enabled, blo
 from app.core.envvars import env_int
 from app.core.logging_setup import configure_logging
 from app.modules.platform.system_status import record_server_error
-from app.modules.platform.seed import _demo_enabled, seed_database
+from app.modules.platform.seed import _demo_enabled, demo_data_state, demo_seed_notice, seed_database
 
 BACKUP_SCHEDULER_TICK_SECONDS = 900
 
@@ -111,19 +112,29 @@ async def lifespan(app: FastAPI):
         Base.metadata.create_all(bind=engine)
         assert_schema_current()  # never alters the schema: `python -m app.safe_upgrade` does, see docs/migrations.md
         try:
+            from app.modules.auth.setup_token import announce_setup_token
+            announce_setup_token()  # the one-time code the owner needs to finish the first-run wizard (#1975)
+        except Exception:  # noqa: BLE001 - a missing console line must never keep the server down
+            logger.warning("could not announce the first-run setup code", exc_info=True)
+        try:
             from app.modules.platform.backups import cleanup_stale_temp_files
             cleanup_stale_temp_files()
         except Exception:
             logger.warning("could not clean old backup temp files", exc_info=True)
         db = SessionLocal()
         try:
-            seed_database(db)
+            seed_result = seed_database(db)
         finally:
             db.close()
+    notice = demo_seed_notice(seed_result)
+    if notice:  # the flag asked for demo data and the database already had some: say so, and say how to get it
+        logger.warning(notice)
     logger.info(
         "PharmaCore starting: db=%s demo_data=%s cors_origins=%d backup_scheduler=%s",
         "sqlite" if IS_SQLITE else "postgresql",
-        os.getenv("PHARMACORE_DEMO_DATA", "1"),
+        # what actually happened, not just the flag: an unset variable means demo data is off (#1563), and a flag
+        # that was set but could not be honoured says so here instead of claiming the demo accounts exist
+        demo_data_state(seed_result, _demo_enabled()),
         len(allowed_origins),
         "on",
     )
@@ -153,11 +164,12 @@ async def lifespan(app: FastAPI):
 _docs_on = api_docs_enabled(os.getenv("PHARMACORE_API_DOCS"), os.getenv("PHARMACORE_STRICT_CONFIG"))
 app = FastAPI(
     title="PharmaCore — Complete Pharmacy Management System API",
-    version="2.0.7",
+    version="2.0.15",
     lifespan=lifespan,
     docs_url="/docs" if _docs_on else None,
     redoc_url="/redoc" if _docs_on else None,
     openapi_url="/openapi.json" if _docs_on else None,
+    default_response_class=ExactJSONResponse,
 )
 init_monitoring(app.version)  # opt-in: does nothing unless PHARMACORE_SENTRY_DSN is set (docs/monitoring-sentry.md)
 
@@ -273,9 +285,13 @@ def health():
     except Exception:
         return JSONResponse(
             status_code=503,
-            content={"status": "degraded", "database": "unreachable", "system": f"PharmaCore v{app.version}"},
+            content={"status": "degraded", "database": "unreachable", "system": f"PharmaCore v{app.version}",
+                     "version": app.version},
         )
-    return {"status": "ok", "database": "ok", "system": f"PharmaCore v{app.version}", "mode": "pharmacy-management-v1"}
+    # `version` is the same number on its own: `system` is a sentence, and a client that has to parse a sentence to
+    # learn which build it is talking to breaks the moment the wording changes (#2315 follow-up).
+    return {"status": "ok", "database": "ok", "system": f"PharmaCore v{app.version}", "version": app.version,
+            "mode": "pharmacy-management-v1"}
 
 
 # A crash in the page itself. Small, bounded, and only useful while error reporting is on.

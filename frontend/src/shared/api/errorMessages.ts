@@ -9,9 +9,24 @@
  * and fails when one of their codes has no Arabic sentence on either side, so this table cannot quietly fall behind.
  */
 export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
+  // The server sends these as a bare token in `detail` (a machine code the frontend matches on), so the token stays
+  // and the screen writes the sentence.
+  session_closed: { ar: 'الجلسة دي اتقفلت. سجّل دخول تاني.', en: 'This session was closed. Sign in again.' },
+  no_session: { ar: 'لا توجد جلسة مفتوحة.', en: 'No open session.' },
+  not_locked: { ar: 'السجل مش مقفول.', en: 'That record is not locked.' },
+  setup_already_done: { ar: 'الصيدلية متظبطة خلاص.', en: 'This pharmacy is already set up.' },
+  demo_reset_unavailable: { ar: 'إعادة ضبط بيانات العرض مش متاحة على النسخة دي.', en: 'Demo reset is not available on this installation.' },
+  payroll_month_locked: { ar: 'شهر المرتبات ده مقفول. افتحه (مع السبب) قبل ما تغيّر فيه.', en: 'This payroll month is locked. Unlock it with a reason first.' },
+  attendance_managed_by_sessions: { ar: 'السطر ده جاي من شيفت مسجّل. صحّح الشيفت بدل ما تعدّل السطر.', en: 'This row is mirrored from a work session. Correct the session instead.' },
+  // the server sends a list of problems in `detail`, which the screen cannot read: it needs a sentence
+  einvoice_invalid: { ar: 'الفاتورة فيها مشاكل لازم تتصلح قبل ما تتصدر. راجع المشاكل وجرّب تاني.', en: 'This receipt has problems that must be fixed before it can be issued.' },
   batch_expired: { ar: 'الدفعة دي منتهية الصلاحية، مينفعش تتصرف.', en: 'This batch has expired and cannot be dispensed.' },
-  batch_mismatch: { ar: 'الدفعة اللي اخترتها مش من نفس الصنف.', en: 'The batch you picked is not for this medicine.' },
+  // the drawer that took the money is in the sale's branch, not this one: opening a shift here would not help
+  return_wrong_branch: { ar: 'الفاتورة دي اتعملت في فرع تاني. المرتجع لازم يخرج من الدرج اللي استلم الفلوس، في الفرع ده.', en: 'This sale was made in another branch. The refund has to come out of the drawer that took the money, in that branch.' },
+  batch_quantity_insufficient: { ar: 'الكمية المرتجعة أكبر من اللي في الدفعة دي. راجع الكمية الأول.', en: 'The return asks for more than this batch holds.' },
+  batch_mismatch: { ar: 'الدفعة اللي اخترتها مش موجودة في الفرع، أو مش من نفس الصنف.', en: 'The batch you picked is not in this branch, or not for this medicine.' },
   batch_unavailable: { ar: 'الدفعة دي مش متاحة في الفرع.', en: 'That batch is not available in this branch.' },
+  branch_forbidden: { ar: 'الفاتورة دي مش في فرعك، مينفعش ترجّعها من هنا.', en: 'That sale is not in your branch, so you cannot return it here.' },
   branch_invalid: { ar: 'الفرع مش صالح أو مقفول.', en: 'That branch is invalid or closed.' },
   branch_not_found: { ar: 'الفرع مش موجود.', en: 'That branch does not exist.' },
   branch_required: { ar: 'اختار الفرع الأول.', en: 'Pick the branch first.' },
@@ -20,7 +35,13 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   credit_needs_customer: { ar: 'البيع الآجل لازم يكون لعميل مسجّل. ضيف العميل الأول.', en: 'A credit sale needs a registered customer. Add the customer first.' },
   customer_not_found: { ar: 'العميل مش موجود.', en: 'That customer does not exist.' },
   delivery_in_progress: { ar: 'التوصيل بدأ خلاص، مينفعش يتغير.', en: 'The delivery has already started and cannot be changed.' },
+  // The price refusals (#1969): the dialog that carries the numbers is MedicinesPage's, and these lines are what
+  // every other screen and the notify path show. The limit's number comes from the server's own sentence, so a
+  // line written here never guesses it.
+  price_change_needs_approval: { ar: 'تغيير سعر البيع ده أكبر من الحد المسموح للمحل، والموافقة عليه للمالك بس.', en: 'This selling-price change is past the shop\'s limit, and only the owner can approve it.' },
+  price_change_needs_owner: { ar: 'الموافقة على تعديل سعر فوق الحد للمالك بس. كلّم المالك.', en: 'Approving a price above the limit is the owner\'s call. Ask the owner.' },
   discount_exceeds_line: { ar: 'الخصم على السطر أكبر من قيمته.', en: 'The line discount is larger than the line itself.' },
+  discount_split: { ar: 'خصم السطر ما اتوزّعش على أجزاء الفاتورة للقرش، فالفاتورة ما اتحفظتش. جرّب تاني.', en: 'The line discount could not be split across the sale\'s parts to the piaster, so the sale was not saved.' },
   export_in_progress: { ar: 'فيه تصدير شغّال دلوقتي، استنى يخلص.', en: 'An export is already running, wait for it to finish.' },
   export_rate_limited: { ar: 'طلبات التصدير كتير في وقت قصير. استنى شوية.', en: 'Too many exports in a short time. Wait a moment.' },
   insurance_credit_unsupported: { ar: 'فاتورة التأمين مينفعش تكون آجل.', en: 'An insured sale cannot be on credit.' },
@@ -37,6 +58,7 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   refund_price_forbidden: { ar: 'سعر الاسترداد بيتحدد من الفاتورة الأصلية، مينفعش يتكتب.', en: 'The refund price comes from the original invoice and cannot be typed.' },
   return_batch_required: { ar: 'اختار الدفعة اللي بترجع.', en: 'Pick the batch being returned.' },
   return_item_not_on_invoice: { ar: 'الصنف ده مش في الفاتورة الأصلية.', en: 'That medicine is not on the original invoice.' },
+  return_method_not_honoured: { ar: 'المرتجع ده مينفعش يرجع بالطريقة اللي اخترتها: الفاتورة بترجع بالطريقة اللي اتدفعت بيها. ابعت الطريقة دي أو متبعتش طريقة.', en: 'This return cannot go back by the method you picked: the invoice goes back the way it was paid. Send that method, or none.' },
   return_not_found: { ar: 'المرتجع مش موجود.', en: 'That return does not exist.' },
   return_quantity_exceeds: { ar: 'الكمية المرتجعة أكبر من اللي اتباع.', en: 'The returned quantity is more than was sold.' },
   return_quantity_invalid: { ar: 'كمية المرتجع مش صالحة.', en: 'That return quantity is not valid.' },
@@ -46,13 +68,15 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   return_request_note_required: { ar: 'اكتب سبب الرفض.', en: 'Write the reason for the refusal.' },
   return_request_requester_missing: { ar: 'طلب المرتجع مالوش صاحب مسجل.', en: 'That return request has no recorded requester.' },
   return_unit_invalid: { ar: 'وحدة المرتجع مش صالحة.', en: 'That return unit is not valid.' },
+  unit_not_sold: { ar: 'الصنف ده مبيتباعش بالوحدة اللي اخترتها. اختار الوحدة اللي الصنف بيتباع بيها (العلبة أو الشريط أو القرص) وجرّب تاني.', en: 'This medicine is not sold in the unit you picked. Use the unit it is sold in (box, strip or tablet) and try again.' },
   sale_cart_empty: { ar: 'الفاتورة فاضية.', en: 'The invoice is empty.' },
   sale_duplicate_line: { ar: 'الصنف مكرر في الفاتورة. اجمع الكميات في سطر واحد.', en: 'This medicine appears twice. Add the quantities into one line.' },
   sale_has_returns: { ar: 'الفاتورة دي عليها مرتجعات، مينفعش تتلغي.', en: 'This sale has returns against it and cannot be voided.' },
   sale_not_completed: { ar: 'الفاتورة مش مكتملة.', en: 'That sale is not completed.' },
   sale_not_found: { ar: 'الفاتورة مش موجودة.', en: 'That sale does not exist.' },
+  stock_conflict: { ar: 'حد تاني خد الكمية دي في نفس اللحظة. راجع الكمية وجرّب تاني.', en: 'Another sale took this stock at the same moment. Check the quantity and try again.' },
   stock_insufficient: { ar: 'المخزون مش كفاية للكمية دي.', en: 'There is not enough stock for that quantity.' },
-  tax_rate_forbidden: { ar: 'نسبة الضريبة إعداد المالك، مينفعش تتغير من الكاشير.', en: 'The tax rate is the owner setting and cannot be changed from the till.' },
+  tax_rate_forbidden: { ar: 'المحل مالوش نسبة ضريبة، والنسبة إعداد المالك: مينفعش الكاشير يحددها.', en: 'This shop has no tax rate, and the rate is the owner setting: the till cannot set one.' },
   amount_too_small: { ar: 'المبلغ أصغر من الحد المسموح.', en: "That amount is below the minimum." },
   close_reason_required: { ar: 'اكتب سبب قفل الشيفت.', en: "Write the reason for closing the shift." },
   correction_reason_required: { ar: 'اكتب سبب التصحيح.', en: "Write the reason for the correction." },

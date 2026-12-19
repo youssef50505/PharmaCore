@@ -62,7 +62,7 @@ export const NotificationBell: React.FC = () => {
           </div>
           <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
             {items.length === 0 && (
-              <div className="px-4 py-6 text-center text-xs text-slate-400">{lang === 'ar' ? 'مفيش تنبيهات جديدة' : 'No new alerts'}</div>
+              <div className="px-4 py-6 text-center text-xs text-slate-400">{lang === 'ar' ? 'لا توجد تنبيهات جديدة' : 'No new alerts'}</div>
             )}
             {items.map((n) => {
               const Icon = n.severity === 'critical' ? ShieldAlert : n.severity === 'warning' ? AlertTriangle : Info;

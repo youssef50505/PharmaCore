@@ -135,8 +135,10 @@ describe('HoursPage Arabic rendering', () => {
     localStorage.setItem('pharmacore_lang', 'ar');
     render(<AppProvider><HoursPage /></AppProvider>);
     await waitFor(() => expect(screen.getByText('٣')).toBeInTheDocument());
-    // ar-EG formats dates with Arabic-Indic digits and bidi marks around the slashes
-    expect(screen.getByText((t) => t.replace(/\u200f/g, '') === '٠٤/٠٣/٢٠٢٦')).toBeInTheDocument();
+    // the Arabic date is Arabic-Indic digits with plain slashes, isolated left-to-right so RTL cannot reorder it:
+    // the assertion is about the digits and the order, so the invisible bidi controls come off first
+    const plain = (t: string) => t.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+    expect(screen.getByText((t) => plain(t) === '٠٤/٠٣/٢٠٢٦')).toBeInTheDocument();
     expect(screen.queryByText('2026-03-04')).toBeNull();
   });
 });

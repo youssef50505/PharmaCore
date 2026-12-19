@@ -36,7 +36,7 @@ function createDesktopMock(overrides: Partial<DesktopBridge> = {}): DesktopBridg
     getConfig: vi.fn(async () => ({ ...currentCfg })),
     saveConfig: vi.fn(async (partial) => {
       currentCfg = { ...currentCfg, ...partial };
-      return { ...currentCfg };
+      return { ok: true, config: { ...currentCfg } };
     }),
     getStatus: vi.fn(async () => ({ ...currentStatus })),
     listPrinters: vi.fn(async () => [
@@ -251,6 +251,73 @@ describe('DesktopControlPanel', () => {
     expect(screen.getByTestId('printer-missing')).toHaveTextContent(/not on this machine|مش موجودة/);
   });
 
+  it('words a refused save in Arabic from the code, and keeps the main process text out of the toast', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    const bridge = createDesktopMock();
+    bridge.saveConfig = vi.fn(async () => ({
+      ok: false,
+      code: 'path_not_absolute',
+      params: { what: 'backup folder' },
+      message: 'backup folder must be a full path',
+    })) as unknown as typeof bridge.saveConfig;
+    window.pharmacoreDesktop = bridge;
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+    await screen.findByDisplayValue('18420');
+    fireEvent.click(screen.getByRole('button', { name: /حفظ إعدادات الديسكتوب/ }));
+    expect(await screen.findByText(/المسار لازم يكون مسار كامل/)).toBeInTheDocument();
+    expect(screen.queryByText(/must be a full path/)).toBeNull();
+  });
+
+  it('says the engine restarted when the save needed one, so a paused till is not a surprise', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    const bridge = createDesktopMock();
+    bridge.saveConfig = vi.fn(async (partial) => ({
+      ok: true,
+      config: {
+        mode: 'local',
+        lanServerUrl: '',
+        localPort: 18420,
+        databaseUrl: '',
+        printerName: 'XP-80C',
+        silentPrint: true,
+        paperWidthMm: 80,
+        autoOpenCashDrawer: true,
+        updateFeedUrl: '',
+        ...partial,
+      },
+      restarted: true,
+    })) as unknown as typeof bridge.saveConfig;
+    window.pharmacoreDesktop = bridge;
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+    await screen.findByDisplayValue('18420');
+    fireEvent.click(screen.getByRole('button', { name: /حفظ إعدادات الديسكتوب/ }));
+    expect(await screen.findByText(/المحرك اتعاد تشغيله/)).toBeInTheDocument();
+    expect(screen.queryByText(/تم حفظ إعدادات تطبيق الديسكتوب بنجاح/)).toBeNull();
+  });
+
+  it('keeps the plain saved toast when the save did not restart the engine', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    const bridge = createDesktopMock();
+    window.pharmacoreDesktop = bridge;
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+    await screen.findByDisplayValue('18420');
+    fireEvent.click(screen.getByRole('button', { name: /حفظ إعدادات الديسكتوب/ }));
+    expect(await screen.findByText(/تم حفظ إعدادات تطبيق الديسكتوب بنجاح/)).toBeInTheDocument();
+    expect(screen.queryByText(/المحرك اتعاد تشغيله/)).toBeNull();
+  });
+
   it('accepts Arabic-Indic digits in the engine port field', async () => {
     const bridge = createDesktopMock();
     window.pharmacoreDesktop = bridge;
@@ -405,9 +472,9 @@ describe('DesktopControlPanel printer calibration and scanner diagnostics', () =
       expect(mock.printCalibrationSlip).toHaveBeenCalledWith({ deviceName: 'XP-80C', paperWidthMm: 80 })
     );
 
-    await user.click(screen.getByRole('button', { name: /Start scanner capture/i }));
-    await waitFor(() => expect(mock.setScannerCapture).toHaveBeenCalledWith(true));
-    expect(screen.getByRole('button', { name: /Stop scanner capture/i })).toBeInTheDocument();
+    // no capture switch on the screen: with capture on the shell swallows every keystroke, so the keyboard dies
+    expect(screen.queryByRole('button', { name: /scanner capture/i })).not.toBeInTheDocument();
+    expect(mock.setScannerCapture).not.toHaveBeenCalled();
 
     await act(async () => {
       scanCallback?.({

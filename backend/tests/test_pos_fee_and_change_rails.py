@@ -68,16 +68,23 @@ class ChangeAndFeeRails(unittest.TestCase):
     def price_of(self, qty=1):
         return self.sale(amount_paid=100000, items=[{"medicine_id": type(self).med_id, "quantity": qty}])["total_amount"]
 
-    def test_non_cash_overtender_leaves_drawer_and_ledger_in_agreement(self):
-        # the ledger books a card/instapay/wallet sale at the bill on the bank rail and nothing on cash,
-        # so the drawer must not move either: no cash leg ever entered it
+    def test_non_cash_overtender_is_refused_and_leaves_drawer_and_ledger_alone(self):
+        # #1486: a card/instapay/wallet leg cannot be paid above the bill, so this overtender no longer books at all.
+        # What this test protects is unchanged - no cash leg means the drawer and the books never move - and it is now
+        # proved by the refusal: nothing is sold, nothing enters the drawer, nothing reaches the ledger.
         total = self.price_of()
         for method, extra in (("card", 50), ("instapay", 25), ("wallet", 26)):
             before_fig = self.figures()["expected_cash"]
             before_close = self.closing_cash()
-            self.sale(payment_method=method, amount_paid=round(total + extra, 2))
+            before_sales = len(self.c.get("/api/sales", headers=type(self).h).json())
+            r = self.c.post("/api/sales", headers=type(self).h, json={
+                "branch_id": 1, "payment_method": method, "amount_paid": round(total + extra, 2),
+                "items": [{"medicine_id": type(self).med_id, "quantity": 1}]})
+            self.assertEqual(r.status_code, 400, r.text)
+            self.assertEqual(r.json()["code"], "payment_overpay_not_cash", r.text)
             self.assertAlmostEqual(self.figures()["expected_cash"] - before_fig, 0.0, places=2)
             self.assertAlmostEqual(self.closing_cash() - before_close, 0.0, places=2)
+            self.assertEqual(len(self.c.get("/api/sales", headers=type(self).h).json()), before_sales, "a refused overtender must not book a sale")
 
     def test_exact_card_payment_has_no_change_and_no_drift(self):
         total = self.price_of()

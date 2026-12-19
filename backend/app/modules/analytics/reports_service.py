@@ -1,11 +1,11 @@
 """Analytics reports: sales analytics, branch comparison, expiry by branch, employee sales and export."""
 
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 from fastapi import Response
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
+from decimal import Decimal
 from app.core import clock
 from app.modules.finance.accounting import cashier_effects, pct_change, sale_effects, totals as acct_totals
 from app.models import (Branch, Customer, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturn, SaleReturnItem,
@@ -16,6 +16,7 @@ from app.modules.analytics.report_export import (
     build_sheet,
     excel_title,
     finish_sheet,
+    paper_rows,
     pct_of,
     report_period,
 )
@@ -24,6 +25,7 @@ from app.core.security import in_own_branch
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, unit_cost_share
 from app.core.errors import ApiError
 
+from app.modules.analytics.vat_book import month_bounds, period_totals, vat_book
 from app.modules.analytics.reports_schemas import _Scope
 from app.modules.analytics.reports_refunds import (  # noqa: F401  moved out; the names stay importable from here
     _refund_adjustments, _refund_window, _refunded_invoice_items, _returned_items,
@@ -31,111 +33,26 @@ from app.modules.analytics.reports_refunds import (  # noqa: F401  moved out; th
 from app.modules.analytics.reports_medicine import (  # noqa: F401  moved out; the names stay importable from here
     _medicine_totals, _tablets_per_box, medicine_leaders, medicine_rows, smallest_units,
 )
-
-
-def net_figures(rows: list[dict]) -> dict:
-    """Sales (gross, with tax), profit and invoice count from accounting rows. A refund counts negative on the day
-    it was made; the sale keeps counting on its sale day (docs/accounting-rules.md)."""
-    t = acct_totals(rows)
-    # invoices: sales made, minus invoices refunded in full (a partial return does not cancel the invoice)
-    cancelled = sum(r["count"] for r in rows if r["sign"] < 0 and r.get("whole"))
-    return {"sales": t["sales_total"] - t["refund_total"], "profit": t["revenue"] - t["cogs"], "count": t["invoices"] - cancelled}
-
-
-def sales_totals(db: Session, start: datetime, end: datetime, branch_id: Optional[int]) -> dict:
-    return net_figures(sale_effects(db, start, end, branch_id))
-
-
-def employee_performance(db: Session, scope: _Scope) -> list[dict]:
-    """Sales per cashier, net of refunds taken off the cashier who made the sale (accounting.cashier_effects)."""
-    eff = cashier_effects(db, scope.start or datetime(1970, 1, 1), scope.end or datetime(2100, 1, 1), scope.branch_id)
-    users = {u.id: u for u in db.query(User).filter(User.id.in_(list(eff) or [0])).all()}
-    rows = [
-        {
-            "name_en": users[cid].full_name_en,
-            "name_ar": users[cid].full_name_ar,
-            "role": users[cid].role,
-            "transactions": max(0, v["count"]),
-            "revenue": money_float(v["total"]),
-        }
-        for cid, v in eff.items() if cid in users
-    ]
-    return sorted(rows, key=lambda r: r["revenue"], reverse=True)
-
-
-def category_breakdown(db: Session, scope: _Scope) -> list[dict]:
-    """Revenue, units (tablets when the medicine splits) and profit per category, net of refunds."""
-    totals = _medicine_totals(db, scope)
-    cat: dict = {}
-    ids = sorted(i for i in totals if i is not None)
-    for i in range(0, len(ids), 500):  # only medicines sold in the window
-        for m in db.query(Medicine.id, Medicine.category, Medicine.strips_per_box, Medicine.tablets_per_strip).filter(Medicine.id.in_(ids[i:i + 500])):
-            cat[m.id] = (m.category, max(1, m.strips_per_box or 1) * max(1, m.tablets_per_strip or 1))
-    out: dict = {}
-    for mid, t in totals.items():
-        if mid not in cat:
-            continue
-        category, per_box = cat[mid]
-        r = out.setdefault(category, {"revenue": Decimal("0"), "units": 0, "profit": Decimal("0")})
-        r["revenue"] += t["revenue"]
-        r["profit"] += t["profit"]
-        r["units"] += t["box_qty"] * per_box + t["loose_qty"]
-    rows = [{"category": c, "revenue": money_float(v["revenue"]), "units": int(v["units"]), "profit": money_float(v["profit"])}
-            for c, v in out.items()]
-    return sorted(rows, key=lambda r: r["revenue"], reverse=True)
-
-
-def period_comparison(db: Session, scope: _Scope, count: int, d_start: date, d_end: date, total_sales: Decimal, total_profit: Decimal) -> dict:
-    """The period block, the previous period of the same length, the change in percent and the daily series."""
-    days = (d_end - d_start).days + 1
-    prev = sales_totals(db, scope.start - timedelta(days=days), scope.start, scope.branch_id)
-    daily: dict[date, dict] = {d_start + timedelta(days=i): {"sales": Decimal("0"), "profit": Decimal("0"), "invoices": 0} for i in range(days)}
-    day_rows: dict[date, list] = {}
-    for r in sale_effects(db, scope.start, scope.end, scope.branch_id, by_day=True):
-        day_rows.setdefault(r["day"], []).append(r)
-    for d, rows_ in day_rows.items():
-        row = daily.get(d)
-        if row is not None:
-            f = net_figures(rows_)
-            row["sales"], row["profit"], row["invoices"] = f["sales"], f["profit"], f["count"]
-    prev_avg = prev["sales"] / D(prev["count"]) if prev["count"] else Decimal("0")
-    cur_avg = total_sales / D(count) if count else Decimal("0")
-    return {
-        "period": {"date_from": d_start.isoformat(), "date_to": d_end.isoformat(), "days": days},
-        "previous_period": {
-            "date_from": (d_start - timedelta(days=days)).isoformat(),
-            "date_to": (d_start - timedelta(days=1)).isoformat(),
-            "total_sales": money_float(prev["sales"]),
-            "total_profit": money_float(prev["profit"]),
-            "total_transactions": prev["count"],
-            "avg_ticket": money_float(prev_avg),
-        },
-        "change_pct": {
-            "total_sales": pct_change(total_sales, prev["sales"]),
-            "total_profit": pct_change(total_profit, prev["profit"]),
-            "total_transactions": pct_change(D(count), D(prev["count"])),
-            "avg_ticket": pct_change(cur_avg, prev_avg),
-        },
-        "daily": [
-            {"date": d.isoformat(), "sales": money_float(v["sales"]), "profit": money_float(v["profit"]), "invoices": v["invoices"]}
-            for d, v in daily.items()
-        ],
-    }
-
-
-def without_profit(result: dict) -> None:
-    """Profit is for the owner only. Sales and quantities stay visible."""
-    def strip(rows):
-        return [{k: v for k, v in r.items() if k != "profit"} for r in rows]
-
-    result["summary"].pop("total_profit", None)
-    result["highest_profit"] = []
-    for key in ("most_sold", "least_sold", "category_breakdown"):
-        result[key] = strip(result[key])
-    if "period" in result:
-        result["previous_period"].pop("total_profit", None)
-        result["change_pct"].pop("total_profit", None)
-        result["daily"] = strip(result["daily"])
+from app.modules.analytics.reports_employee import (  # noqa: F401  moved out; the names stay importable from here
+    _add_loose_return_invoices, _add_return_refunds, _add_whole_invoice_refunds, _completed_sales_buckets,
+    _employee_bucket, _employee_entries, _employee_totals, employee_performance,
+)
+from app.modules.analytics.reports_customer_books import (  # noqa: F401  moved out; the names stay importable from here
+    _customer_book, _customer_rows, _customer_sale_books, _customer_totals, _net_of_tax,
+    _subtract_return_refunds, _subtract_whole_invoice_refunds,
+)
+from app.modules.analytics.reports_figures import (  # noqa: F401  moved out; the names stay importable from here
+    category_breakdown, net_figures, period_comparison, sales_totals, without_profit,
+)
+from app.modules.analytics.reports_branch import (  # noqa: F401  moved out; the names stay importable from here
+    _branch_comparison_row, _branch_net_figures, branch_comparison,
+)
+from app.modules.analytics.reports_supplier_books import (  # noqa: F401  moved out; the names stay importable from here
+    _supplier_book, _supplier_books, _supplier_rows, _supplier_totals,
+)
+from app.modules.analytics.reports_expiry import (  # noqa: F401  moved out; the names stay importable from here
+    _expiry_action_row, _expiry_action_totals, _near_expiry_days, expiry_action_report, expiry_by_branch,
+)
 
 
 ANALYTICS_DEFAULT_DAYS = 90
@@ -179,139 +96,6 @@ def check_branch(db: Session, branch_id: Optional[int]) -> None:
         raise ApiError(400, "branch_invalid", "Branch not found.")
 
 
-
-
-
-
-def _employee_bucket(rows: dict, cashier_id) -> dict:
-    """The per-employee running totals, created on first sight of that employee."""
-    return rows.setdefault(
-        cashier_id,
-        {"transactions": 0, "total": Decimal("0"), "discounts": Decimal("0"), "refunds_count": 0, "refunds_total": Decimal("0")},
-    )
-
-
-def _completed_sales_buckets(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int], user_id: Optional[int]) -> dict:
-    """Completed invoices in the window, counted per cashier."""
-    q = db.query(Sale).filter(Sale.created_at >= lo, Sale.created_at < hi)
-    if branch_id:
-        q = q.filter(Sale.branch_id == branch_id)
-    if user_id:
-        q = q.filter(Sale.cashier_id == user_id)
-    # columns only (whole Sale objects were the cost at 50k+ invoices a month)
-    sales = q.with_entities(Sale.id, Sale.cashier_id, Sale.status, Sale.total_amount, Sale.discount_amount).all()
-
-    rows: dict = {}
-    for s in sales:
-        r = _employee_bucket(rows, s.cashier_id)
-        if s.status == "completed":
-            r["transactions"] += 1
-            r["total"] += D(s.total_amount)
-            r["discounts"] += D(s.discount_amount)
-    return rows
-
-
-def _add_whole_invoice_refunds(db: Session, rows: dict, lo: datetime, hi: datetime, branch_id: Optional[int], user_id: Optional[int]) -> None:
-    """Refunds count on the refund day, not the invoice day (docs/accounting-rules.md), credited to the cashier
-    who made the sale. A whole-invoice refund counts once on the day the refund happened (its REFUND stock
-    movement, falling back to the invoice day for old rows); an invoice settled through returns is booked per
-    return on each return's day instead. Same keying as finance.accounting."""
-    first_refund = (
-        db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
-        .filter(StockMovement.reference_type == "REFUND")
-        .group_by(StockMovement.reference_id)
-        .subquery()
-    )
-    whole_q = (
-        db.query(Sale.cashier_id, Sale.total_amount)
-        .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
-        .filter(Sale.status == "refunded",
-                func.coalesce(first_refund.c.at, Sale.created_at) >= lo,
-                func.coalesce(first_refund.c.at, Sale.created_at) < hi)
-        # an invoice settled through returns is booked per return below (refund day = the day of each return)
-        .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists())
-    )
-    if branch_id:
-        whole_q = whole_q.filter(Sale.branch_id == branch_id)
-    if user_id:
-        whole_q = whole_q.filter(Sale.cashier_id == user_id)
-    for cid, total in whole_q.all():
-        r = _employee_bucket(rows, cid)
-        r["refunds_count"] += 1
-        r["refunds_total"] += D(total)
-
-
-def _add_return_refunds(db: Session, rows: dict, lo: datetime, hi: datetime, branch_id: Optional[int], user_id: Optional[int]) -> None:
-    """Partial returns in the window, credited to the cashier of the original sale."""
-    ret_q = (
-        db.query(Sale.cashier_id, SaleReturn.refund_amount)
-        .join(Sale, Sale.id == SaleReturn.sale_id)
-        .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
-    )
-    if branch_id:
-        ret_q = ret_q.filter(Sale.branch_id == branch_id)
-    if user_id:
-        ret_q = ret_q.filter(Sale.cashier_id == user_id)
-    for cid, refund_amount in ret_q.all():
-        r = _employee_bucket(rows, cid)
-        r["refunds_count"] += 1
-        r["refunds_total"] += D(refund_amount)
-
-
-def _add_loose_return_invoices(db: Session, rows: dict, lo: datetime, hi: datetime, branch_id: Optional[int], user_id: Optional[int]) -> None:
-    """Return invoices without an old sale count for the employee who made them."""
-    loose = db.query(SaleReturn).filter(
-        SaleReturn.sale_id.is_(None),
-        SaleReturn.created_at >= lo,
-        SaleReturn.created_at < hi,
-    )
-    if branch_id:
-        loose = loose.filter(SaleReturn.branch_id == branch_id)
-    if user_id:
-        loose = loose.filter(SaleReturn.user_id == user_id)
-    for ret in loose.all():
-        r = _employee_bucket(rows, ret.user_id)
-        r["refunds_count"] += 1
-        r["refunds_total"] += D(ret.refund_amount)
-
-
-def _employee_entries(db: Session, rows: dict) -> list[dict]:
-    """One row per employee who has sales or refunds, highest total first."""
-    users = {u.id: u for u in db.query(User).options(joinedload(User.branch)).filter(User.id.in_(rows.keys())).all()} if rows else {}
-    employees = []
-    for uid, r in rows.items():
-        u = users.get(uid)
-        employees.append(
-            {
-                "user_id": uid,
-                "name_en": u.full_name_en if u else "",
-                "name_ar": u.full_name_ar if u else "",
-                "role": u.role if u else "",
-                "branch_name_en": u.branch.name_en if u and u.branch else "",
-                "branch_name_ar": u.branch.name_ar if u and u.branch else "",
-                "transactions": r["transactions"],
-                "total": money_float(r["total"]),
-                "discounts": money_float(r["discounts"]),
-                "refunds_count": r["refunds_count"],
-                "refunds_total": money_float(r["refunds_total"]),
-                "avg_ticket": money_float(r["total"] / D(r["transactions"])) if r["transactions"] else 0.0,
-            }
-        )
-    employees.sort(key=lambda e: e["total"], reverse=True)
-    return employees
-
-
-def _employee_totals(employees: list[dict]) -> dict:
-    """Column totals over the employee rows."""
-    return {
-        "transactions": sum(e["transactions"] for e in employees),
-        "total": money_float(sum((D(e["total"]) for e in employees), Decimal("0"))),
-        "discounts": money_float(sum((D(e["discounts"]) for e in employees), Decimal("0"))),
-        "refunds_count": sum(e["refunds_count"] for e in employees),
-        "refunds_total": money_float(sum((D(e["refunds_total"]) for e in employees), Decimal("0"))),
-    }
-
-
 def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date], user_id: Optional[int], db: Session, current_user: User):
     check_branch(db, branch_id)
     start, end = report_period(30, date_from, date_to)
@@ -331,8 +115,6 @@ def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], d
     }
 
 
-
-
 def reports_analytics(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date], all_time: bool, db: Session, current_user: User):
     check_branch(db, branch_id)
     has_period = date_from is not None or date_to is not None or not all_time
@@ -346,23 +128,32 @@ def reports_analytics(branch_id: Optional[int], date_from: Optional[date], date_
     # Only the columns the totals and the daily series need: loading whole Sale rows made
     # the all-time report hydrate every sale as an ORM object (seconds at 200k sales).
     # Net of refunds on the refund day (accounting.sale_effects); all-time uses an open window.
-    fig = net_figures(sale_effects(
-        db, period_start or datetime(1970, 1, 1), period_end or datetime(2100, 1, 1), branch_id))
+    effects = sale_effects(db, period_start or datetime(1970, 1, 1), period_end or datetime(2100, 1, 1), branch_id)
+    fig = net_figures(effects)
     total_sales, total_profit, n_sales = fig["sales"], fig["profit"], fig["count"]
+    # The tax the shop only collects, and the same sales without it. The summary's total is gross of tax on purpose
+    # (net_figures says so), while the per-medicine table, the category chart and the ledger are net of it: the page
+    # shows both figures, so it has to show this too or a reader comparing them has nothing to explain the gap.
+    tax_collected = acct_totals(effects)["tax"]
 
-    most_sold, least_sold, highest_profit = medicine_leaders(db, scope)
+    # one pass over the sold lines feeds both the leaders and the category chart: the all-time pass reads every
+    # sale line and it ran twice (0.89 s of the 5.4 s all-time report)
+    medicine_totals = _medicine_totals(db, scope)
+    most_sold, least_sold, highest_profit = medicine_leaders(db, scope, totals_by_med=medicine_totals)
     result = {
         "summary": {
             "total_sales": money_float(total_sales),
             "total_profit": money_float(total_profit),
             "total_transactions": n_sales,
             "avg_ticket": money_float(total_sales / D(n_sales)) if n_sales else 0.0,
+            "tax_collected": money_float(tax_collected),
+            "sales_excluding_tax": money_float(D(total_sales) - D(tax_collected)),
         },
         "most_sold": most_sold,
         "least_sold": least_sold,
         "highest_profit": highest_profit,
         "employee_performance": employee_performance(db, scope),
-        "category_breakdown": category_breakdown(db, scope),
+        "category_breakdown": category_breakdown(db, scope, medicine_totals),
     }
     if has_period:
         result.update(period_comparison(db, scope, n_sales, d_start, d_end, total_sales, total_profit))
@@ -407,95 +198,32 @@ def sales_by_medicine_report(branch_id: Optional[int], date_from: Optional[date]
         "rows": rows,
         "totals": totals,
     }
-def _net_of_tax(total, tax) -> Decimal:
-    """Revenue without the tax the shop only collects."""
-    return D(total or 0) - D(tax or 0)
+def vat_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date],
+               db: Session, current_user: User):
+    """The shop's own VAT book for a period: turnover and output VAT per treatment, net of the returns.
 
-
-def _customer_book(books: dict, customer_id) -> dict:
-    """The per-customer running totals, created on first sight of that customer."""
-    return books.setdefault(customer_id, {"customer_id": customer_id, "invoices": 0, "refunded_invoices": 0,
-                                          "revenue": Decimal("0"), "last_purchase": None})
-
-
-def _customer_sale_books(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> dict:
-    """Invoices sold in the window, per customer: count, revenue net of tax and the last purchase."""
-    books: dict = {}
-    q = (db.query(Sale.customer_id, func.count(Sale.id), func.sum(Sale.total_amount), func.sum(Sale.tax_amount),
-                  func.max(Sale.created_at))
-         .filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi))
-    if branch_id:
-        q = q.filter(Sale.branch_id == branch_id)
-    for cid, n, total, tax, last in q.group_by(Sale.customer_id).all():
-        b = _customer_book(books, cid)
-        b["invoices"] += int(n or 0)
-        b["revenue"] += _net_of_tax(total, tax)
-        b["last_purchase"] = last
-    return books
-
-
-def _subtract_whole_invoice_refunds(db: Session, books: dict, lo: datetime, hi: datetime, branch_id: Optional[int]) -> None:
-    """Invoices refunded in full in the window: the whole invoice comes back off that customer's revenue."""
-    first_refund = (db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
-                    .filter(StockMovement.reference_type == "REFUND").group_by(StockMovement.reference_id).subquery())
-    day = func.coalesce(first_refund.c.at, Sale.created_at)
-    rq = (db.query(Sale.customer_id, Sale.total_amount, Sale.tax_amount, Sale.created_at)
-          .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
-          .filter(Sale.status == "refunded", day >= lo, day < hi)
-          .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists()))
-    if branch_id:
-        rq = rq.filter(Sale.branch_id == branch_id)
-    for cid, total, tax, sold_at in rq.all():
-        b = _customer_book(books, cid)
-        # The revenue follows the refund day (that is when the money went back), but the invoice COUNT counts
-        # invoices sold in the window: subtracting one sold before it is how a customer read -1 invoices and the
-        # period total dropped below the invoices actually sold (issue #1195).
-        if lo <= sold_at < hi:
-            b["refunded_invoices"] += 1
-        b["revenue"] -= _net_of_tax(total, tax)
-
-
-def _subtract_return_refunds(db: Session, books: dict, lo: datetime, hi: datetime, branch_id: Optional[int]) -> None:
-    """A return on an invoice: what went back out, minus the returned share of the tax."""
-    sq = (db.query(Sale.customer_id, SaleReturn.refund_amount, Sale.total_amount, Sale.tax_amount)
-          .join(Sale, Sale.id == SaleReturn.sale_id)
-          .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi))
-    if branch_id:
-        sq = sq.filter(SaleReturn.branch_id == branch_id)
-    for cid, amount, total, tax in sq.all():
-        returned_tax = D(tax or 0) * D(amount or 0) / D(total) if D(total or 0) > 0 else Decimal("0")
-        _customer_book(books, cid)["revenue"] -= D(amount or 0) - returned_tax
-
-
-def _customer_rows(db: Session, books: dict) -> list[dict]:
-    """One row per customer with a sale or a refund, walk-ins as their own row, highest revenue first."""
-    ids = [c for c in books if c is not None]
-    customers = {}
-    for i in range(0, len(ids), 500):
-        customers.update({c.id: c for c in db.query(Customer).filter(Customer.id.in_(ids[i:i + 500])).all()})
-    rows = []
-    for cid, b in books.items():
-        c = customers.get(cid)
-        rows.append({
-            "customer_id": cid,
-            "name_en": c.name_en if c else "Walk-in",
-            "name_ar": (c.name_ar or c.name_en) if c else "بدون عميل",
-            "phone": c.phone if c else "",
-            "invoices": b["invoices"] - b["refunded_invoices"],  # an invoice refunded in full is not a sale any more
-            "revenue": money_float(b["revenue"]),
-            "debt_balance": money_float(D(c.debt_balance)) if c else 0.0,
-            "last_purchase": b["last_purchase"].isoformat() if b["last_purchase"] else None,
-        })
-    rows.sort(key=lambda r: (-D(r["revenue"]), r["customer_id"] or 0))
-    return rows
-
-
-def _customer_totals(rows: list[dict], books: dict) -> dict:
-    """Column totals over the customer rows."""
-    return {"customers": len([r for r in rows if r["customer_id"] is not None]),
-            "invoices": sum(r["invoices"] for r in rows),  # same rule as the ledger: a fully refunded invoice is not counted
-            "refunded_invoices": sum(b["refunded_invoices"] for b in books.values()),
-            "revenue": money_float(sum((D(r["revenue"]) for r in rows), Decimal("0")))}
+    Every figure comes from `vat_book`, the one function both VAT reports read - the monthly report
+    (/api/reports/vat) prints the same book for a month, so the two can no longer disagree (#1915, #1941). Turnover is
+    each line's net after its share of the invoice discount, the base its VAT was charged on (#1942), and a return
+    leaves the treatment it was sold under with its VAT. This is the shop's book, not an ETA return.
+    """
+    check_branch(db, branch_id)
+    d_start, d_end = report_period(ANALYTICS_DEFAULT_DAYS, date_from, date_to)
+    lo, hi = month_bounds(d_start, d_end)
+    raw = vat_book(db, lo, hi, branch_id)
+    book = period_totals(raw)
+    out = {"period": {"from": d_start.isoformat(), "to": d_end.isoformat(), "days": (d_end - d_start).days + 1},
+            "lines": book["lines"],
+            "taxable_turnover": float(book["turnover"]["shop"]),
+            "exempt_turnover": float(book["turnover"]["exempt"]),
+            "zero_rated_turnover": float(book["turnover"]["zero"]),
+            "output_vat": float(book["vat"]),
+            "owner_manual": {"lines": book["manual"]["lines"], "turnover": float(book["manual"]["turnover"])}}
+    # A refund with no REFUND stock movement is dated by the rule's fallback, not by the drawer. The count is printed
+    # only when there is one: zero is the healthy reading and the shop should not see a new field for it.
+    if raw.get("refunds_without_stock_movement"):
+        out["refunds_without_stock_movement"] = raw["refunds_without_stock_movement"]
+    return out
 
 
 def sales_by_customer_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date],
@@ -519,66 +247,6 @@ def sales_by_customer_report(branch_id: Optional[int], date_from: Optional[date]
             "rows": rows, "totals": _customer_totals(rows, books)}
 
 
-
-
-def _supplier_book(books: dict, supplier_id) -> dict:
-    """The per-supplier running totals, created on first sight of that supplier."""
-    return books.setdefault(supplier_id, {"supplier_id": supplier_id, "orders": 0, "purchased": Decimal("0"), "paid": Decimal("0")})
-
-
-def _supplier_books(db: Session, d_start: date, d_end: date, lo: datetime, hi: datetime) -> dict:
-    """What each supplier sold us and was paid in the period, on the supplier statement's basis."""
-    from app.modules.purchasing.purchases_service import po_owed_value
-
-    books: dict = {}
-    # purchased: only goods actually received (a pending or cancelled order buys nothing), valued the way the
-    # statement values it, on the day the order was placed
-    for po in (db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items))
-               .filter(PurchaseOrder.status.in_(("received", "partial"))).all()):
-        day = po.order_date or (po.created_at.date() if po.created_at else None)
-        if day is None or day < d_start or day > d_end:
-            continue
-        b = _supplier_book(books, po.supplier_id)
-        b["orders"] += 1
-        b["purchased"] += po_owed_value(po)
-
-    for amount, sid in (db.query(SupplierPayment.amount, SupplierPayment.supplier_id)
-                        .filter(SupplierPayment.paid_at >= lo, SupplierPayment.paid_at < hi).all()):
-        _supplier_book(books, sid)["paid"] += D(amount or 0)
-    return books
-
-
-def _supplier_rows(db: Session, books: dict) -> list[dict]:
-    """One row per supplier with a purchase or a payment, largest purchased first, with its balance now."""
-    ids = list(books)
-    sups: dict = {}
-    for i in range(0, len(ids), 500):
-        sups.update({s.id: s for s in db.query(Supplier).filter(Supplier.id.in_(ids[i:i + 500])).all()})
-    rows = []
-    for sid, b in books.items():
-        s = sups.get(sid)
-        rows.append({
-            "supplier_id": sid,
-            "name_en": s.name_en if s else "",
-            "name_ar": (s.name_ar or s.name_en) if s else "",
-            "orders": b["orders"],
-            "purchased": money_float(b["purchased"]),
-            "paid": money_float(b["paid"]),
-            "net_movement": money_float(b["purchased"] - b["paid"]),
-            "balance_due": money_float(D(s.balance_due)) if s else 0.0,
-        })
-    rows.sort(key=lambda r: (-D(r["purchased"]), r["supplier_id"]))
-    return rows
-
-
-def _supplier_totals(rows: list[dict]) -> dict:
-    """Column totals over the supplier rows."""
-    return {"suppliers": len(rows), "orders": sum(r["orders"] for r in rows),
-            "purchased": money_float(sum((D(r["purchased"]) for r in rows), Decimal("0"))),
-            "paid": money_float(sum((D(r["paid"]) for r in rows), Decimal("0"))),
-            "balance_due": money_float(sum((D(r["balance_due"]) for r in rows), Decimal("0")))}
-
-
 def purchases_by_supplier_report(date_from: Optional[date], date_to: Optional[date], db: Session, current_user: User):
     """What the pharmacy bought from and paid to each supplier in the period, on the supplier statement's own
     basis: what was actually received (received quantity x unit cost, plus the supplier invoice's VAT) on the
@@ -598,208 +266,6 @@ def purchases_by_supplier_report(date_from: Optional[date], date_to: Optional[da
             "rows": rows, "totals": _supplier_totals(rows)}
 
 
-
-
-def _branch_net_figures(db: Session, lo: datetime, hi: datetime) -> dict:
-    """Sales, profit and invoice count per branch for one window."""
-    by_branch: dict[int, list] = {}
-    for r in sale_effects(db, lo, hi):
-        by_branch.setdefault(r["branch_id"], []).append(r)
-    return {b: net_figures(rows_) for b, rows_ in by_branch.items()}
-
-
-def _branch_comparison_row(branch, cur: dict, prev: dict, show_profit: bool) -> dict:
-    """One branch's row: this period against the one before it, with profit only for those who may see it."""
-    row = {
-        "branch_id": branch.id,
-        "name_en": branch.name_en,
-        "name_ar": branch.name_ar,
-        "total_sales": money_float(cur["sales"]),
-        "invoices": cur["count"],
-        "avg_ticket": money_float(cur["sales"] / D(cur["count"])) if cur["count"] else 0.0,
-        "previous_sales": money_float(prev["sales"]),
-        "sales_change_pct": pct_change(cur["sales"], prev["sales"]),
-    }
-    if show_profit:
-        row["total_profit"] = money_float(cur["profit"])
-        row["margin_pct"] = float(pct_of(cur["profit"], cur["sales"]))
-        row["profit_change_pct"] = pct_change(cur["profit"], prev["profit"])
-    return row
-
-
-def branch_comparison(date_from: Optional[date], date_to: Optional[date], db: Session, current_user: User):
-    d_start, d_end = report_period(30, date_from, date_to)
-    days = (d_end - d_start).days + 1
-    start = datetime.combine(d_start, datetime.min.time())
-    end = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
-    prev_start = start - timedelta(days=days)
-
-    cur, prev = _branch_net_figures(db, start, end), _branch_net_figures(db, prev_start, start)
-    show_profit = can_see_profit(current_user)
-    rows = []
-    for b in db.query(Branch).filter(~Branch.code.like("~deleted~%")).order_by(Branch.id).all():
-        c = cur.get(b.id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
-        p = prev.get(b.id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
-        rows.append(_branch_comparison_row(b, c, p, show_profit))
-    total_sales = sum((D(r["total_sales"]) for r in rows), Decimal("0"))
-    for r in rows:
-        r["share_pct"] = float(pct_of(D(r["total_sales"]), total_sales))
-    rows.sort(key=lambda r: r["total_sales"], reverse=True)
-    return {
-        "period": {"date_from": d_start.isoformat(), "date_to": d_end.isoformat(), "days": days},
-        "branches": rows,
-        "totals": {
-            "total_sales": money_float(total_sales),
-            "invoices": sum(r["invoices"] for r in rows),
-            **({"total_profit": money_float(sum((D(r["total_profit"]) for r in rows), Decimal("0")))} if show_profit else {}),
-        },
-    }
-
-
-
-
-def expiry_by_branch(db: Session, current_user: User):
-    if not effective_roles(current_user) & {"admin", "inventory_manager"}:
-        raise ApiError(403, "report_forbidden", "Permission denied.")
-    today = clock.today()
-    near_days = _near_expiry_days(db)
-    zero = lambda: {"expired_value": Decimal("0"), "near_value": Decimal("0"), "expired_batches": 0, "near_batches": 0}  # noqa: E731
-    per: dict[int, dict] = {}
-    # loose tablets of an opened box are stock at risk too (same rule as _expiry_cost): pro-rata share of a box
-    batches = (
-        db.query(MedicineBatch.branch_id, MedicineBatch.quantity, MedicineBatch.loose_units,
-                 MedicineBatch.purchase_price, MedicineBatch.expiry_date,
-                 Medicine.strips_per_box, Medicine.tablets_per_strip)
-        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
-        .filter(or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
-                MedicineBatch.expiry_date <= today + timedelta(days=near_days))
-        .all()
-    )
-    for b in batches:
-        t = per.setdefault(b.branch_id, zero())
-        tpb = D(max(1, b.strips_per_box or 1) * max(1, b.tablets_per_strip or 1))
-        v = (D(b.quantity) + D(b.loose_units) / tpb) * D(b.purchase_price)
-        if b.expiry_date <= today:
-            t["expired_value"] += v
-            t["expired_batches"] += 1
-        else:
-            t["near_value"] += v
-            t["near_batches"] += 1
-    rows = []
-    for br in db.query(Branch).filter(~Branch.code.like("~deleted~%")).order_by(Branch.id).all():
-        if not in_own_branch(current_user, br.id):
-            continue  # an inventory manager sees his own branch only; the owner sees all
-        t = per.get(br.id, zero())
-        rows.append({
-            "branch_id": br.id, "name_en": br.name_en, "name_ar": br.name_ar,
-            "expired_value": money_float(t["expired_value"]), "near_value": money_float(t["near_value"]),
-            "total_at_risk": money_float(t["expired_value"] + t["near_value"]),
-            "expired_batches": t["expired_batches"], "near_batches": t["near_batches"],
-        })
-    rows.sort(key=lambda r: r["total_at_risk"], reverse=True)
-    return {
-        "near_expiry_days": near_days,
-        "branches": rows,
-        "totals": {
-            "expired_value": money_float(sum((D(r["expired_value"]) for r in rows), Decimal("0"))),
-            "near_value": money_float(sum((D(r["near_value"]) for r in rows), Decimal("0"))),
-            "total_at_risk": money_float(sum((D(r["total_at_risk"]) for r in rows), Decimal("0"))),
-        },
-    }
-
-
-def _near_expiry_days(db: Session) -> int:
-    """The owner's near_expiry_days setting (default 60): the window the alerts and both expiry reports use."""
-    row = db.query(SystemSetting).filter(SystemSetting.key == "near_expiry_days").first()
-    try:
-        return max(1, int(float(row.value))) if row and row.value not in (None, "") else 60
-    except (TypeError, ValueError):
-        return 60
-
-
-def _expiry_action_row(batch: MedicineBatch, medicine: Medicine, branch: Branch, today: date) -> dict:
-    """One batch as the pharmacist sees it: sellable units, what it would still bring in, and its bucket.
-    Cost and margin never appear here (they stay in expiry_by_branch, which keeps its own permissions)."""
-    tpb = max(1, medicine.strips_per_box or 1) * max(1, medicine.tablets_per_strip or 1)
-    loose = int(batch.loose_units or 0)
-    boxes = int(batch.quantity or 0)
-    # what the batch would still bring in: boxes at the shelf price, loose tablets as their share of a box
-    sell_price = D(medicine.selling_price or 0)
-    sale_value = D(boxes) * sell_price + (D(loose) / D(tpb)) * sell_price
-    days_left = (batch.expiry_date - today).days
-    bucket = "expired" if days_left <= 0 else ("within_30" if days_left <= 30 else "within_window")
-    return {
-        "batch_id": batch.id,
-        "medicine_id": medicine.id,
-        "name_en": medicine.name_en,
-        "name_ar": medicine.name_ar,
-        "branch_id": branch.id,
-        "branch_name_en": branch.name_en,
-        "branch_name_ar": branch.name_ar,
-        "batch_number": batch.batch_number,
-        "expiry_date": batch.expiry_date.isoformat(),
-        "days_left": days_left,
-        "quantity": boxes,
-        "loose_units": loose,
-        "tablets_per_box": tpb,
-        "sale_value": money_float(sale_value),
-        "supplier_name_en": batch.supplier.name_en if getattr(batch, "supplier", None) else None,
-        "supplier_name_ar": batch.supplier.name_ar if getattr(batch, "supplier", None) else None,
-        "purchase_order_id": batch.purchase_order_id,
-        "returnable": batch.purchase_order_id is not None,
-        "bucket": bucket,
-    }
-
-
-def _expiry_action_totals(rows: list[dict]) -> dict:
-    """Batch count and at-risk value, overall and per bucket."""
-    return {
-        "batches": len(rows),
-        "sale_value": money_float(sum((D(r["sale_value"]) for r in rows), Decimal("0"))),
-        "by_bucket": [
-            {
-                "bucket": key,
-                "batches": sum(1 for r in rows if r["bucket"] == key),
-                "sale_value": money_float(sum((D(r["sale_value"]) for r in rows if r["bucket"] == key), Decimal("0"))),
-            }
-            for key in ("expired", "within_30", "within_window")
-        ],
-    }
-
-
-def expiry_action_report(db: Session, current_user: User, branch_id: Optional[int] = None):
-    """Every batch a pharmacist has to do something about, in a branch he is allowed to see.
-
-    The per-branch expiry totals answer "how much is at risk"; this answers "which batch, on which shelf, and
-    what do I do with it": the quantity in sellable units (boxes plus the loose tablets of an opened box), what
-    it would still sell for, the supplier and whether the batch came in on a purchase order (so a return is
-    possible), and a bucket. Cost and margin never appear here - that stays with the owner and the stock
-    manager in expiry_by_branch, which keeps its own permissions.
-    """
-    if not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
-        raise ApiError(403, "report_forbidden", "Permission denied.")
-    check_branch(db, branch_id)
-    today = clock.today()
-    near_days = _near_expiry_days(db)
-    q = (
-        db.query(MedicineBatch, Medicine, Branch)
-        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
-        .join(Branch, Branch.id == MedicineBatch.branch_id)
-        .filter(or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
-                MedicineBatch.expiry_date <= today + timedelta(days=near_days))
-    )
-    if branch_id:
-        q = q.filter(MedicineBatch.branch_id == branch_id)
-    rows = []
-    for batch, medicine, branch in q.order_by(MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc()).all():
-        if not in_own_branch(current_user, branch.id):
-            continue  # a pharmacist sees his own branch only; the owner sees every branch
-        rows.append(_expiry_action_row(batch, medicine, branch, today))
-    return {"today": today.isoformat(), "near_expiry_days": near_days, "rows": rows, "totals": _expiry_action_totals(rows)}
-
-
-
-
 def export_report(report_type: str, fmt: str, branch_id: Optional[int], month: Optional[str], date_from: Optional[date], date_to: Optional[date], lang: str, db: Session, current_user: User, _guard: None):
     check_export_access(report_type, current_user)
     if month:  # only the attendance sheet reads it, but a bad month must never fall back to another period
@@ -809,7 +275,7 @@ def export_report(report_type: str, fmt: str, branch_id: Optional[int], month: O
     req = ExportRequest(db=db, user=current_user, ar=ar, branch_id=branch_id, month=month, date_from=date_from, date_to=date_to)
     title, subtitle, sheet = finish_sheet(build_sheet(report_type, req), report_type, ar)
     if fmt == "pdf":
-        data = build_pdf_report(title, subtitle, sheet.headers, sheet.rows, lang=lang)
+        data = build_pdf_report(title, subtitle, sheet.headers, paper_rows(sheet, ar), lang=lang)
         return Response(
             content=data,
             media_type="application/pdf",

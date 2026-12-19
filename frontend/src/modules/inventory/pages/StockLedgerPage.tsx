@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { apiRequest } from '@/shared/api/api';
+import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatNum } from '@/shared/i18n/i18n';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
+import { Download } from 'lucide-react';
 
 const KINDS: [string, string, string][] = [
   ['received', 'Received', 'مستلم'],
@@ -50,8 +51,10 @@ export const StockLedgerPage: React.FC = () => {
     return () => ctl.abort();
   }, [from, to, q, offset, tick, selectedBranchId]);
 
-  const th = 'px-1.5 2xl:px-2 py-2 text-xs font-bold text-slate-500 whitespace-nowrap text-end';
-  const td = 'px-1.5 2xl:px-2 py-2 text-xs tabular-nums text-end';
+  // 15 columns in a 718px card at 1024: below xl the padding and the type shrink and the long headers wrap, so the
+  // closing-balance and on-hand columns stay on screen instead of hiding behind the card's horizontal scroll.
+  const th = 'px-1 py-2 text-[10px] xl:px-1.5 xl:text-xs 2xl:px-2 font-bold text-slate-500 leading-tight whitespace-normal xl:whitespace-nowrap text-end';
+  const td = 'px-1 py-2 text-[10px] xl:px-1.5 xl:text-xs 2xl:px-2 tabular-nums text-end whitespace-nowrap';
   const fmt = (n: number) => (n > 0 ? `+${formatNum(n, lang)}` : formatNum(n, lang));
   const num = (n: number | undefined | null) => (n == null ? '' : <bdi dir="ltr">{formatNum(n, lang)}</bdi>);
   const inp = 'px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
@@ -73,15 +76,33 @@ export const StockLedgerPage: React.FC = () => {
         <label className="text-xs text-slate-600 block">{pick('From', 'من')}<input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>
         <label className="text-xs text-slate-600 block">{pick('To', 'إلى')}<input type="date" value={to} onChange={(e) => { setTo(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>
         <label className="text-xs text-slate-600 block">{pick('Search medicine', 'بحث عن دواء')}<input type="search" value={q} onChange={(e) => { setQ(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>
+        {/* the same ledger as a file: this is an inspection document, and "where did this movement come from" needs
+            paper the inspector can take away. The endpoint had no caller (#1773 family) */}
+        <button
+          type="button"
+          disabled={to < from}
+          onClick={() => {
+            const p = new URLSearchParams({ date_from: from, date_to: to });
+            if (q.trim()) p.set('q', q.trim());
+            if (selectedBranchId) p.set('branch_id', String(selectedBranchId));
+            apiDownload(`/api/inventory/stock-ledger/export?${p}`, `stock-ledger-${from}-${to}.csv`);
+          }}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold cursor-pointer"
+        >
+          <Download className="w-4 h-4" />
+          {pick('Export CSV', 'تصدير CSV')}
+        </button>
       </div>
       {to < from ? <p role="alert" className="text-sm text-rose-700">{pick('The start date is after the end date.', 'تاريخ البداية بعد تاريخ النهاية.')}</p>
         : err ? <LoadError onRetry={() => setTick((t) => t + 1)} />
         : loading && !data ? <SkeletonList rows={6} label={pick('Loading stock ledger', 'جاري تحميل كارت الصنف')} />
-        : data && data.total === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No stock movements in this period.', 'مفيش حركة مخزون في الفترة دي.')}</p>
+        : data && data.total === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No stock movements in this period.', 'لا توجد حركة مخزون في الفترة دي.')}</p>
         : data && (
           <>
+            {/* Fourteen columns of numbers: below this width the table keeps a readable minimum and the card
+                scrolls sideways, instead of squeezing every column into a sliver at 1024x768 (#1554). */}
             <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-              <table className="w-full">
+              <table className="w-full xl:min-w-[960px]">
                 <thead className="bg-slate-50"><tr>
                   <th className={`${th} text-start`}>{pick('Medicine', 'الدواء')}</th>
                   <th className={th}>{withUnit(pick('Opening', 'أول المدة'))}</th>
@@ -92,7 +113,7 @@ export const StockLedgerPage: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {data.rows.map((r, i) => (
                     <tr key={r.medicine_id ?? i}>
-                      <td className="px-2 py-2 text-xs font-medium">{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
+                      <td className="px-1.5 py-2 text-[10px] xl:px-2 xl:text-xs font-medium">{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
                       <td className={td}>{num(r.opening)}</td>
                       {KINDS.map(([k]) => <td key={k} className={`${td} ${r[k] < 0 ? 'text-rose-700' : r[k] > 0 ? 'text-emerald-700' : 'text-slate-400'}`}><bdi dir="ltr">{r[k] ? fmt(r[k]) : formatNum(0, lang)}</bdi></td>)}
                       <td className={`${td} font-bold`}>{num(r.closing)}</td>

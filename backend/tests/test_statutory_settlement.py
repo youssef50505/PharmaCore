@@ -86,6 +86,10 @@ class _Payroll(unittest.TestCase):
                 start = datetime.combine(d, datetime.min.time()).replace(hour=9)
                 db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d, check_in=start,
                                   check_out=start + timedelta(hours=8), shift_name="x", status="present", source="manual"))
+            # A month with no attendance rows now pays that month's salary (#1582), so the other seeded staff would
+            # each add a pay and its statutory accrual to a month this test says holds one pay and nothing else.
+            db.query(User).filter(User.id != u.id).update({User.salary: 0.0, User.allowance: 0.0},
+                                                         synchronize_session=False)
             cls.user_id, cls.branch_id = u.id, u.branch_id
             cls.admin_id = db.query(User).filter(User.username == "admin").first().id
             db.commit()
@@ -166,7 +170,8 @@ class StatutorySettlement(_Payroll):
         self.assertEqual(r.status_code, 200, r.text)
 
     def test_04_a_partial_remittance_closes_2200_and_leaves_the_rest_payable(self):
-        r = self.settle(500.0, paid_on="2026-03-31")
+        # 500.00 to the insurance office alone: the split is decided by the person paying, never by account order
+        r = self.settle(500.0, paid_on="2026-03-31", authority="insurance")
         self.assertEqual(r.status_code, 200, r.text)
         after = r.json()["outstanding"]
         # 500.00 of the 550.00 insurance withheld is closed; the other 50.00 and the whole 300.00 tax are still owed
@@ -185,7 +190,8 @@ class StatutorySettlement(_Payroll):
         self.assertEqual(rows["2210"]["balance"], -float(TAX))
 
     def test_05_the_rest_clears_all_three_and_the_salaries_line_stays_5000(self):
-        r = self.settle(350.0, paid_on="2026-03-31")
+        # the rest, split as the receipts say: 50.00 of insurance left over and the whole 300.00 of tax
+        r = self.settle(350.0, paid_on="2026-03-31", insurance_amount=50.0, tax_amount=300.0)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["outstanding"]["total"], 0.0)
         db = self.session()
@@ -229,7 +235,8 @@ class StatutorySettlement(_Payroll):
         finally:
             db.close()
         r = self.c.post("/api/ledger/statutory-dues/settlements", headers=self.h,
-                        json={"amount": float(DUES), "payment_method": "cash", "paid_on": "2026-04-30"})
+                        json={"amount": float(DUES), "insurance_amount": float(INSURANCE),
+                              "tax_amount": float(TAX), "payment_method": "cash", "paid_on": "2026-04-30"})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["outstanding"]["total"], 0.0)
         sid = r.json()["settlement"]["id"]
@@ -252,7 +259,8 @@ class StatutorySettlementEmployerShare(_Payroll):
 
     def test_01_the_employer_share_accrues_on_2220_and_is_remitted_with_the_rest(self):
         self.assertEqual(self.dues()["payables"][2]["outstanding"], float(self.EMPLOYER))
-        r = self.settle(float(DUES + self.EMPLOYER), paid_on="2026-03-31")
+        r = self.settle(float(DUES + self.EMPLOYER), paid_on="2026-03-31", insurance_amount=float(INSURANCE),
+                        tax_amount=float(TAX), employer_amount=float(self.EMPLOYER))
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["outstanding"], {"insurance": 0.0, "tax": 0.0, "employer": 0.0, "total": 0.0})
         self.assertEqual(r.json()["settlement"]["employer"], float(self.EMPLOYER))
@@ -311,7 +319,7 @@ class StatutorySettlementDrawer(_Payroll):
         self.assertEqual(Decimal(str(before_fig["expected_cash"])), Decimal("1000.00"))
 
         r = self.c.post("/api/ledger/statutory-dues/settlements", headers=self.h,
-                        json={"amount": 200.0, "payment_method": "cash"})
+                        json={"amount": 200.0, "authority": "insurance", "payment_method": "cash"})
         self.assertEqual(r.status_code, 200, r.text)
 
         after_fig = self.figures()
@@ -329,7 +337,7 @@ class StatutorySettlementDrawer(_Payroll):
         today = clock.today()
         before_fig = self.figures()
         before_sheet = self.sheet(today)
-        r = self.settle(150.0)  # bank_transfer, the default in settle()
+        r = self.settle(150.0, authority="insurance")  # bank_transfer, the default in settle()
         self.assertEqual(r.status_code, 200, r.text)
         after_fig = self.figures()
         after_sheet = self.sheet(today)

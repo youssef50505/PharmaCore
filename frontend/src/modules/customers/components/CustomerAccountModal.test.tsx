@@ -33,7 +33,9 @@ describe('CustomerAccountModal', () => {
 
   it('names a first-day opening balance on the statement', async () => {
     setup({ ...ST, opening_balance: 250, lines: [{ date: '2026-11-01T00:00:00', type: 'opening', reference: 'OPENING', description: 'Opening balance', debit: 250, credit: 0, balance: 250 }], closing_balance: 250, current_debt_balance: 250, unreconciled: 0 });
-    expect(await screen.findByText('OPENING')).toBeInTheDocument();
+    // the reference cell names the opening line in the reader's language, not with the machine token
+    // the reference cell names the opening line in the reader's language (the card above says Opening too)
+    expect((await screen.findAllByText('Opening')).length).toBeGreaterThan(1);
     expect(screen.getByText('Opening balance')).toBeInTheDocument();
   });
 
@@ -52,6 +54,25 @@ describe('CustomerAccountModal', () => {
     expect(String(posts[0].body.idempotency_key).length).toBeGreaterThan(8);
   });
 
+  it('a 422 says the payment is recorded already, and the button waits instead of paying twice', async () => {
+    // the sentence the pharmacist reads is the server's Arabic
+    localStorage.setItem('pharmacore_lang', 'ar');
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, USER));
+      if (init?.method === 'POST') return Promise.resolve(json(422, { code: 'idempotency_key_reused', detail: 'idempotency_key_reused', detail_ar: 'الفاتورة دي اتسجلت خلاص.' }));
+      if (url.includes('/statement')) return Promise.resolve(json(200, ST));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><CustomerAccountModal customer={{ id: 4, name_en: 'Mona' }} onClose={() => {}} /></AppProvider>);
+    await screen.findByText('INV-3');
+    fireEvent.change(screen.getByLabelText(/Amount received|المبلغ المستلم/), { target: { value: '100' } });
+    await userEvent.click(screen.getByRole('button', { name: /Take payment|استلام دفعة/ }));
+    const banner = await screen.findByTestId('idempotency-banner');
+    expect(banner).toHaveAttribute('data-kind', 'recorded');
+    expect(banner).toHaveTextContent('الفاتورة دي اتسجلت خلاص');
+    expect(screen.getByRole('button', { name: /Take payment|استلام دفعة/ })).toBeDisabled();
+  });
+
   it('accepts Arabic-Indic digits in the payment amount', async () => {
     const posts = setup();
     await screen.findByText('INV-3');
@@ -61,7 +82,7 @@ describe('CustomerAccountModal', () => {
     expect(posts[0].body.amount).toBe(50);
   });
 
-  it('builds an A4 print sheet of the statement and calls window.print', async () => {
+  it('prints the statement as its own document, and never prints the page it sits on', async () => {
     setup();
     await screen.findByText('INV-3');
     await userEvent.click(screen.getByTestId('print-statement'));
@@ -77,8 +98,16 @@ describe('CustomerAccountModal', () => {
     expect(sheet.querySelector('form')).toBeNull();
     const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
     await userEvent.click(screen.getByRole('button', { name: 'Print' }));
-    expect(printSpy).toHaveBeenCalledTimes(1);
+    // the page the pharmacist is looking at is not what goes to the printer
+    expect(printSpy).not.toHaveBeenCalled();
+    const frame = document.querySelector('iframe[data-print-document]') as HTMLIFrameElement | null;
+    expect(frame).not.toBeNull();
+    const printedDoc = frame?.contentDocument?.documentElement.outerHTML || '';
+    expect(printedDoc).toContain('Customer statement of account');
+    expect(printedDoc).toContain('INV-3');
+    expect(printedDoc).not.toContain('Take payment');
     printSpy.mockRestore();
+    frame?.remove();
     await userEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.queryByTestId('statement-print')).toBeNull();
     expect(screen.getByText('PAY-1')).toBeInTheDocument();

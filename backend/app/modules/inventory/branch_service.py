@@ -12,7 +12,22 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import is_owner
 from app.core.security import log_audit
-from app.models import Branch, Medicine, MedicineBatch, Sale, StockMovement, StockTransfer, User, WorkSession
+from app.models import (
+    Branch,
+    Customer,
+    CustomerPayment,
+    Medicine,
+    MedicineBatch,
+    PurchaseOrder,
+    Sale,
+    StockMovement,
+    StockTransfer,
+    Supplier,
+    SupplierCreditNote,
+    SupplierPayment,
+    User,
+    WorkSession,
+)
 from app.schemas import BranchCreate, BranchUpdate, StockTransferCreate
 from app.shared.services import (
     D,
@@ -95,53 +110,77 @@ def create_branch(db: Session, current_user: User, payload: BranchCreate) -> dic
     return {"id": b.id, "code": b.code}
 
 
-def branch_overview(db: Session, branch_id: int) -> dict:
-    """Owner view of one branch: sales today and last 30 days, stock by medicine (lowest first),
-    items below minimum, units expiring within 60 days, active staff and who is on now."""
+def _branch_or_404(db: Session, branch_id: int) -> Branch:
     b = db.query(Branch).filter(Branch.id == branch_id).first()
     if not b:
         raise ApiError(404, "branch_not_found", "الفرع غير موجود.")
-    today = clock.today()
-    today_start = datetime.combine(today, datetime.min.time())
-    since = today_start - timedelta(days=29)
+    return b
 
-    def sales(lo):
-        r = db.query(func.coalesce(func.sum(Sale.total_amount), 0.0), func.count(Sale.id)).filter(
-            Sale.branch_id == b.id, Sale.status == "completed", Sale.created_at >= lo).first()
-        return {"total": money_float(D(r[0] or 0)), "invoices": int(r[1] or 0)}
 
-    # boxes, the loose tablets of opened boxes, and the two together: the same measure the valuation, the reorder rule
-    # and the low-stock alert use, so the branch page cannot show a shelf as empty while the alert says it has stock
+def _branch_sales(db: Session, branch_id: int, since: datetime) -> dict:
+    """Completed invoices from `since` on: how much and how many. A cancelled or open invoice is not a sale."""
+    r = db.query(func.coalesce(func.sum(Sale.total_amount), 0.0), func.count(Sale.id)).filter(
+        Sale.branch_id == branch_id, Sale.status == "completed", Sale.created_at >= since).first()
+    return {"total": money_float(D(r[0] or 0)), "invoices": int(r[1] or 0)}
+
+
+def _branch_stock(db: Session, branch_id: int, today) -> tuple[list, list]:
+    """The branch's stock, one row per medicine as (medicine, boxes, loose tablets, tablets), lowest real stock
+    first, and the ones at or below their minimum. Boxes, the loose tablets of opened boxes and the two together are
+    the same measure the valuation, the reorder rule and the low-stock alert use, so the branch page cannot show a
+    shelf as empty while the alert says it has stock."""
     _per_box, tablets_sql = _tablets_sql()
-    stock_rows = (
+    rows = (
         db.query(Medicine, func.coalesce(func.sum(MedicineBatch.quantity), 0), func.coalesce(func.sum(MedicineBatch.loose_units), 0),
                  func.coalesce(func.sum(tablets_sql), 0))
         .join(MedicineBatch, MedicineBatch.medicine_id == Medicine.id)
-        .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active", MedicineBatch.expiry_date > today)
+        .filter(MedicineBatch.branch_id == branch_id, MedicineBatch.status == "active", MedicineBatch.expiry_date > today)
         .group_by(Medicine.id)
         .all()
     )
-    stock_rows = [(m, int(boxes), int(loose), int(tabs)) for m, boxes, loose, tabs in stock_rows]
-    stock_rows = sorted(stock_rows, key=lambda r: (r[3], r[0].id))  # lowest real stock first, not lowest boxes
+    rows = [(m, int(boxes), int(loose), int(tabs)) for m, boxes, loose, tabs in rows]
+    rows = sorted(rows, key=lambda r: (r[3], r[0].id))  # lowest real stock first, not lowest boxes
     # below the minimum in the same unit the minimum is set in: min_stock boxes worth of tablets
-    below_min = [r for r in stock_rows if r[3] <= (r[0].min_stock or 0) * tablets_per_box(r[0])]
-    expiring = (
+    below_min = [r for r in rows if r[3] <= (r[0].min_stock or 0) * tablets_per_box(r[0])]
+    return rows, below_min
+
+
+def _branch_expiring(db: Session, branch_id: int, today) -> tuple:
+    """Boxes, loose tablets and tablets in this branch that expire within the next 60 days."""
+    _per_box, tablets_sql = _tablets_sql()
+    return (
         db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0), func.coalesce(func.sum(MedicineBatch.loose_units), 0),
                  func.coalesce(func.sum(tablets_sql), 0))
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
-        .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active",
+        .filter(MedicineBatch.branch_id == branch_id, MedicineBatch.status == "active",
                 MedicineBatch.expiry_date > today, MedicineBatch.expiry_date <= today + timedelta(days=60))
         .first()
     )
-    on_now = (
+
+
+def _branch_on_now(db: Session, branch_id: int) -> list:
+    """The sessions still open in this branch, with the person they belong to."""
+    return (
         db.query(WorkSession).options(joinedload(WorkSession.user))
-        .filter(WorkSession.branch_id == b.id, WorkSession.status == "open").all()
+        .filter(WorkSession.branch_id == branch_id, WorkSession.status == "open").all()
     )
+
+
+def branch_overview(db: Session, branch_id: int) -> dict:
+    """Owner view of one branch: sales today and last 30 days, stock by medicine (lowest first),
+    items below minimum, units expiring within 60 days, active staff and who is on now."""
+    b = _branch_or_404(db, branch_id)
+    today = clock.today()
+    today_start = datetime.combine(today, datetime.min.time())
+    since = today_start - timedelta(days=29)
+    stock_rows, below_min = _branch_stock(db, b.id, today)
+    expiring = _branch_expiring(db, b.id, today)
+    on_now = _branch_on_now(db, b.id)
     return {
         "branch": {"id": b.id, "name_en": b.name_en, "name_ar": b.name_ar, "code": b.code, "is_main": b.is_main, "is_active": b.is_active,
                    "address": b.address, "phone": b.phone, "manager_name": b.manager_name},
-        "sales_today": sales(today_start),
-        "sales_30d": sales(since),
+        "sales_today": _branch_sales(db, b.id, today_start),
+        "sales_30d": _branch_sales(db, b.id, since),
         "stock": {
             "medicines": len(stock_rows),
             # each number says what it counts: whole boxes, the opened boxes' loose tablets, and the two together
@@ -188,9 +227,13 @@ def _update_branch_locked(branch_id, payload, db, current_user, if_match):
         staff = db.query(User).filter(User.branch_id == b.id, User.is_active == True).count()
         if staff:
             raise ApiError(400, "branch_has_staff", f"لا يمكن إيقاف فرع به {staff} موظف نشط. انقل الموظفين لفرع آخر أولاً.")
-        # loose tablets of opened boxes are stock too: a branch holding only loose tablets still has stock
+        # loose tablets of opened boxes are stock too: a branch holding only loose tablets still has stock.
+        # Counted in tablets, through the same rule the branch page, the valuation and the low-stock alert use:
+        # adding boxes to loose tablets printed 5 for 2 boxes of a 24-tablet pack plus 3 loose ones, which is 51.
+        _per_box, tablets_sql = _tablets_sql()
         units = (
-            db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0) + func.coalesce(func.sum(MedicineBatch.loose_units), 0))
+            db.query(func.coalesce(func.sum(tablets_sql), 0))
+            .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
             .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active",
                     or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0))
             .scalar()
@@ -201,7 +244,7 @@ def _update_branch_locked(branch_id, payload, db, current_user, if_match):
         if on_road:
             raise ApiError(400, "branch_has_in_transit", f"لا يمكن إيقاف فرع به {on_road} تحويل في الطريق. استلم التحويلات أو الغيها أولاً.")
         if units:
-            raise ApiError(400, "branch_has_stock", f"لا يمكن إيقاف فرع به مخزون ({int(units)} وحدة). حوّل المخزون لفرع آخر أولاً.")
+            raise ApiError(400, "branch_has_stock", f"لا يمكن إيقاف فرع به مخزون ({int(units)} قرص). حوّل المخزون لفرع آخر أولاً.")
     changed = {k: v for k, v in data.items() if v is not None and getattr(b, k) != v}
     diff = "; ".join(f"{k}: {getattr(b, k)} -> {changed[k]}" for k in sorted(changed))
     for k, v in changed.items():
@@ -281,7 +324,11 @@ def create_stock_transfer(db: Session, current_user: User, payload: StockTransfe
             if dest_batch:
                 # add in SQL, not on the object: a sale or receipt at the destination committed between this
                 # transaction's read and its write would otherwise be overwritten with an absolute number
-                db.execute(update(MedicineBatch).where(MedicineBatch.id == dest_batch.id).values(quantity=MedicineBatch.quantity + take_qty))
+                # initial_quantity rises with the quantity: a second shipment of the same lot is another receipt,
+                # not stock that left, and the expiry correction rule reads that comparison (#1790)
+                db.execute(update(MedicineBatch).where(MedicineBatch.id == dest_batch.id).values(
+                    quantity=MedicineBatch.quantity + take_qty,
+                    initial_quantity=MedicineBatch.initial_quantity + take_qty))
             else:
                 dest_batch = MedicineBatch(
                     medicine_id=payload.medicine_id,
@@ -398,6 +445,73 @@ def _purge_rows(db: Session, found: dict) -> dict:
     return counts
 
 
+def _party_balances_losing_their_documents(db: Session, found: dict) -> list:
+    """The parties whose balance the purge would leave less explained than it is now, as (kind, name, balance).
+
+    A customer's or supplier's balance lives on the party row, not on the branch's documents, so deleting a branch
+    deletes the invoices that explain a debt and leaves the debt standing (issue #1449). The purge is refused instead:
+    forgiving money a party owes is the owner's decision on that party's own screen, not a side effect of deleting a
+    branch. Only a purge that actually changes what explains the balance blocks it, so a balance that was already
+    unexplained before the purge does not turn every delete of an unrelated branch into a refusal."""
+    from app.modules.customers.account_service import unexplained_part
+    from app.modules.purchasing.purchases_service import po_owed_value
+
+    blocked: list = []
+    sale_ids = list(found.get("sales") or ())
+    pay_ids = list(found.get("customer_payments") or ())
+    refs: set = set()
+    customer_ids: set = set()
+    if sale_ids:
+        for cid, invoice in db.execute(select(Sale.customer_id, Sale.invoice_number).where(Sale.id.in_(sale_ids))).all():
+            customer_ids.add(cid)
+            refs.add(invoice)
+    if pay_ids:
+        for (cid,) in db.execute(select(CustomerPayment.customer_id).where(CustomerPayment.id.in_(pay_ids))).all():
+            customer_ids.add(cid)
+        refs |= {f"PAY-{i}" for i in pay_ids}
+    customer_ids.discard(None)
+    if customer_ids:
+        for c in db.query(Customer).filter(Customer.id.in_(customer_ids)).all():
+            before = unexplained_part(db, c)
+            after = unexplained_part(db, c, purged_refs=frozenset(refs))
+            if after != before:
+                blocked.append(("customer", c.name_en or c.name_ar or f"#{c.id}", D(c.debt_balance)))
+
+    po_ids = list(found.get("purchase_orders") or ())
+    sp_ids = list(found.get("supplier_payments") or ())
+    note_ids = list(found.get("supplier_credit_notes") or ())
+    supplier_ids: set = set()
+    per_supplier: dict = {}
+    if po_ids:
+        for po in db.query(PurchaseOrder).filter(PurchaseOrder.id.in_(po_ids)).all():
+            supplier_ids.add(po.supplier_id)
+            if po.status in ("received", "partial"):
+                per_supplier[po.supplier_id] = per_supplier.get(po.supplier_id, D(0)) + po_owed_value(po)
+    if sp_ids:
+        for sp in db.query(SupplierPayment).filter(SupplierPayment.id.in_(sp_ids)).all():
+            supplier_ids.add(sp.supplier_id)
+            per_supplier[sp.supplier_id] = per_supplier.get(sp.supplier_id, D(0)) - D(sp.amount)
+    if note_ids:
+        for n in db.query(SupplierCreditNote).filter(SupplierCreditNote.id.in_(note_ids)).all():
+            supplier_ids.add(n.supplier_id)
+            per_supplier[n.supplier_id] = per_supplier.get(n.supplier_id, D(0)) - D(n.applied_amount)
+    supplier_ids.discard(None)
+    for s in db.query(Supplier).filter(Supplier.id.in_(supplier_ids)).all() if supplier_ids else []:
+        if per_supplier.get(s.id, D(0)) != 0:  # the purge takes documents away and leaves the balance they explained
+            blocked.append(("supplier", s.name_en or s.name_ar or f"#{s.id}", D(s.balance_due)))
+    return blocked
+
+
+def _party_balance_refusal(blocked: list) -> str:
+    """The refusal a person can act on: who, how much, and where to go and settle it."""
+    parts = []
+    for kind, name, balance in blocked[:3]:
+        parts.append(f"{'عميل' if kind == 'customer' else 'مورد'} {name} {money_float(balance):.2f} ج")
+    more = f" وغيرهم {len(blocked) - 3}" if len(blocked) > 3 else ""
+    return (f"لا يمكن مسح الفرع: أرصدة {len(blocked)} عميل/مورد مشروحة بفواتير أو دفعات هتتمسح مع الفرع"
+            f" ({'، '.join(parts)}{more}). سدّد الرصيد أو اعمل تسوية من كشف حساب العميل أو المورد الأول، وبعدها امسح الفرع.")
+
+
 def delete_branch(db: Session, current_user: User, branch_id: int, confirm: str) -> dict:
     """Admin deletes a branch together with its operational data (sales, purchases, stock, shifts, transfers).
     Medicines and people are untouched. The branch row stays hidden as a tombstone so the audit chain stays valid."""
@@ -422,6 +536,10 @@ def delete_branch(db: Session, current_user: User, branch_id: int, confirm: str)
         if on_road:  # the purge would erase these shipments: units already left a shelf and would never land anywhere
             raise ApiError(400, "branch_has_in_transit", f"لا يمكن مسح فرع به {on_road} تحويل في الطريق. استلم التحويلات أو الغيها أولاً.")
         name, code = b.name_en, b.code
+        found = _branch_scope_rows(db, b.id)
+        blocked = _party_balances_losing_their_documents(db, found)
+        if blocked:  # the balance would outlive the invoices that explain it, so nothing is deleted
+            raise ApiError(400, "branch_has_party_balance", _party_balance_refusal(blocked))
         # This purge cannot be undone, so take a full restorable snapshot first. No snapshot, no delete.
         try:
             from app.modules.platform.backups import create_backup_file
@@ -429,7 +547,7 @@ def delete_branch(db: Session, current_user: User, branch_id: int, confirm: str)
         except Exception:
             raise ApiError(500, "branch_delete_backup_failed", "المسح اتلغى: معرفناش ناخد نسخة احتياطية قبل المسح. محدش اتأثر.")
         try:
-            counts = _purge_rows(db, _branch_scope_rows(db, b.id))
+            counts = _purge_rows(db, found)
             b.code = f"{DELETED_CODE_PREFIX}{b.id}"
             b.name_en = b.name_ar = "(deleted)"
             b.address = b.phone = b.manager_name = ""

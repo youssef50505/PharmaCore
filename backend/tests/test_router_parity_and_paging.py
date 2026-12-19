@@ -299,6 +299,7 @@ class RouterParityAndPagingTests(unittest.TestCase):
 
 class NonDemoFirstInvoiceTests(unittest.TestCase):
     def test_non_demo_first_invoice_is_0001(self):
+        from fastapi import Response
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
         from app.models import Shift, User
@@ -365,7 +366,9 @@ class NonDemoFirstInvoiceTests(unittest.TestCase):
                     payment_method="cash",
                     amount_paid=10.0,
                 )
-                res = create_sale(payload=payload, idempotency_key_header=None, db=db, current_user=u)
+                answer = Response()
+                res = create_sale(payload=payload, idempotency_key_header=None, db=db, current_user=u, response=answer)
+                self.assertNotIn("Idempotent-Replayed", answer.headers, "a first sale is not a replay")
                 self.assertEqual(res["invoice_number"], f"INV-{clock.today().year}-0001")
                 seq = db.query(SequenceCounter).filter(SequenceCounter.name == "invoice").first()
                 self.assertIsNotNone(seq)

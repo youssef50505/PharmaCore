@@ -6,7 +6,7 @@ Arabic headers, the empty-report row and the title; the router only checks acces
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Callable, Optional
 
 from app.core.errors import ApiError
@@ -18,6 +18,15 @@ from app.modules.platform.alerts import visible_notifications
 from app.models import (Expense, Medicine, MedicineBatch, Notification, PurchaseOrder, Sale, SaleReturn, Supplier, User)
 from app.core.permissions import can_see_profit
 from app.modules.finance.accounting import return_profit_effects, returned_profit_by_sale, sale_effects, totals as acct_totals
+from app.modules.analytics.reports_figures import margin_pct
+from app.modules.inventory.transit_value import in_transit_lines
+from app.shared.print_format import (
+    document_date,
+    document_datetime,
+    document_digits,
+    document_money,
+    document_month,
+)
 from app.shared.services import D, money_float, tablets_per_box_expr
 
 SALES_EXPORT_CAP = 5000
@@ -87,16 +96,30 @@ _AR_TITLES = {
 _AR_NOTIF_CATEGORY = {"low_stock": "نواقص", "expiry": "الصلاحية", "payables_overdue": "مستحقات الموردين", "shift_difference": "درج الشيفت", "security": "الأمان", "system": "النظام", "backup": "النسخ الاحتياطي", "purchase": "المشتريات"}
 _AR_SEVERITY = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
 _AR_VALUES = {
-    "cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
+    "cash": "نقدي", "bank": "بنك", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
     "completed": "مكتملة", "refunded": "مرتجعة", "pending": "قيد الانتظار", "partial": "جزئي",
     "received": "تم الاستلام", "cancelled": "ملغاة", "No records found": "لا توجد بيانات",
     # the selling unit a per-medicine row is counted in (the sheet's Unit column): an Arabic sheet says it in Arabic
     "box": "علبة", "strip": "شريط", "tablet": "قرص",
+    # a stock write-off is not a payment: nothing left a drawer or a bank. In an Arabic sheet the method column said
+    # "internal" in English on the one line that explains a stock loss (issue #1479).
+    "internal": "بدون حركة نقدية",
 }
 
 # Free-text-ish values that the system itself writes in English; translated in the Arabic exports, anything else passes through.
 AR_EXPENSE_CATEGORY = {"salaries": "المرتبات", "rent": "الإيجار", "utilities": "المرافق", "marketing": "التسويق", "maintenance": "الصيانة", "other": "أخرى",
-                       "purchase": "المشتريات", "backup": "النسخ الاحتياطي"}
+                       "purchase": "المشتريات", "backup": "النسخ الاحتياطي",
+                       # every damaged-stock write-off and expired-batch disposal carries this category
+                       "damage_loss": "تلف مخزون",
+                       # a manual adjustment or a stocktake: the loss the ledger books to 6900
+                       "stock_loss": "تسويات المخزون",
+                       # a drawer counted short or over at shift close: the ledger books the difference to 6600
+                       "drawer_variance": "فرق الخزنة",
+                       # a debt the owner gave up collecting: the ledger books the loss to 6110 (#1484)
+                       "bad_debt": "ديون معدومة"}
+# English labels for a category whose key is not already a word: every other row of a printed sheet reads as words, so
+# a raw key like "drawer_variance" on the owner's sheet reads as a bug (#1577 owns the one shared table).
+EN_EXPENSE_CATEGORY = {"stock_loss": "Stock loss", "drawer_variance": "Drawer difference", "bad_debt": "Bad debt written off"}
 # The fixed medicine category list of the medicines page (frontend MedicinesPage CATEGORIES); other values pass through.
 AR_MEDICINE_CATEGORY = {"Analgesics": "مسكنات", "Antibiotics": "مضادات حيوية", "Cardiovascular": "القلب والأوعية", "Diabetes": "السكري",
                         "Gastrointestinal": "الجهاز الهضمي", "Respiratory": "الجهاز التنفسي", "Anticoagulants": "مضادات التجلط",
@@ -162,7 +185,7 @@ class ExportRequest:
         return _AR_VALUES.get(x, x) if self.ar else x
 
     def expense_category(self, cat: str) -> str:
-        return AR_EXPENSE_CATEGORY.get(cat, cat) if self.ar else cat
+        return AR_EXPENSE_CATEGORY.get(cat, cat) if self.ar else EN_EXPENSE_CATEGORY.get(cat, cat)
 
     def medicine_category(self, cat: str) -> str:
         return AR_MEDICINE_CATEGORY.get(cat, cat) if self.ar else cat
@@ -212,6 +235,7 @@ def pct_of(part: Decimal, whole: Decimal) -> Decimal:
 
 
 _pct = pct_of
+_margin = margin_pct
 
 
 def _rota_cells(e: dict) -> list[str]:
@@ -221,50 +245,73 @@ def _rota_cells(e: dict) -> list[str]:
     return [f"{e['rota_scheduled_hours']:.2f}", f"{e['rota_difference']:+.2f}", str(e["rota_late_count"]), str(e["rota_absent_count"])]
 
 
+_ATTENDANCE_HEADERS = ("Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)",
+                       "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout", "Session Hours",
+                       "Manual Hours", "Forgotten Logouts")
+_ROTA_HEADERS = ("Rota Scheduled (h)", "Rota Diff (h)", "Rota Late (days)", "Rota Absent (days)")
+
+
+def _attendance_headers(with_rota: bool) -> list[str]:
+    """The export's columns: the figures every reader sees, plus the rota columns that are owner only."""
+    return list(_ATTENDANCE_HEADERS) + (list(_ROTA_HEADERS) if with_rota else [])
+
+
+def _attendance_row(e: dict, req: ExportRequest, with_rota: bool) -> list:
+    """One employee as a row: name and schedule in the export's language, every figure as text, "-" where a figure
+    does not apply to him."""
+    row = [
+        (e["name_ar"] or e["name_en"]) if req.ar else e["name_en"],
+        (ar_shift_schedule(e["schedule"]) if req.ar else e["schedule"]) if e["schedule_known"] else req.pick("not set", "غير محدد"),
+        ar_weekdays(e["weekly_off"]) if req.ar else e["weekly_off"],
+        str(e["days_worked"]),
+        f"{e['hours']:.2f}",
+        str(e["late_minutes"]),
+        str(e["early_leave_minutes"]),
+        str(e["overtime_minutes"]),
+        str(e["leave_count"]),
+        str(e["absent_count"]) if e["schedule_known"] else "-",
+        ",".join(e["unclosed_days"]) if e["unclosed_days"] else "-",
+        f"{e['session_hours']:.2f}",
+        f"{e['manual_hours']:.2f}",
+        str(e["needs_review_count"]),
+    ]
+    return row + (_rota_cells(e) if with_rota else [])
+
+
+def _attendance_totals(emps: list, req: ExportRequest, with_rota: bool) -> list:
+    """The closing row: every figure summed over the employees, labelled in the export's language. The day off and
+    the missing-checkout list have no total, so they stay empty."""
+    row = [
+        req.total_label(), "", "",
+        str(sum(e["days_worked"] for e in emps)),
+        f"{sum(e['hours'] for e in emps):.2f}",
+        str(sum(e["late_minutes"] for e in emps)),
+        str(sum(e["early_leave_minutes"] for e in emps)),
+        str(sum(e["overtime_minutes"] for e in emps)),
+        str(sum(e["leave_count"] for e in emps)),
+        str(sum(e["absent_count"] for e in emps)),
+        "",
+        f"{sum(e['session_hours'] for e in emps):.2f}",
+        f"{sum(e['manual_hours'] for e in emps):.2f}",
+        str(sum(e["needs_review_count"] for e in emps)),
+    ]
+    if with_rota:
+        row += [f"{sum(e['rota_scheduled_hours'] or 0 for e in emps):.2f}",
+                f"{sum(e['rota_difference'] or 0 for e in emps):+.2f}",
+                str(sum(e['rota_late_count'] or 0 for e in emps)),
+                str(sum(e['rota_absent_count'] or 0 for e in emps))]
+    return row
+
+
 def _attendance_sheet(req: ExportRequest) -> Sheet:
     from app.modules.hr.attendance_report_service import build_report
     rep = build_report(req.db, req.user, req.month, req.branch_id, grace=10)
     emps = rep["employees"]
     with_rota = bool(emps) and "rota_difference" in emps[0]  # owner only
-    headers = ["Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)", "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout", "Session Hours", "Manual Hours", "Forgotten Logouts"]
-    if with_rota:
-        headers += ["Rota Scheduled (h)", "Rota Diff (h)", "Rota Late (days)", "Rota Absent (days)"]
-    rows = [
-        [
-            (e["name_ar"] or e["name_en"]) if req.ar else e["name_en"],
-            (ar_shift_schedule(e["schedule"]) if req.ar else e["schedule"]) if e["schedule_known"] else req.pick("not set", "غير محدد"),
-            ar_weekdays(e["weekly_off"]) if req.ar else e["weekly_off"],
-            str(e["days_worked"]),
-            f"{e['hours']:.2f}",
-            str(e["late_minutes"]),
-            str(e["early_leave_minutes"]),
-            str(e["overtime_minutes"]),
-            str(e["leave_count"]),
-            str(e["absent_count"]) if e["schedule_known"] else "-",
-            ",".join(e["unclosed_days"]) if e["unclosed_days"] else "-",
-            f"{e['session_hours']:.2f}",
-            f"{e['manual_hours']:.2f}",
-            str(e["needs_review_count"]),
-        ] + (_rota_cells(e) if with_rota else [])
-        for e in emps
-    ]
+    rows = [_attendance_row(e, req, with_rota) for e in emps]
     if emps:
-        rows.append([
-            req.total_label(), "", "",
-            str(sum(e["days_worked"] for e in emps)),
-            f"{sum(e['hours'] for e in emps):.2f}",
-            str(sum(e["late_minutes"] for e in emps)),
-            str(sum(e["early_leave_minutes"] for e in emps)),
-            str(sum(e["overtime_minutes"] for e in emps)),
-            str(sum(e["leave_count"] for e in emps)),
-            str(sum(e["absent_count"] for e in emps)),
-            "",
-            f"{sum(e['session_hours'] for e in emps):.2f}",
-            f"{sum(e['manual_hours'] for e in emps):.2f}",
-            str(sum(e["needs_review_count"] for e in emps)),
-        ] + ([f"{sum(e['rota_scheduled_hours'] or 0 for e in emps):.2f}", f"{sum(e['rota_difference'] or 0 for e in emps):+.2f}",
-              str(sum(e['rota_late_count'] or 0 for e in emps)), str(sum(e['rota_absent_count'] or 0 for e in emps))] if with_rota else []))
-    return Sheet(headers, rows, text_cols=[1, 2, 10], period=rep["month"])
+        rows.append(_attendance_totals(emps, req, with_rota))
+    return Sheet(_attendance_headers(with_rota), rows, text_cols=[1, 2, 10], period=rep["month"])
 
 
 def _notifications_sheet(req: ExportRequest) -> Sheet:
@@ -299,7 +346,8 @@ def _daily_profit_sheet(req: ExportRequest) -> Sheet:
     # Same ledger rows as the analytics daily series and the finance page (accounting.sale_effects): a refund
     # counts negative on the day it was made and takes its tax and cost back; the sale keeps its sale day.
     per_day: dict[date, dict] = {
-        start + timedelta(days=i): {"sales": Decimal("0"), "profit": Decimal("0"), "n": 0} for i in range((end - start).days + 1)
+        start + timedelta(days=i): {"sales": Decimal("0"), "revenue": Decimal("0"), "profit": Decimal("0"), "n": 0}
+        for i in range((end - start).days + 1)
     }
     by_day: dict[date, list] = {}
     for r in sale_effects(req.db, lo, hi, req.branch_id or None, by_day=True):
@@ -308,13 +356,16 @@ def _daily_profit_sheet(req: ExportRequest) -> Sheet:
         t = acct_totals(day_rows)
         if d in per_day:
             per_day[d]["sales"] = t["sales_total"] - t["refund_total"]
+            per_day[d]["revenue"] = t["revenue"]   # the margin's base, net of VAT, like every other screen (#2196)
             per_day[d]["profit"] = t["revenue"] - t["cogs"]
             per_day[d]["n"] = t["invoices"] - sum(r["count"] for r in day_rows if r["sign"] < 0 and r.get("whole"))
-    rows = [[d.isoformat(), str(v["n"]), _money(v["sales"]), _money(v["profit"]), f"{_pct(v['profit'], v['sales'])}"]
+    rows = [[d.isoformat(), str(v["n"]), _money(v["sales"]), _money(v["profit"]), f"{_margin(v['profit'], v['revenue'])}"]
             for d, v in per_day.items()]
     tot_s = _sum(v["sales"] for v in per_day.values())
     tot_p = _sum(v["profit"] for v in per_day.values())
-    rows.append([req.total_label(), str(sum(v["n"] for v in per_day.values())), _money(tot_s), _money(tot_p), f"{_pct(tot_p, tot_s)}"])
+    tot_r = _sum(v["revenue"] for v in per_day.values())
+    rows.append([req.total_label(), str(sum(v["n"] for v in per_day.values())), _money(tot_s), _money(tot_p),
+                 f"{_margin(tot_p, tot_r)}"])
     return Sheet(["Date", "Invoices", "Sales (EGP)", "Profit (EGP)", "Margin %"], rows, money_cols=[2, 3], text_cols=[0],
                  period=req.range_title(start, end))
 
@@ -518,6 +569,20 @@ def _inventory_sheet(req: ExportRequest) -> Sheet:
         ]
 
     rows = [row(b) for b in query.all() if b.quantity > 0 or (b.loose_units or 0) > 0]
+    # Stock on a transfer that is still on the road is in no batch row, so the report read low by its value while
+    # 1200 carried it (#2516). Each line gets a row of its own, marked in the batch column, so the report's total
+    # ties to the ledger mid-transfer instead of quietly losing the goods until someone at the other branch
+    # confirms receipt.
+    for item in in_transit_lines(req.db, req.branch_id):
+        t, ln = item["transfer"], item["line"]
+        rows.append([
+            req.name(t.medicine),
+            f"{req.name(t.from_branch)} → {req.name(t.to_branch)}",
+            f"{ln.batch_number} ({req.pick('in transit', 'في الطريق')})",
+            ln.expiry_date.isoformat() if ln.expiry_date else "",
+            str(int(item["boxes"])),
+            "", f"{D(ln.purchase_price or 0):.2f}", _money(item["cost_value"]),
+        ])
     if not can_see_profit(req.user):
         return Sheet(headers[:6], [r[:6] for r in rows], text_cols=[2, 3])
     return Sheet(headers, rows, money_cols=[6, 7], text_cols=[2, 3])
@@ -680,20 +745,21 @@ def _purchases_sheet(req: ExportRequest) -> Sheet:
             req.name(p.supplier),
             req.name(p.branch),
             req.value(p.status),
-            f"{p.total_amount:.2f}",
+            f"{D(p.total_amount) + D(p.tax_amount or 0):.2f}",
             f"{p.paid_amount:.2f}",
             _money(_po_remaining(p)),
         ]
         for p in query.limit(SALES_EXPORT_CAP).all()
     ]
-    count, total, paid = query.order_by(None).with_entities(
+    count, total, tax_total, paid = query.order_by(None).with_entities(
         func.count(PurchaseOrder.id), func.coalesce(func.sum(PurchaseOrder.total_amount), 0.0),
+        func.coalesce(func.sum(func.coalesce(PurchaseOrder.tax_amount, 0)), 0.0),
         func.coalesce(func.sum(PurchaseOrder.paid_amount), 0.0)).one()
     if count:
         owing = query.order_by(None).filter(PurchaseOrder.status.in_(["received", "partial"])).all()
         remaining = _sum(_po_remaining(p) for p in owing)
         rows.append([req.total_label(), f"{count} " + req.pick("orders", "أمر"), "", "", "",
-                     _money(total), _money(paid), _money(remaining)])
+                     _money(D(total) + D(tax_total)), _money(paid), _money(remaining)])
         if count > SALES_EXPORT_CAP:
             rows.append([req.limited_note(count, "orders", "أمر")] + [""] * 7)
     headers = ["PO Number", "Order Date", "Supplier", "Branch", "Status", "Total (EGP)", "Paid (EGP)", "Remaining (EGP)"]
@@ -750,26 +816,97 @@ def build_sheet(report_type: str, req: ExportRequest) -> Sheet:
     return SHEET_BUILDERS[report_type](req)
 
 
+_ISO_DAY = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+_ISO_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?")
+# a figure cell: digits with the separators a figure uses, or a clock time or a shift range (09:00 - 17:00).
+# A cell holding a letter (a name, a code, a note) is never a figure and is left as stored.
+_PAPER_FIGURE = re.compile(r"^[+-]?[0-9\u0660-\u0669][0-9\u0660-\u0669.,\u066c\u066b]*\s*%?$"
+                           r"|^[0-9\u0660-\u0669][0-9\u0660-\u0669:.\-\u2013/() ]*$")
+# a clock time, wherever it sits: 09:00, 17:30:00. A bare run of digits is not this, so a barcode, a phone number
+# and a batch number are codes and print as stored.
+_CLOCK = re.compile(r"(?<![0-9])[0-9\u0660-\u0669]{1,2}:[0-9\u0660-\u0669]{2}(:[0-9\u0660-\u0669]{2})?(?![0-9])")
+_ISO_MONTH = re.compile(r"\b(\d{4})-(\d{2})\b")
+
+
+def period_text(period: str, ar: bool) -> str:
+    """A period a person reads: ٠١/١١/٢٠٢٦ إلى ٣٠/١١/٢٠٢٦, and ١٢/٢٠٢٦ for a month - never an ISO range in Arabic."""
+    if not period:
+        return period
+    lang = "ar" if ar else "en"
+    text = _ISO_DAY.sub(lambda m: document_date(date(int(m.group(1)), int(m.group(2)), int(m.group(3))), lang), period)
+    return _ISO_MONTH.sub(lambda m: document_month(f"{m.group(1)}-{m.group(2)}", lang), text)
+
+
+def _paper_money(value, ar: bool) -> str:
+    """A money cell as paper prints it. A cell the formatter cannot read (a dash, a note) is left exactly as it is."""
+    text = str(value).strip()
+    if not text:
+        return text
+    try:
+        body = document_money(text.replace(",", ""), "ar" if ar else "en")
+    except (InvalidOperation, ValueError):
+        return str(value)
+    return f"+{body}" if text.startswith("+") else body
+
+
+def _paper_figure(text: str) -> str:
+    """A figure as paper prints it: Arabic-Indic digits, and U+066B where the cell holds a decimal number. A clock
+    time keeps its colon."""
+    return document_digits(text, "ar").replace(".", "\u066b")
+
+
+def paper_rows(sheet: Sheet, ar: bool) -> list[list]:
+    """The rows as paper prints them: money in the money columns, a percentage and a date column in the reader's form.
+    The xlsx keeps the rows as built, because it turns the money columns into real numbers."""
+    if not ar:
+        return sheet.rows
+    pct_cols = {i for i, h in enumerate(sheet.headers) if "%" in h}
+    text_cols = set(sheet.text_cols)
+    out = []
+    for row in sheet.rows:
+        cells = list(row)
+        for c, cell in enumerate(cells):
+            if c in sheet.money_cols:
+                cells[c] = _paper_money(cell, ar)
+            elif c in pct_cols:
+                cells[c] = document_digits(str(cell), "ar").replace(".", "\u066b")
+            elif isinstance(cell, str) and _ISO_STAMP.fullmatch(cell.strip()):
+                cells[c] = document_datetime(datetime.fromisoformat(cell.strip().replace("T", " ")), "ar")
+            elif isinstance(cell, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", cell.strip()):
+                cells[c] = document_date(cell.strip(), "ar")
+            elif isinstance(cell, str) and _CLOCK.search(cell):
+                # a clock time is a formatted value like a date, so every time inside the cell prints in the paper's
+                # digits - including a shift schedule that reads "يوم كامل (09:00 - 18:00)" - while the words, the
+                # codes and anything that is not a time are left exactly as stored
+                cells[c] = _CLOCK.sub(lambda m: document_digits(m.group(0), "ar"), cell)
+            elif c not in text_cols and isinstance(cell, str) and _PAPER_FIGURE.fullmatch(cell.strip()):
+                # hours, minutes and counts are figures too: ١٫٣٥ and ٠٨:٣٠, never a Latin 1.35 beside Arabic labels
+                cells[c] = _paper_figure(cell.strip())
+        out.append(cells)
+    return out
+
+
 def finish_sheet(sheet: Sheet, report_type: str, ar: bool) -> tuple[str, str, Sheet]:
     """Title, subtitle and the sheet with Arabic headers and the "no records" row applied."""
     headers, rows = sheet.headers, sheet.rows
     if not rows:
         rows = [[_AR_VALUES["No records found"] if ar else "No records found"] + [""] * (len(headers) - 1)]
-    stamp = clock.now().strftime("%Y-%m-%d %H:%M")
+    stamp = document_datetime(clock.now(), "ar" if ar else "en")
+    period = period_text(sheet.period, ar)
     is_attendance = report_type == "attendance"
     if ar:
         headers = [_AR_HEADERS.get(h, h) for h in headers]
-        title = f"فارما كور: {_AR_TITLES[report_type]}" + (f" {sheet.period}" if sheet.period and is_attendance else "")
+        title = f"فارما كور: {_AR_TITLES[report_type]}" + (f" {period}" if period and is_attendance else "")
         subtitle = f"تاريخ الإصدار: {stamp}"
-        if sheet.period and not is_attendance:
-            subtitle += f" | الفترة: {sheet.period}"
+        if period and not is_attendance:
+            subtitle += f" | الفترة: {period}"
     else:
         title = f"PharmaCore Report — {report_type.replace('_', ' ').title()}"
-        if sheet.period and is_attendance:
-            title = f"PharmaCore Attendance — {sheet.period}"
+        if period and is_attendance:
+            title = f"PharmaCore Attendance — {period}"
         subtitle = f"Generated on {stamp}"
-        if sheet.period and not is_attendance:
-            subtitle += f" | Period: {sheet.period}"
+        if period and not is_attendance:
+            subtitle += f" | Period: {period}"
     return title, subtitle, Sheet(headers, rows, sheet.money_cols, sheet.text_cols, sheet.period)
 
 

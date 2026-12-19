@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 import { login, navItem } from './helpers';
 
 test('login as admin shows the full menu', async ({ page }) => {
@@ -48,7 +48,9 @@ test('admin can open and close a shift', async ({ page }) => {
   await reasonInput.fill('e2e smoke close');
   await page.getByRole('button', { name: 'Close shift' }).click();
 
-  await expect(page.getByText('Shift closed')).toBeVisible({ timeout: 15_000 });
+  // the banner is the element that carries it, and it outlives a toast: a text locator here matched the toast and
+  // the banner at once whenever the close ended sessions, which is a strict-mode violation rather than a slow page
+  await expect(page.getByTestId('close-summary')).toContainText(/Shift closed/, { timeout: 15_000 });
   // the slip carries the reason that was written, so the reason reached the server and came back
   await expect(page.getByTestId('closing-slip')).toContainText('e2e smoke close');
   await expect(page.getByText('No shift is open')).toBeVisible();

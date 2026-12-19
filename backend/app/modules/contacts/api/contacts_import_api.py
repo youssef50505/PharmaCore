@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.guards import export_guard_dependency
+from app.core.permissions import is_owner
 from app.core.security import get_current_user, require_roles
 from app.models import User
 from app.modules.contacts import import_service as service
@@ -16,7 +17,8 @@ router = APIRouter(prefix="/api/contacts", tags=["contacts-import"])
 
 _CONTACTS_ROLES = ["admin", "pharmacist"]
 TEMPLATE_HEADERS = {
-    "customers": ["name_en", "name_ar", "phone", "email", "address", "allergies", "chronic_conditions", "notes"],
+    "customers": ["name_en", "name_ar", "phone", "email", "address", "allergies", "chronic_conditions", "notes",
+                  "credit_limit"],
     "suppliers": ["name_en", "name_ar", "contact_person", "phone", "email", "address", "tax_id", "payment_terms", "notes"],
 }
 
@@ -58,7 +60,7 @@ def preview_import(
 ):
     data = _read_upload(file)
     try:
-        return service.analyze(db, data, file.filename or "", _kind(kind))
+        return service.analyze(db, data, file.filename or "", _kind(kind), may_set_credit_limit=is_owner(current_user))
     except FileProblem as e:
         raise _file_error(e)
 

@@ -76,6 +76,9 @@ export interface MedicineItem {
   /** official public price from the price list; null until a list was loaded */
   official_price?: number | null;
   margin_percent: number;
+  /** "shop" carries the shop's VAT rate; any other treatment (an exempt medicine) carries none of it (#2163) */
+  tax_treatment?: string;
+  tax_reason_code?: string;
   min_stock: number;
   storage_requirements: string;
   image_url: string;
@@ -98,9 +101,23 @@ export interface MedicineItem {
 export interface SaleRecord {
   id: number;
   invoice_number: string;
+  /** the customer's account before and after this invoice; the checkout answer carries both (#1473) */
+  customer_debt_before?: number | null;
+  customer_debt_balance?: number | null;
   branch_id: number;
   branch_name_en: string;
   branch_name_ar: string;
+  /** the shop identity frozen on this sale when it was issued, so a reprint prints the company the customer was
+   *  handed and not the settings of the day (#2429, #2245) */
+  shop?: {
+    pharmacy_name_en?: string;
+    pharmacy_name_ar?: string;
+    phone?: string;
+    tax_number?: string;
+    /** false on a sale written before the identity was frozen: the numbers above are today's settings, not the
+     *  ones the paper was issued under */
+    frozen?: boolean;
+  } | null;
   customer_id: number | null;
   customer_name_en: string;
   customer_name_ar: string;
@@ -110,6 +127,9 @@ export interface SaleRecord {
   subtotal: number;
   discount_amount: number;
   tax_amount: number;
+  /** the shop rate this sale was taxed at; printed beside the tax line, and only when the sale carries it, so a
+   * reprint never shows today's setting instead of the rate the customer was charged (#2269, #2245) */
+  tax_rate?: number;
   total_amount: number;
   total_cost: number;
   profit: number;
@@ -121,6 +141,10 @@ export interface SaleRecord {
   /** insurance split of the invoice; null when the sale was not insured */
   insurance?: { company_name_en: string; company_name_ar: string; member_no: string; coverage_pct: number; company_share: number; customer_share: number; outstanding: number } | null;
   status: string;
+  /** what came back on this invoice: the money the returns posted (the sum of `sale_returns.refund_amount`) and
+   *  whether every line came back, so the history row can say "partially refunded 68.00" instead of "completed"
+   *  (#2393). Absent on payloads that do not carry it, such as the checkout answer. */
+  refund?: { state: 'none' | 'partial' | 'full'; count: number; amount: number } | null;
   loyalty_points_earned: number;
   loyalty_points_redeemed: number;
   notes: string;
@@ -143,6 +167,12 @@ export interface SaleRecord {
     batch_number: string;
     quantity: number;
     unit?: string;
+    /** the unit the cashier rang (box / strip / tablet); absent on lines sold before it was recorded */
+    sold_unit?: string | null;
+    /** how many of that unit, so a strip line reads 1 rather than its 12 tablets */
+    sold_quantity?: number | null;
+    /** the price of one of that unit, so the printed row multiplies out to its own total */
+    sold_unit_price?: number | null;
     unit_price: number;
     unit_cost: number;
     discount_amount: number;

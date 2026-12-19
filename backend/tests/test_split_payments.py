@@ -57,11 +57,12 @@ class SplitPaymentTests(unittest.TestCase):
         return r.json()
 
     def test_split_sale_records_every_leg_and_echoes_them(self):
-        sale = self.split_sale([("cash", 60), ("card", 200)])
+        # the card leg sits under the bill: a card cannot be paid above it (#1486). 100 is still the largest leg.
+        sale = self.split_sale([("cash", 60), ("card", 100)])
         self.assertEqual(sale["payment_method"], "card")  # largest leg keeps the legacy field meaningful
-        self.assertEqual(sale["payments"], [{"method": "cash", "amount": 60.0}, {"method": "card", "amount": 200.0}])
-        self.assertAlmostEqual(sale["amount_paid"], 260.0, places=2)
-        self.assertAlmostEqual(sale["change_amount"], max(0.0, 260.0 - sale["total_amount"]), places=2)
+        self.assertEqual(sale["payments"], [{"method": "cash", "amount": 60.0}, {"method": "card", "amount": 100.0}])
+        self.assertAlmostEqual(sale["amount_paid"], 160.0, places=2)
+        self.assertAlmostEqual(sale["change_amount"], max(0.0, 160.0 - sale["total_amount"]), places=2)
         with SessionLocal() as db:
             rows = db.get(Sale, sale["id"]).payments
             self.assertEqual(len(rows), 2)
@@ -128,18 +129,32 @@ class SplitPaymentTests(unittest.TestCase):
         self.assertEqual(r.status_code, 400, r.text)
         self.assertEqual(r.json()["code"], "payment_method_invalid")
 
+    def test_the_wallet_fee_is_on_the_wallet_leg_not_on_the_whole_bill(self):
+        """The fee is 1% of what the wallet rail settles, never 1% of the invoice.
+
+        A 100.00 wallet leg behind a 50.00 cash leg settles 86.00 of a 136.00 bill and pays 0.86. Charging the whole
+        bill puts the fee on the cash the customer handed over at the counter, which no wallet provider ever saw."""
+        sale = self.split_sale([("cash", 50), ("wallet", 100)])
+        # the wallet rail settles the 86.00 the 50.00 cash leg left of the 136.00 bill: 1% is 0.86, not 1.36
+        self.assertAlmostEqual(sale["wallet_fee"], 0.86, places=2)
+
     def test_wallet_leg_adds_the_fee(self):
-        sale = self.split_sale([("cash", 50), ("wallet", 200)])
+        sale = self.split_sale([("cash", 50), ("wallet", 100)])  # a wallet leg cannot exceed the bill (#1486)
         self.assertGreater(sale["wallet_fee"], 0)
 
     def test_single_tender_sale_also_writes_one_payment_row(self):
+        # a card tender is the bill exactly: only cash can overpay and take change (#1486)
+        probe = self.c.post("/api/sales", headers=type(self).h, json={"branch_id": 1, "payment_method": "cash",
+                                                                     "items": [{"medicine_id": type(self).med_id, "quantity": 1}],
+                                                                     "amount_paid": 1000})
+        total = probe.json()["total_amount"]
         r = self.c.post("/api/sales", headers=type(self).h, json={"branch_id": 1, "payment_method": "card",
                                                                   "items": [{"medicine_id": type(self).med_id, "quantity": 1}],
-                                                                  "amount_paid": 1000})
+                                                                  "amount_paid": total})
         self.assertEqual(r.status_code, 200, r.text)
         sale = r.json()
-        self.assertEqual(sale["payments"], [{"method": "card", "amount": 1000.0}])
-        self.assertAlmostEqual(sale["change_amount"], 1000.0 - sale["total_amount"], places=2)
+        self.assertEqual(sale["payments"], [{"method": "card", "amount": total}])
+        self.assertAlmostEqual(sale["change_amount"], 0.0, places=2)
 
 
 if __name__ == "__main__":

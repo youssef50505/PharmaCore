@@ -15,7 +15,7 @@ sys.path.insert(0, str(BACKEND))
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from alembic.script import ScriptDirectory  # noqa: E402
-from sqlalchemy import create_engine, inspect, text  # noqa: E402
+from sqlalchemy import Column, ForeignKey, MetaData, Table, create_engine, inspect, text  # noqa: E402
 
 from app.core.database import Base, engine  # noqa: E402
 from app import models  # noqa: E402,F401
@@ -137,5 +137,46 @@ class Migration0005Tests(unittest.TestCase):
             with own.connect() as conn:
                 ok = conn.execute(text("INSERT INTO expenses (branch_id, category, description, amount) VALUES (1, 'x', 'ok', 5)")).rowcount
             self.assertEqual(ok, 1)
+        finally:
+            own.dispose()
+
+
+class Migration0082ReturnRequestSaleTests(unittest.TestCase):
+    """The desktop app upgrades the database the shop already runs, and that database was built by `create_all`, whose
+    foreign keys carry no name. SQLite rebuilds a whole table to add a column, and it refuses the rebuild while any
+    constraint in it is unnamed ("Constraint must have a name"), which stopped the upgrade drill at 0082. The column is
+    added with a named constraint so the rebuild can go through."""
+
+    def test_upgrades_a_shop_database_whose_foreign_keys_have_no_name(self):
+        own = create_engine(f"sqlite:///{(TMP / 'shop_db.db').as_posix()}")
+        try:
+            c = cfg()
+            with own.begin() as conn:
+                c.attributes["connection"] = conn
+                command.upgrade(c, "0081_customer_write_offs")
+            # Rebuild the table the way an older release's create_all left it: no sale_id, foreign keys unnamed.
+            md = MetaData()
+            md.reflect(bind=own)
+            old = md.tables["return_approval_requests"]
+            columns = []
+            for col in old.columns:
+                if col.name == "sale_id":
+                    continue
+                fk = list(col.foreign_keys)
+                target = ForeignKey(fk[0].target_fullname, ondelete=fk[0].ondelete) if fk else None
+                columns.append(Column(col.name, col.type, target, primary_key=col.primary_key, nullable=col.nullable))
+            md.remove(old)
+            rebuilt = Table("return_approval_requests", md, *columns)
+            with own.begin() as conn:
+                conn.execute(text("DROP TABLE return_approval_requests"))
+            rebuilt.create(bind=own)
+            self.assertTrue(rebuilt.foreign_keys, "the table must keep its foreign keys for this to test anything")
+            self.assertEqual({fk.name for fk in rebuilt.foreign_keys}, {None})
+            with own.begin() as conn:
+                c.attributes["connection"] = conn
+                command.upgrade(c, "head")
+            self.assertIn("sale_id", {col["name"] for col in inspect(own).get_columns("return_approval_requests")})
+            with own.connect() as conn:
+                self.assertEqual(conn.execute(text("SELECT version_num FROM alembic_version")).scalar(), ScriptDirectory.from_config(cfg()).get_current_head())
         finally:
             own.dispose()

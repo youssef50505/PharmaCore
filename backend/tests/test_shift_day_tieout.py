@@ -59,7 +59,9 @@ class ShiftDayTieOutTests(unittest.TestCase):
             db.commit()
             cls.med_id = med.id
             from app.models import Supplier
-            cls.supplier_id = db.query(Supplier.id).first()[0]
+            # a supplier that actually owes something: the seeded balances are derived from the demo's orders now, so
+            # the first row is not guaranteed to carry a payable (#2082)
+            cls.supplier_id = db.query(Supplier.id).filter(Supplier.balance_due > 0).first()[0]
         finally:
             db.close()
         cls.c = TestClient(app)
@@ -70,6 +72,10 @@ class ShiftDayTieOutTests(unittest.TestCase):
             cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
         assert cls.c.put("/api/settings", headers=cls.h["admin"],
                          json={"settings": {"cash_out_approval_threshold": "10000"}}).status_code == 200
+        # Deliberate: the drawer tie-out is not about VAT, so the rate is pinned to zero here instead of
+        # inherited from the seed.
+        assert cls.c.put("/api/settings", headers=cls.h["admin"],
+                         json={"settings": {"tax_rate": "0"}}).status_code == 200
 
     @classmethod
     def tearDownClass(cls):

@@ -88,6 +88,28 @@ class DailyClosingExportAddsUpTests(unittest.TestCase):
         self.assertAlmostEqual(sum(_amount(r[1]) for r in shift_lines), _amount(variance_line[1]), places=2,
                                msg=f"the shift lines must add up to the Variance line: {shift_lines} vs {variance_line}")
 
+        # paper is Arabic-Indic, data is data (#1627): the PDF rows and the xlsx rows carry the same figures in the two
+        # forms, and the Arabic labels are identical in both, so only the shape of the number changes
+        paper = closing_export_rows(d, True, paper=True)
+        sheet_ar = closing_export_rows(d, True, paper=False)
+        self.assertEqual(len(paper), len(sheet_ar))
+
+        def latin(text: str) -> str:
+            """The paper's figures read back as the spreadsheet's, so the two rows can be compared word for word."""
+            return text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")).replace("\u066b", ".").replace("\u066c", ",")
+
+        checked = 0
+        for p_row, s_row in zip(paper, sheet_ar):
+            # a shift line carries its expected/counted figures inside the label, so only the shape of the number
+            # differs between the two exports: the Arabic words are the same
+            self.assertEqual(latin(p_row[0]), s_row[0], "the labels are the same Arabic in both exports")
+            if s_row[1]:
+                self.assertRegex(s_row[1], r"^-?\d+(\.\d+)?$", "the xlsx keeps numeric cells with the Latin point")
+                self.assertFalse(any(ch in p_row[1] for ch in "0123456789"), "paper carries no Latin digit")
+                self.assertIn("٫", p_row[1]) if "." in s_row[1] else None
+                checked += 1
+        self.assertGreater(checked, 3, "the day sheet has amounts to check")
+
         # the reopened drawer's -10.00 is stated, but as counted-not-settled, not as a settled difference
         second_line = next(r for r in sheet if r[0].startswith(f"Shift #{second} "))
         self.assertIn("counted 90.00", second_line[0])

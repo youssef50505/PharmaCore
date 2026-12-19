@@ -79,7 +79,8 @@ class KpiLedgerTie(unittest.TestCase):
         self.post("/api/shifts/open", {"branch_id": 1, "opening_cash": 100})
         before = self.figures()
         cash = self.post("/api/sales", {"branch_id": 1, "payment_method": "cash", "amount_paid": 1000, "items": [{"medicine_id": self.med, "quantity": 3}]})
-        self.post("/api/sales", {"branch_id": 1, "payment_method": "card", "amount_paid": 1000, "items": [{"medicine_id": self.med, "quantity": 2}]})
+        # the card leg pays its bill exactly: a card payment cannot be above the bill (#1486), and this sale is 60.00
+        self.post("/api/sales", {"branch_id": 1, "payment_method": "card", "amount_paid": 60, "items": [{"medicine_id": self.med, "quantity": 2}]})
         self.post(f"/api/sales/{cash['id']}/returns", {"items": [{"sale_item_id": cash["items"][0]["id"], "quantity": 1}], "refund_method": "cash"})
         after = self.figures()
         delta = {k: round(after[k] - before[k], 2) for k in after}

@@ -33,14 +33,13 @@ PUBLIC = {
     ("GET", "/api/setup/backups"),
     ("POST", "/api/setup/restore-upload"),
     ("POST", "/api/setup/restore/{filename}"),
-    # support-drop receiver: 404 unless the inbox env var is set; enabled, it only stores a bundle
-    ("POST", "/api/diagnostics/inbox"),
     # page crash report: 204 and nothing at all unless error reporting is on (PHARMACORE_SENTRY_DSN); it stores
     # nothing, is size-capped and rate-limited. Open because the page can crash on the login screen.
     ("POST", "/api/monitoring/client-event"),
 }
-# open on purpose, but only for reading, never for changing data
-PUBLIC_PREFIXES_GET = ("/api/medicines/{medicine_id}/image",)
+# no GET path is open on purpose any more: the medicine box photo used to be, and it let an
+# anonymous walk of /api/medicines/1..N/image count the catalogue. It needs a session now.
+PUBLIC_PREFIXES_GET: tuple[str, ...] = ()
 METHODS = ("get", "post", "put", "patch", "delete")
 
 

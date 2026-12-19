@@ -10,6 +10,12 @@ from sqlalchemy.orm import Session
 
 from app.core import clock
 from app.models import Attendance, AuditLog, SystemSetting, User, WorkSession
+from app.modules.auth.session_reads import (  # noqa: F401  (moved out; these names stay importable here)
+    _segments,
+    sync_attendance,
+    sessions_minutes,
+    session_row
+)
 
 DEFAULTS = {
     "shared_device_mode": "false",
@@ -19,22 +25,18 @@ DEFAULTS = {
 }
 END_REASONS = {"logout", "switch", "lock", "idle_timeout", "forgotten", "forced", "shift_close"}
 
-
 def _setting(db: Session, key: str) -> str:
     row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
     return row.value if row and row.value not in (None, "") else DEFAULTS[key]
 
-
 def shared_mode_on(db: Session) -> bool:
     return _setting(db, "shared_device_mode").strip().lower() in ("1", "true", "yes", "on")
-
 
 def _int(db: Session, key: str) -> int:
     try:
         return max(int(float(_setting(db, key))), 0)
     except ValueError:
         return int(DEFAULTS[key])
-
 
 def session_settings(db: Session) -> dict:
     return {
@@ -43,7 +45,6 @@ def session_settings(db: Session) -> dict:
         "idle_grace_minutes": _int(db, "session_idle_grace_minutes"),
         "max_hours": _int(db, "session_max_hours"),
     }
-
 
 def _audit(db: Session, action: str, s: WorkSession, user: Optional[User], details: str, severity: str = "info", request=None) -> None:
     ip = request.client.host if request is not None and getattr(request, "client", None) else "127.0.0.1"
@@ -54,13 +55,11 @@ def _audit(db: Session, action: str, s: WorkSession, user: Optional[User], detai
         details=f"{details} (session {s.id}, device {s.device_id})", severity=severity, ip_address=ip,
     ))
 
-
 def get_active_session(db: Session, user_id: int, device_id: Optional[str] = None) -> Optional[WorkSession]:
     q = db.query(WorkSession).filter(WorkSession.user_id == user_id, WorkSession.status == "open")
     if device_id:
         q = q.filter(WorkSession.device_id == device_id)
     return q.order_by(WorkSession.id.desc()).first()
-
 
 def close_leftover(db: Session, s: WorkSession, now: datetime, actor: Optional[User] = None, request=None,
                    reason: str = "logout") -> WorkSession:
@@ -79,7 +78,6 @@ def close_leftover(db: Session, s: WorkSession, now: datetime, actor: Optional[U
     counted_end = min(now, s.last_activity_at + grace) if stale else now
     return close_session(db, s, "forgotten" if stale else reason, at=now,
                          counted_end=counted_end, actor=actor, request=request, needs_review=stale)
-
 
 def open_session(db: Session, user: User, device_id: str = "default", reason: str = "login", request=None, now: Optional[datetime] = None) -> WorkSession:
     """Open a session for the user. Closes the same user's earlier open sessions first — on every device,
@@ -103,7 +101,6 @@ def open_session(db: Session, user: User, device_id: str = "default", reason: st
     _audit(db, action, s, user, f"{user.username} started working ({reason})", request=request)
     sync_attendance(db, s, now)
     return s
-
 
 def close_session(db: Session, s: WorkSession, reason: str, at: Optional[datetime] = None, counted_end: Optional[datetime] = None,
                   actor: Optional[User] = None, request=None, needs_review: bool = False) -> WorkSession:
@@ -129,7 +126,6 @@ def close_session(db: Session, s: WorkSession, reason: str, at: Optional[datetim
     sync_attendance(db, s, now)
     return s
 
-
 def login_session(db: Session, user: User, device_id: str = "default", request=None, now: Optional[datetime] = None) -> WorkSession:
     """Session for a fresh password login. Stale sessions are swept first. If the person is already on this
     device (still active) the same session continues, so hours stay one block. Open sessions of the same person on
@@ -144,7 +140,6 @@ def login_session(db: Session, user: User, device_id: str = "default", request=N
         return cur
     return open_session(db, user, device_id, "login", request=request, now=now)
 
-
 def switch_session(db: Session, from_user: Optional[User], to_user: User, device_id: str = "default", request=None, now: Optional[datetime] = None) -> WorkSession:
     """Close the current person's session and open the next one. One transaction (caller commits)."""
     now = now or clock.now()
@@ -156,7 +151,6 @@ def switch_session(db: Session, from_user: Optional[User], to_user: User, device
             close_session(db, lk, "switch", at=now, actor=from_user, request=request)  # locked: already stopped counting, just finish it
     return open_session(db, to_user, device_id, "switch", request=request, now=now)
 
-
 def touch(db: Session, s: WorkSession, now: Optional[datetime] = None) -> None:
     if s.status == "open":
         now = now or clock.now()
@@ -167,7 +161,6 @@ def touch(db: Session, s: WorkSession, now: Optional[datetime] = None) -> None:
         mirrored_day = db.query(func.max(Attendance.work_date)).filter(Attendance.session_id == s.id).scalar()
         if mirrored_day is not None and mirrored_day < now.date():
             sync_attendance(db, s, now)
-
 
 def sweep(db: Session, now: Optional[datetime] = None) -> int:
     """Lazy auto-close: idle sessions and forgotten logouts. Returns how many were closed."""
@@ -194,7 +187,6 @@ def sweep(db: Session, now: Optional[datetime] = None) -> int:
             n += 1
     return n
 
-
 def run_sweep_once() -> int:
     """Timer entry point: sweep with its own DB session, so idle and forgotten sessions close
     (and show in on-now and the review list) even when nobody calls the API. Safe to run next
@@ -213,44 +205,6 @@ def run_sweep_once() -> int:
     finally:
         db.close()
 
-
-def _segments(s: WorkSession, now: datetime):
-    """Counted (day, start, end|None) pieces of a session, split at midnight."""
-    end = s.counted_end if s.status != "open" else None
-    last = min(end or now, now)
-    cur = s.started_at
-    out = []
-    while True:
-        midnight = datetime.combine(cur.date() + timedelta(days=1), time.min)
-        if last < midnight or (end is not None and last == midnight):
-            out.append((cur.date(), cur, end))
-            break
-        out.append((cur.date(), cur, midnight))
-        cur = midnight
-    return out
-
-
-def sync_attendance(db: Session, s: WorkSession, now: Optional[datetime] = None) -> None:
-    """Rebuild the Attendance rows mirrored from this session (idempotent)."""
-    now = now or clock.now()
-    db.query(Attendance).filter(Attendance.session_id == s.id).delete(synchronize_session=False)
-    for day, a, b in _segments(s, now):
-        db.add(Attendance(user_id=s.user_id, branch_id=s.branch_id, work_date=day, check_in=a, check_out=b,
-                          shift_name="Session", status="present", notes="", source="session", session_id=s.id))
-    db.flush()
-
-
-def sessions_minutes(db: Session, user_id: int, start: date, end: date, now: Optional[datetime] = None) -> int:
-    """Counted minutes of a user between two dates (inclusive), clipped per day."""
-    now = now or clock.now()
-    total = 0.0
-    for s in db.query(WorkSession).filter(WorkSession.user_id == user_id).all():
-        for day, a, b in _segments(s, now):
-            if start <= day <= end:
-                total += max(((b or now) - a).total_seconds(), 0)
-    return int(total // 60)
-
-
 def session_for_request(request, db: Session) -> Optional[WorkSession]:
     """The WorkSession of the bearer token (its `sid` claim), or None when absent/mode off."""
     from app.core.security import decode_token
@@ -260,9 +214,7 @@ def session_for_request(request, db: Session) -> Optional[WorkSession]:
     sid = decode_token(auth[7:]).get("sid")
     return db.get(WorkSession, int(sid)) if sid else None
 
-
 _last_sweep = {"at": None}
-
 
 def assert_session_owner(db: Session, sid: int, user_id: int) -> WorkSession:
     """Bind a signed token's session claim to the same user encoded in that token."""
@@ -274,7 +226,6 @@ def assert_session_owner(db: Session, sid: int, user_id: int) -> WorkSession:
     if session.user_id != user_id:
         raise ApiError(401, "session_user_mismatch", "The work session does not belong to this user.")
     return session
-
 
 def enforce_session(db: Session, sid: int) -> None:
     """Called from get_current_user for tokens carrying a `sid`. 401 when the session ended or is locked,
@@ -306,10 +257,8 @@ def enforce_session(db: Session, sid: int) -> None:
         s.last_activity_at = now
         db.commit()
 
-
 def reset_sweep_throttle() -> None:
     _last_sweep["at"] = None
-
 
 def verify_session_credential(db: Session, user: User, password: Optional[str] = None, pin: Optional[str] = None) -> bool:
     """Password or PIN (lane B stores PIN hashes with the same PBKDF2 as passwords)."""
@@ -318,37 +267,17 @@ def verify_session_credential(db: Session, user: User, password: Optional[str] =
         return bool(getattr(user, "pin_hash", None)) and pin_matches(pin, user.pin_hash)
     return bool(password) and verify_password(password, user.password_hash)
 
-
 def device_id_of(request) -> str:
     return (request.headers.get("x-device-id") or "default").strip()[:80] or "default"
-
-
-def session_row(s: WorkSession, now: Optional[datetime] = None) -> dict:
-    now = now or clock.now()
-    end = s.counted_end if s.status != "open" else min(now, now)
-    minutes = int(max(((end or now) - s.started_at).total_seconds(), 0) // 60)
-    return {
-        "id": s.id, "user_id": s.user_id, "branch_id": s.branch_id, "device_id": s.device_id,
-        "name_ar": s.user.full_name_ar if s.user else "", "name_en": s.user.full_name_en if s.user else "",
-        "role": s.user.role if s.user else "", "status": s.status,
-        "started_at": s.started_at.isoformat(), "last_activity_at": s.last_activity_at.isoformat(),
-        "ended_at": s.ended_at.isoformat() if s.ended_at else None,
-        "counted_end": s.counted_end.isoformat() if s.counted_end else None,
-        "start_reason": s.start_reason, "end_reason": s.end_reason, "needs_review": bool(s.needs_review),
-        "minutes": minutes, "hours": round(minutes / 60, 2),
-    }
-
 
 # --- registered with lane B's session_hooks so quick user switch / login keep sessions in step ---
 def _hook_switch(db, from_user, to_user, request) -> None:
     if shared_mode_on(db):
         switch_session(db, from_user, to_user, device_id_of(request) if request is not None else "default", request=request)
 
-
 def _register() -> None:
     from app.modules.auth import session_hooks
     if _hook_switch not in session_hooks._switch:
         session_hooks.register_switch(_hook_switch)
-
 
 _register()

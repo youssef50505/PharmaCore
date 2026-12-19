@@ -1,3 +1,5 @@
+import type { IpcErrorCode, IpcErrorParams } from './ipcCodes';
+
 export interface DesktopConfig {
   mode: 'local' | 'lan';
   lanServerUrl: string;
@@ -29,10 +31,12 @@ export type EngineFailureKind =
   | 'schema_out_of_date'
   | 'database_newer'
   | 'upgrade_blocked'
+  | 'backup_failed'
   | 'port_in_use'
   | 'database_unreachable'
   | 'config_refused'
   | 'engine_missing'
+  | 'install_incomplete'
   | 'crashed'
   | 'unknown';
 
@@ -195,19 +199,31 @@ export interface DesktopScannerScanEvent {
   scan: DesktopScannerFields;
 }
 
+/** What a save-config call answers: the stored config, or the code and parameters of a refusal the panel words
+ *  itself (frontend/src/modules/platform/lib/desktopErrors.ts). `message` is the English line for the log. */
+export interface SaveConfigResult {
+  ok: boolean;
+  config?: DesktopConfig;
+  /** True when the save restarted the bundled engine (port, database address, mode or backup folder). */
+  restarted?: boolean;
+  code?: IpcErrorCode;
+  params?: IpcErrorParams;
+  message?: string;
+}
+
 export interface DesktopBridge {
   isDesktop: true;
   platform: string;
   appVersion: string;
   getConfig: () => Promise<DesktopConfig>;
-  saveConfig: (partial: Partial<DesktopConfig>) => Promise<DesktopConfig>;
+  saveConfig: (partial: Partial<DesktopConfig>) => Promise<SaveConfigResult>;
   getStatus: () => Promise<DesktopEngineStatus>;
   listPrinters: () => Promise<DesktopPrinterInfo[]>;
   printSilent: (options?: { deviceName?: string; copies?: number }) => Promise<{ ok: boolean; error?: string }>;
   printReceiptHtml: (
     html: string,
     options?: { deviceName?: string; copies?: number; paperWidthMm?: 80 | 58; openDrawer?: boolean }
-  ) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<{ ok: boolean; error?: string; drawer?: { ok: boolean; error?: string } }>;
   printTestReceipt: (options?: { deviceName?: string; paperWidthMm?: 80 | 58 }) => Promise<{ ok: boolean; error?: string }>;
   openCashDrawer: (deviceName?: string) => Promise<{ ok: boolean; error?: string }>;
   openPath: (target: 'backups' | 'logs' | 'data') => Promise<{ ok: boolean; error?: string }>;

@@ -50,6 +50,21 @@ class LooseReads2Tests(_Base):
         self.assertEqual(r.status_code, 400, r.text)
         self.assertEqual(r.json()["code"], "branch_has_stock")
 
+    def test_branch_stock_refusal_counts_tablets_not_boxes_plus_loose(self):
+        # 2 boxes of a 10-tablet pack plus 3 loose tablets is 23 tablets. Adding the boxes to the loose tablets
+        # (the old rule) said 5, which is neither a box count nor a tablet count (#1630).
+        db = SessionLocal()
+        br = Branch(name_en="Mixed Branch", name_ar="فرع مختلط", code="MXB")
+        db.add(br)
+        db.commit()
+        bid = br.id
+        db.close()
+        self.make_med("GUARD-MIX", [(2, 3)], branch_id=bid, tablets=10)
+        r = self.call("admin", "PATCH", f"/api/branches/{bid}", {"is_active": False})
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "branch_has_stock")
+        self.assertIn("23", r.json().get("detail_ar") or r.json().get("detail") or "")
+
     def test_branch_with_empty_batches_can_be_deactivated(self):
         db = SessionLocal()
         br = Branch(name_en="Empty Branch", name_ar="فرع فاضي", code="EZB")

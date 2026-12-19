@@ -40,15 +40,48 @@ describe('PayrollRunPage', () => {
   });
 
   it('names employees with nothing to pay so the month is not read as finished', async () => {
-    setup(() => json(200, { ...RUN, no_pay_count: 1, no_pay_employees: [{ user_id: 4, name_en: 'Hany', name_ar: 'هاني', net_pay: 0 }] }));
+    setup(() => json(200, { ...RUN, no_pay_count: 1, no_pay_advance_count: 1,
+      no_pay_employees: [{ user_id: 4, name_en: 'Hany', name_ar: 'هاني', net_pay: 0, reason: 'advance' }] }));
     const note = await screen.findByRole('note');
     expect(note).toHaveTextContent(/nothing to pay this month/);
+    expect(note).toHaveTextContent(/advance installments cover their pay/);
     expect(note).toHaveTextContent('Hany');
+  });
+
+  it('does not blame advances for a row that is zero on its own', async () => {
+    // a zero that no advance caused used to be explained with advances anyway, which sent the owner looking for a
+    // deduction that did not exist; the two causes are separate notes now
+    setup(() => json(200, { ...RUN, no_pay_count: 1, no_pay_nothing_due_count: 1,
+      no_pay_employees: [{ user_id: 5, name_en: 'Sami', name_ar: 'سامي', net_pay: 0, reason: 'nothing_due' }] }));
+    const note = await screen.findByRole('note');
+    expect(note).toHaveTextContent(/no advance is the reason/);
+    expect(note).toHaveTextContent('Sami');
+    expect(screen.queryByText(/advance installments cover their pay/)).toBeNull();
   });
 
   it('explains a month that is not locked yet', async () => {
     setup(() => json(409, { detail: { code: 'payroll_month_not_locked', message: 'x' } }));
     expect(await screen.findByText(/not locked yet/)).toBeInTheDocument();
+  });
+
+  it('reads an open month live and lets the owner pay before it is locked', async () => {
+    // an open month used to come back 409, so nothing could be paid until the month was locked; the owner asked to pay
+    // the current month as it runs, so the screen reads live figures and the pay button works while it is still open
+    setup(() => json(200, { ...RUN, locked: false, unpaid_after_lock: 0 }));
+    expect(await screen.findByTestId('payroll-open-month')).toHaveTextContent(/still open/);
+    expect(screen.getByRole('button', { name: 'Pay unpaid employees' })).toBeEnabled();
+    expect(screen.queryByTestId('unpaid-after-lock')).toBeNull();
+  });
+
+  it('names what stayed unpaid on a locked month beside what was paid', async () => {
+    // on a locked month the leftover is not "still to pay" on a moving sheet: it is a named due that stays on that month
+    setup(() => json(200, { ...RUN, locked: true, unpaid_after_lock: 2000 }));
+    const line = await screen.findByTestId('unpaid-after-lock');
+    expect(line).toHaveTextContent(/Unpaid, still due on this month/);
+    expect(line).toHaveTextContent(/EGP 2,000\.00/);
+    expect(screen.getByText(/Paid: EGP 1,000\.00/)).toBeInTheDocument();
+    expect(screen.queryByText(/Still to pay/)).toBeNull();
+    expect(screen.queryByTestId('payroll-open-month')).toBeNull();
   });
 
   it('does not pay when the owner cancels the confirmation', async () => {
