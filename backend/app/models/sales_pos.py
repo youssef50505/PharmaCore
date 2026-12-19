@@ -136,6 +136,22 @@ class SalePayment(Base):
     sale = relationship("Sale", back_populates="payments")
 
 
+class CustomerPaymentAllocation(Base):
+    """Which invoice a customer's payment settled, and how much of it (#2006).
+
+    A payment used to lower `debt_balance` and name only the branch that took the money, so the ledger credited that
+    branch's receivable while the invoice belonged to another: the shop's totals were right and every branch's detail
+    was wrong, for years. The allocation is the missing link - one row per invoice the payment paid, oldest first,
+    in the same order the customer statement shows them."""
+    __tablename__ = "customer_payment_allocations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    payment_id = Column(Integer, ForeignKey("customer_payments.id", ondelete="CASCADE"), nullable=False, index=True)
+    sale_id = Column(Integer, ForeignKey("sales.id", ondelete="CASCADE"), nullable=False, index=True)
+    amount = Column(Money, nullable=False)
+    created_at = Column(DateTime, default=local_now, index=True)
+
+
 class CustomerPayment(Base):
     """Money a customer paid toward their credit debt. It lowers debt_balance and, when cash, goes into the drawer."""
     __tablename__ = "customer_payments"
@@ -197,6 +213,14 @@ class SaleItem(Base):
     sold_unit = Column(String(10), nullable=True)
     sold_quantity = Column(Numeric(10, 3), nullable=True)
     sold_unit_price = Column(Price, nullable=True)
+    # The VAT treatment this line was sold under, snapshotted with the rate and the tax it was charged (#1683): a
+    # past invoice explains itself from its own row, never from a medicine that may have been reclassified since.
+    # NULL on a line sold before this was recorded - every read path then uses the sale's own stored tax figure.
+    tax_treatment = Column(String(8), nullable=True)
+    tax_reason_code = Column(String(32), nullable=True)
+    tax_note = Column(String(200), nullable=True)
+    tax_rate_pct = Column(Numeric(6, 3), nullable=True)
+    tax_amount = Column(Money, nullable=True)
     unit_price = Column(Price, nullable=False)
     unit_cost = Column(Price, default=0.0)
     discount_amount = Column(Money, default=0.0)
@@ -253,8 +277,12 @@ class SaleReturn(Base):
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     shift_id = Column(Integer, nullable=True, index=True)  # the drawer the money went back out of (NULL on older rows)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    # the customer the goods came back from, when the till named one: an invoice-less return has no sale to ask
+    # (#1711). NULL on a walk-in return and on every row written before the field existed.
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True, index=True)
     refund_method = Column(String(40), default="cash")  # how the money went back (same as the sale payment)
     refund_amount = Column(Money, default=0.0)
+    tax_amount = Column(Money, nullable=True, default=0.0, server_default="0")  # of refund_amount, the VAT handed back
     company_part = Column(Money, nullable=False, default=0.0, server_default="0")  # of refund_amount, the insurer's share (not drawer cash)
     rails = Column(Text, nullable=True)  # JSON {rail: amount}: how a split-tender sale's refund went back per tender (NULL: one rail, refund_method)
     debt_part = Column(Money, nullable=True)  # of refund_amount, the part that cancelled debt (credit unpaid / door shortfall; NULL on older rows)
@@ -263,6 +291,7 @@ class SaleReturn(Base):
     created_at = Column(DateTime, default=local_now, index=True)
 
     sale = relationship("Sale")
+    customer = relationship("Customer")
     user = relationship("User")
     items = relationship("SaleReturnItem", back_populates="sale_return", cascade="all, delete-orphan")
 
@@ -276,11 +305,22 @@ class ReturnApprovalRequest(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    # the drawer the return was asked at. Without it a shift closes "balanced" while this request still owes the
+    # customer money, and the shift that pays it later cannot say the return came from an earlier drawer (#2013).
+    # NULL on the rows written before this column existed.
+    shift_id = Column(Integer, nullable=True, index=True)
     sale_id = Column(Integer, ForeignKey("sales.id"), nullable=True, index=True)  # the invoice a sale-linked return is against; NULL for an invoice-less one
+    # the customer named on an invoice-less return, so the approval executes the same settlement the pharmacist asked
+    # for (a named customer's balance is settled before any cash leaves the drawer, #1711)
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True, index=True)
     refund_method = Column(String(40), default="cash")
     reason = Column(String(255), default="")
     lines = Column(Text, nullable=False)  # JSON list of the return lines as the till sent them
     total = Column(Money, nullable=False)  # what leaves the drawer: the whole refund of an invoice-less return, the cash part of a sale-linked one
+    # The two figures beside the cash, so the owner signs the whole return and not only the drawer leg (#2041). The
+    # limit is on the return's value; the cash is the additional check. NULL on the rows written before this existed.
+    refund_value = Column(Money, nullable=True)  # the return's whole value when it was asked for
+    debt_cancelled = Column(Money, nullable=True)  # the part of it that settles a customer's balance instead of leaving the drawer
     requested_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     status = Column(String(20), default="pending", index=True)  # pending, approved, rejected
     decided_by = Column(Integer, ForeignKey("users.id"), nullable=True)
@@ -302,6 +342,16 @@ class SaleReturnItem(Base):
     unit_price = Column(Price, default=0.0)
     quantity = Column(Integer, nullable=False)  # box or tablet, see unit
     amount = Column(Money, default=0.0)
+    # what the customer paid for this line, fixed when the return is posted: the VAT of a posted return is read from
+    # this figure, not from today's split of the bill, so a rule change cannot rewrite a closed day (#1939 follow-up).
+    # NULL means the row predates the column: the reader falls back to the split formula for those rows only, and no
+    # past row is backfilled - the share it carried was never recorded, and guessing it is the defect this closes.
+    paid_share = Column(Money, nullable=True)
+    # What condition the goods came back in: sellable, damaged, expired or opened (#2014). A unit that came back
+    # opened or expired used to go straight onto the shelf as sellable stock at the same moment its money was
+    # refunded, because nothing on the line could say otherwise. NULL is a row written before the column existed;
+    # those were all restocked, so a reader treats NULL as sellable and never invents a condition for them.
+    condition = Column(String(20), nullable=True)
 
     sale_return = relationship("SaleReturn", back_populates="items")
     sale_item = relationship("SaleItem", back_populates="return_items")

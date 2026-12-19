@@ -39,7 +39,7 @@ After billing is fixed, re-run CI on the newest `main` run and treat any red job
 
 ## Run the same checks locally
 
-- Backend: `cd backend && for f in tests/test_*.py; do python -m pytest "$f" -q || exit 1; done` (one process per file; each uses its own temporary database). Install `requirements-dev.txt` first.
+- Backend: `cd backend && python -m pytest tests -q` (the whole suite in one process, the same command CI runs; `conftest.py` gives it a throwaway database). Install `requirements-dev.txt` first.
 - Lint: `pip install ruff==0.14.4 && ruff check .` from the repo root (the rules are selected in `pyproject.toml`).
 - Frontend: `cd frontend && npx tsc --noEmit && npm run test && npm run build`.
 - E2E: `cd frontend && CI=true npx playwright test` (starts the API and the Vite server itself; delete `/tmp/pharmacore-e2e.db` first for a clean database).

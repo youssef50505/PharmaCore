@@ -1,6 +1,10 @@
 """The owner's column names (trade name, scientific name, dosage form, concentration, unit, price, barcode) are all read, the format
 example file previews without writing, applies in one run, and a second run changes nothing. The example holds placeholders, not
-medicine data."""
+medicine data.
+
+The example also carries opening stock (quantity, expiry date, batch number). A row with a quantity and no batch number is
+refused (#1462), so the file that teaches the shape has to pass the same validator: it teaches a valid stocked row, and the
+first apply puts that lot on the shelf."""
 import os
 import subprocess
 import sys
@@ -14,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
-from app.models import Medicine, User  # noqa: E402
+from app.models import Branch, Medicine, MedicineBatch, User  # noqa: E402
 from app.modules.catalog.importing import service  # noqa: E402
 from app.modules.catalog.importing.schema import ImportOptions  # noqa: E402
 
@@ -28,6 +32,9 @@ class FormatExampleTests(unittest.TestCase):
         Base.metadata.drop_all(bind=engine)
         Base.metadata.create_all(bind=engine)
         db = SessionLocal()
+        # The example now carries opening stock, and a lot belongs to a branch: without one the import refuses the lot
+        # on the foreign key, which is the schema saying a batch cannot float outside a branch.
+        db.add(Branch(id=1, code="MAIN", name_en="Main", name_ar="الرئيسي"))
         db.add(User(username="owner", full_name_en="O", full_name_ar="م", password_hash=hash_password("x" * 12), role="admin"))
         db.commit()
         db.close()
@@ -40,7 +47,8 @@ class FormatExampleTests(unittest.TestCase):
         finally:
             db.close()
         self.assertEqual(r["columns_ignored"], [])
-        for f in ("name_en", "name_ar", "active_ingredient", "dosage_form", "strength", "package_size", "official_price", "barcode"):
+        for f in ("name_en", "name_ar", "active_ingredient", "dosage_form", "strength", "package_size", "official_price", "barcode",
+                  "quantity", "expiry_date", "batch_number"):
             self.assertIn(f, r["columns_used"])
 
     def test_2_dry_run_writes_nothing_and_says_what_would_happen(self):
@@ -80,6 +88,8 @@ class FormatExampleTests(unittest.TestCase):
             a = rows["EXAMPLE Trade Name A"]
             self.assertEqual((a.active_ingredient, a.dosage_form, a.strength, a.package_size, a.barcode), ("EXAMPLE Scientific Name A", "Tablet", "500 mg", "Box of 20 tablets", "2000000000015"))
             self.assertEqual(float(a.official_price), 10.0)
+            lot = db.query(MedicineBatch).filter(MedicineBatch.medicine_id == a.id).one()
+            self.assertEqual((lot.batch_number, lot.quantity, lot.expiry_date.isoformat()), ("EX-A-001", 12, "2027-06-30"))
             again = service.analyze(db, self.data, EXAMPLE.name, "catalog", opts)
             self.assertEqual((again["counts"].get("create", 0), again["counts"].get("update", 0)), (0, 0))
             self.assertEqual(again["counts"].get("unchanged"), 3)

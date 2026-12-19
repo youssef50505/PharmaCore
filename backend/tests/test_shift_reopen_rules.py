@@ -141,12 +141,15 @@ class ShiftReopenTests(unittest.TestCase):
         self.assertEqual(r.status_code, 400, r.text)
         self.assertIn("another open shift", r.text)
 
-    def test_a_reopened_shift_counts_again_from_its_opening_cash(self):
-        """TC-SH-044: after a reopen the drawer is counted again, so the close compares with the full expected cash."""
+    def test_a_reopened_shift_counts_again_from_what_the_drawer_holds(self):
+        """TC-SH-044: after a reopen the drawer is counted again, and the count stated at the reopen is the baseline the
+        close is measured against - not the opening cash, which the reopen has already been counted, removed and
+        closed on (#2028)."""
         self.reset()
         sid = self.open_shift(opening=500)
         self.assertEqual(self.call("shift_manager", "POST", f"/api/shifts/{sid}/close", {"counted_cash": 500}).status_code, 200)
-        self.assertEqual(self.call("admin", "POST", f"/api/shifts/{sid}/reopen", {"reason": "Drawer was recounted"}).status_code, 200)
+        self.assertEqual(self.call("admin", "POST", f"/api/shifts/{sid}/reopen",
+                                   {"reason": "Drawer was recounted", "counted_cash": 500}).status_code, 200)
         live = self.call("admin", "GET", "/api/shifts/current").json()["shift"]
         self.assertEqual(live["id"], sid)
         self.assertAlmostEqual(live["figures"]["expected_cash"], 500, places=2)

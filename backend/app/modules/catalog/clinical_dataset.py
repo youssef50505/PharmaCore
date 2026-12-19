@@ -17,6 +17,45 @@ Severity model (one scale, mapped to the three UI levels the POS already uses):
     minor           -> "info"       awareness only
 """
 from dataclasses import dataclass
+from app.modules.catalog.clinical_ingredient_groups import (  # noqa: F401  (moved out; these names stay importable here)
+    _ASPIRIN,
+    NSAIDS_NON_ASPIRIN,
+    NSAIDS,
+    ACE_INHIBITORS,
+    ARBS,
+    ACE_ARBS,
+    FLUOROQUINOLONES,
+    MACROLIDES,
+    SSRIS,
+    SNRIS,
+    TCAS,
+    MAOIS,
+    TRIPTANS,
+    SYSTEMIC_STEROIDS,
+    STATINS_NON_SIMVA,
+    STATINS,
+    AZOLE_ANTIFUNGALS,
+    STRONG_3A4_AZOLES,
+    OPIOIDS,
+    BENZODIAZEPINES,
+    SEDATIVE_HYPNOTICS,
+    GABAPENTINOIDS,
+    DOACS_LMWH,
+    ANTICOAGULANTS,
+    BETA_BLOCKERS,
+    NON_DHP_CCBS,
+    THIAZIDES,
+    LOOP_DIURETICS,
+    POTASSIUM_RAISING,
+    SULFONYLUREAS,
+    CATIONS,
+    ENZYME_INDUCERS,
+    HORMONAL_CONTRACEPTIVES,
+    QT_KNOWN_RISK,
+    NITRATES,
+    PDE5_INHIBITORS,
+    CARBAPENEMS
+)
 
 DATASET_VERSION = "2026.11-draft.1"
 REVIEW_STATUS = "pending_pharmacist_review"
@@ -38,7 +77,6 @@ LEVEL_TO_UI_SEVERITY: dict[str, str] = {
     "minor": "info",
 }
 
-
 @dataclass(frozen=True)
 class Source:
     source_id: str
@@ -46,10 +84,8 @@ class Source:
     publisher: str
     url: str
 
-
 def _s(source_id: str, title: str, publisher: str, url: str) -> tuple[str, Source]:
     return source_id, Source(source_id, title, publisher, url)
-
 
 # Every URL below was opened or returned by a live search on 2026-11-27.
 # "label" sources are FDA-approved US prescribing information; the pharmacist
@@ -129,7 +165,6 @@ SOURCES: dict[str, Source] = dict([
        "https://dailymed.nlm.nih.gov/dailymed/"),
 ])
 
-
 # Sources whose text was fetched on 2026-11-27 and searched for the interacting drug
 # names the rules rely on. Every other source was located but its claim text has not been
 # machine-checked yet; the pharmacist review covers those first.
@@ -137,77 +172,6 @@ TEXT_CHECKED_SOURCE_IDS: frozenset[str] = frozenset({
     "ISMP_TALLMAN", "LBL_TIZANIDINE", "LBL_CIPROFLOXACIN", "LBL_SIMVASTATIN", "LBL_COLCHICINE",
     "LBL_WARFARIN", "LBL_LEVOTHYROXINE", "LBL_DOXYCYCLINE", "LBL_ATORVASTATIN",
 })
-
-
-# ---------------------------------------------------------------------------
-# Ingredient groups (canonical, lower-case names as produced by split_ingredients)
-# ---------------------------------------------------------------------------
-_ASPIRIN = frozenset({"aspirin"})
-
-NSAIDS_NON_ASPIRIN = frozenset({
-    "ibuprofen", "diclofenac", "ketoprofen", "naproxen", "meloxicam", "celecoxib",
-    "indomethacin", "piroxicam", "etoricoxib", "ketorolac", "mefenamic acid",
-    "flurbiprofen", "aceclofenac", "lornoxicam", "nimesulide", "dexketoprofen",
-    "dexibuprofen", "tenoxicam", "nabumetone", "sulindac", "oxaprozin",
-})
-NSAIDS = NSAIDS_NON_ASPIRIN | _ASPIRIN
-
-ACE_INHIBITORS = frozenset({
-    "captopril", "enalapril", "lisinopril", "ramipril", "perindopril", "fosinopril",
-    "benazepril", "quinapril", "imidapril", "cilazapril",
-})
-ARBS = frozenset({
-    "losartan", "valsartan", "candesartan", "irbesartan", "telmisartan", "olmesartan",
-    "azilsartan", "eprosartan",
-})
-ACE_ARBS = ACE_INHIBITORS | ARBS
-
-FLUOROQUINOLONES = frozenset({"ciprofloxacin", "levofloxacin", "moxifloxacin", "ofloxacin", "norfloxacin"})
-MACROLIDES = frozenset({"clarithromycin", "erythromycin", "azithromycin"})
-SSRIS = frozenset({"fluoxetine", "sertraline", "escitalopram", "paroxetine", "citalopram", "fluvoxamine"})
-SNRIS = frozenset({"venlafaxine", "desvenlafaxine", "duloxetine"})
-TCAS = frozenset({"amitriptyline", "nortriptyline", "imipramine", "clomipramine"})
-MAOIS = frozenset({"phenelzine", "tranylcypromine", "isocarboxazid", "moclobemide", "selegiline", "rasagiline", "linezolid"})
-TRIPTANS = frozenset({"sumatriptan", "rizatriptan", "zolmitriptan", "eletriptan", "naratriptan"})
-SYSTEMIC_STEROIDS = frozenset({
-    "prednisone", "prednisolone", "dexamethasone", "methylprednisolone", "hydrocortisone", "betamethasone",
-})
-STATINS_NON_SIMVA = frozenset({"atorvastatin", "rosuvastatin", "pravastatin", "fluvastatin", "pitavastatin"})
-STATINS = STATINS_NON_SIMVA | frozenset({"simvastatin", "lovastatin"})
-AZOLE_ANTIFUNGALS = frozenset({"fluconazole", "miconazole", "ketoconazole", "itraconazole", "voriconazole", "posaconazole"})
-STRONG_3A4_AZOLES = frozenset({"ketoconazole", "itraconazole", "voriconazole", "posaconazole"})
-OPIOIDS = frozenset({"tramadol", "codeine", "morphine", "oxycodone", "hydrocodone", "fentanyl", "methadone", "pethidine", "buprenorphine", "tapentadol"})
-BENZODIAZEPINES = frozenset({"alprazolam", "diazepam", "clonazepam", "lorazepam", "bromazepam", "midazolam", "clobazam", "oxazepam"})
-SEDATIVE_HYPNOTICS = frozenset({"zolpidem", "zopiclone", "phenobarbital"})
-GABAPENTINOIDS = frozenset({"gabapentin", "pregabalin"})
-DOACS_LMWH = frozenset({"rivaroxaban", "apixaban", "dabigatran", "edoxaban", "enoxaparin"})
-ANTICOAGULANTS = DOACS_LMWH | frozenset({"warfarin"})
-BETA_BLOCKERS = frozenset({
-    "propranolol", "atenolol", "metoprolol", "bisoprolol", "carvedilol", "nebivolol", "nadolol", "timolol", "sotalol", "labetalol",
-})
-NON_DHP_CCBS = frozenset({"verapamil", "diltiazem"})
-THIAZIDES = frozenset({"hydrochlorothiazide", "indapamide", "chlorthalidone"})
-LOOP_DIURETICS = frozenset({"furosemide", "torasemide", "bumetanide"})
-POTASSIUM_RAISING = frozenset({
-    "spironolactone", "eplerenone", "amiloride", "triamterene", "trimethoprim",
-    "potassium",
-})
-SULFONYLUREAS = frozenset({"glibenclamide", "glimepiride", "gliclazide", "glipizide", "tolbutamide"})
-CATIONS = frozenset({"iron", "calcium", "magnesium", "aluminum", "aluminium", "zinc", "antacid", "sucralfate"})
-ENZYME_INDUCERS = frozenset({"rifampicin", "rifabutin", "carbamazepine", "phenytoin", "phenobarbital", "primidone", "oxcarbazepine"})
-HORMONAL_CONTRACEPTIVES = frozenset({
-    "ethinylestradiol", "levonorgestrel", "norethisterone", "drospirenone", "desogestrel", "gestodene", "dienogest",
-    "norgestimate", "etonogestrel", "cyproterone",
-})
-QT_KNOWN_RISK = frozenset({
-    "amiodarone", "azithromycin", "chlorpromazine", "ciprofloxacin", "citalopram", "clarithromycin", "domperidone",
-    "erythromycin", "escitalopram", "fluconazole", "haloperidol", "hydroxychloroquine", "levofloxacin", "methadone",
-    "moxifloxacin", "ofloxacin", "ondansetron", "sotalol", "sulpiride", "thioridazine",
-})
-NITRATES = frozenset({"nitroglycerin", "isosorbide", "isosorbide mononitrate", "isosorbide dinitrate"})
-PDE5_INHIBITORS = frozenset({"sildenafil", "tadalafil", "vardenafil", "avanafil"})
-CARBAPENEMS = frozenset({"meropenem", "imipenem", "ertapenem"})
-
 
 @dataclass(frozen=True)
 class DdiRule:
@@ -222,10 +186,8 @@ class DdiRule:
     source_ids: tuple[str, ...]
     # A rule where both groups are the same set only fires for two DIFFERENT ingredients.
 
-
 def _r(rule_id, level, a, b, title_en, title_ar, detail_en, detail_ar, *source_ids) -> DdiRule:
     return DdiRule(rule_id, level, frozenset(a), frozenset(b), title_en, title_ar, detail_en, detail_ar, tuple(source_ids))
-
 
 DDI_RULES: tuple[DdiRule, ...] = (
     # --- Anticoagulants and antiplatelets -------------------------------------------------
@@ -513,7 +475,6 @@ DDI_RULES: tuple[DdiRule, ...] = (
        "CDC_MEC"),
 )
 
-
 # ---------------------------------------------------------------------------
 # Look-alike / sound-alike generic name pairs
 # ---------------------------------------------------------------------------
@@ -561,7 +522,6 @@ LASA_PAIRS: tuple[tuple[str, str], ...] = (
     ("tiaGABine", "tiZANidine"), ("valACYclovir", "valGANciclovir"),
 )
 
-
 # ---------------------------------------------------------------------------
 # Allergy classes
 # ---------------------------------------------------------------------------
@@ -573,7 +533,6 @@ class AllergyClass:
     label_en: str
     label_ar: str
     source_ids: tuple[str, ...]
-
 
 ALLERGY_CLASSES: tuple[AllergyClass, ...] = (
     AllergyClass("penicillin",
@@ -609,7 +568,6 @@ ALLERGY_CLASSES: tuple[AllergyClass, ...] = (
                  "Statin Allergy", "حساسية الستاتين", ("LBL_ATORVASTATIN",)),
 )
 
-
 @dataclass(frozen=True)
 class AllergyCrossRule:
     rule_id: str
@@ -621,7 +579,6 @@ class AllergyCrossRule:
     detail_en: str
     detail_ar: str
     source_ids: tuple[str, ...]
-
 
 ALLERGY_CROSS_RULES: tuple[AllergyCrossRule, ...] = (
     AllergyCrossRule(
@@ -643,7 +600,6 @@ ALLERGY_NEGATIONS: tuple[str, ...] = (
     "لا يوجد", "لا توجد", "لا حساسية", "مفيش", "ما عندوش", "بدون", "ليس لديه", "ليس لديها", "لا يعاني",
 )
 
-
 # ---------------------------------------------------------------------------
 # Chronic conditions and special populations
 # ---------------------------------------------------------------------------
@@ -658,7 +614,6 @@ class ChronicRule:
     detail_en: str
     detail_ar: str
     source_ids: tuple[str, ...]
-
 
 _PREGNANCY_KW = ("pregnancy", "pregnant", "حمل", "حامل")
 

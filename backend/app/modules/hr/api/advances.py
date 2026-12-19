@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core.database import WRITE_LOCK, get_db
 from app.models import User
 from app.core.security import require_roles
@@ -20,7 +21,7 @@ owner_only = require_roles(["admin"])
 
 class AdvanceCreate(BaseModel):
     user_id: int
-    amount: float = Field(gt=0, le=10_000_000, allow_inf_nan=False)
+    amount: Decimal = Field(gt=0, le=10_000_000, allow_inf_nan=False)
     advance_date: date
     installments: int = Field(default=1, ge=1, le=MAX_INSTALLMENTS)
     note: str = Field(default="", max_length=255)

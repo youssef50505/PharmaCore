@@ -65,6 +65,9 @@ class PosCheckoutMatrix(unittest.TestCase):
             db.close()
         cls.c = TestClient(app)
         cls.h = cls._login("admin", "admin123")
+        # This file prices at a zero rate on purpose: it measures POS mechanics, not the shop's VAT setting, so it
+        # pins the rate instead of inheriting it from the seed (a seed change must not re-price these assertions).
+        assert cls.c.put("/api/settings", headers=cls.h, json={"settings": {"tax_rate": "0"}}).status_code == 200
         cls.hp = cls._login("pharmacist", "pharma123")
         cls.hc = cls._login("posc", "poscpass123")
         assert cls.c.post("/api/shifts/open", headers=cls.h, json={"branch_id": 1, "opening_cash": 0}).status_code == 200

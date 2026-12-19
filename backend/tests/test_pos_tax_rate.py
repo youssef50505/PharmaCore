@@ -67,16 +67,21 @@ class PosTaxRateTests(unittest.TestCase):
         body.update(over)
         return self.c.post("/api/sales", headers=self.h[who], json=body)
 
-    def test_20_shop_rate_applies_when_the_till_sends_zero(self):
+    def test_20_a_till_that_states_a_rate_the_shop_does_not_charge_is_refused(self):
+        # Repointed 0 -> 5: a stated zero is no longer a refused rate on a rated shop (a shipped desktop sends it as a
+        # placeholder, and it is now read as "left out" - see test_legacy_zero_tax_rate.py). A number the shop really
+        # does not charge is still refused, which is the rule this test is about.
         self.set_rate(14)
-        r = self.sale("till", tax_rate=0)
-        self.assertEqual(r.status_code, 200, r.text)
-        self.assertAlmostEqual(r.json()["total_amount"], 114.0, places=2)
+        r = self.sale("till", tax_rate=5)
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertEqual(r.json()["code"], "tax_rate_missing")
+        self.assertIn("14%", r.json()["detail"])
+        self.assertIn("5%", r.json()["detail"])
 
     def test_21_a_till_cannot_pick_another_rate(self):
         self.set_rate(14)
-        self.assertEqual(self.sale("till", tax_rate=1).status_code, 403)
-        self.assertEqual(self.sale("till", tax_rate=100).status_code, 403)
+        self.assertEqual(self.sale("till", tax_rate=1).status_code, 422)
+        self.assertEqual(self.sale("till", tax_rate=100).status_code, 422)
         self.assertEqual(self.sale("till", tax_rate=14).status_code, 200)
 
     def test_22_no_tax_shop_stays_untaxed(self):
@@ -85,7 +90,10 @@ class PosTaxRateTests(unittest.TestCase):
         self.assertAlmostEqual(r.json()["total_amount"], 100.0, places=2)
         self.assertEqual(self.sale("till", tax_rate=14).status_code, 403)
 
-    def test_23_owner_may_override(self):
+    def test_23_the_owner_may_give_a_shop_with_no_rate_one(self):
+        # A shop with no rate has to be given one by someone, and that is the owner's call: the till still cannot
+        # (test_22). On a shop that has a rate, nobody may charge another one - that is the 422 in
+        # test_sale_tax_rate_contract.py, branch 3.
         self.set_rate(0)
         r = self.sale("admin", tax_rate=14)
         self.assertEqual(r.status_code, 200, r.text)

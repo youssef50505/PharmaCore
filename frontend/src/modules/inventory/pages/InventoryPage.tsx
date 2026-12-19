@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Boxes, AlertTriangle, ClipboardCheck, ArrowRightLeft, History, PlusCircle, ClipboardList, Search } from 'lucide-react';
+import { Boxes, AlertTriangle, ClipboardCheck, ArrowRightLeft, History, PlusCircle, ClipboardList, Search, Pencil } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
@@ -11,6 +11,7 @@ import { movementTypeLabel } from '@/modules/inventory/movementTypes';
 import { StocktakeHistory } from '@/modules/inventory/components/StocktakeHistory';
 import { StockCountPanel } from '@/modules/inventory/components/StockCountPanel';
 import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
+import { BatchExpiryDialog } from '@/modules/inventory/components/BatchExpiryDialog';
 import { hasAnyRole } from '@/shared/lib/roles';
 
 export const InventoryPage: React.FC = () => {
@@ -20,6 +21,9 @@ export const InventoryPage: React.FC = () => {
   const [batchSearch, setBatchSearch] = useState('');
   const [batchStatusFilter, setBatchStatusFilter] = useState<'all' | 'active' | 'expired'>('all');
   const [shortageOpen, setShortageOpen] = useState(false);
+  // the batch whose expiry is being corrected, or null. The server refuses a correction on stock that is disposed,
+  // returned or recalled, so the row only offers it where it can work.
+  const [expiryBatch, setExpiryBatch] = useState<any>(null);
   const [historyKey, setHistoryKey] = useState(0);
   const [counts, setCounts] = useState<Record<number, string>>({});
   const [adjForm, setAdjForm] = useState({
@@ -219,6 +223,38 @@ export const InventoryPage: React.FC = () => {
           <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
             <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'تقييم التكلفة' : 'Cost Valuation'}</div>
             <div className="text-xl xl:text-2xl font-extrabold text-slate-900 mt-1 tabular-nums whitespace-nowrap">{money(val.cost_value)}</div>
+            {/* Expired stock is on the books until a pharmacist writes it off, so it is a line of its own and never
+                subtracted from the figure above: the total is what account 1200 carries, and the screen is read
+                against the ledger (#2549). A zero line is not printed - it would say nothing. */}
+            {Number(val.expired_cost_value) > 0 && (
+              <div className="text-[11px] text-amber-700 mt-0.5 tabular-nums whitespace-nowrap">
+                {lang === 'ar' ? 'منتهي الصلاحية: ' : 'Expired: '}{money(val.expired_cost_value)}
+              </div>
+            )}
+            {Number(val.non_sellable_cost_value) > 0 && (
+              <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums whitespace-nowrap">
+                {lang === 'ar' ? 'غير قابل للبيع: ' : 'Not sellable: '}{money(val.non_sellable_cost_value)}
+              </div>
+            )}
+            {/* Goods on a transfer that has shipped and not been received are in no batch row, so they are not in
+                any line above, while 1200 still carries them (#2516). Without this line the four figures under the
+                total would not add up on a shop with a transfer on the road, and the label would claim a tie the
+                number does not have. */}
+            {Number(val.in_transit_cost_value) > 0 && (
+              <div className="text-[11px] text-sky-700 mt-0.5 tabular-nums whitespace-nowrap">
+                {lang === 'ar' ? 'في الطريق: ' : 'In transit: '}{money(val.in_transit_cost_value)}
+              </div>
+            )}
+            {val.cost_value_total !== undefined && (
+              <div className="text-[11px] text-slate-600 mt-0.5 tabular-nums whitespace-nowrap">
+                {lang === 'ar' ? 'الإجمالي بالتكلفة (يطابق حساب المخزون): ' : 'Total at cost (ties to account 1200): '}
+                {/* the server adds the four lines and sends the figure that ties to 1200; the screen reads it
+                    instead of adding money fields itself, so a missing one prints nothing rather than a zero */}
+                {money(val.cost_value_total_with_in_transit !== undefined
+                  ? val.cost_value_total_with_in_transit
+                  : val.cost_value_total)}
+              </div>
+            )}
           </div>
         )}
         <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
@@ -275,7 +311,7 @@ export const InventoryPage: React.FC = () => {
           <div className="p-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5 bg-slate-50/50">
             <div className="relative flex-1 min-w-[200px] max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
-              <input
+              <input aria-label={lang === 'ar' ? 'بحث سريع بالدواء أو رقم التشغيلة...' : 'Filter by medicine or batch #...'}
                 type="text"
                 value={batchSearch}
                 onChange={(e) => setBatchSearch(e.target.value)}
@@ -326,6 +362,17 @@ export const InventoryPage: React.FC = () => {
                     <span className="text-slate-400">
                       ({lang === 'ar' ? <><bdi dir="ltr">{formatNum(b.days_left, lang)}</bdi> يوم</> : `${b.days_left}d`})
                     </span>
+                    {canEdit && (b.status === 'active' || b.status === 'expired') && (
+                      <button
+                        type="button"
+                        onClick={() => setExpiryBatch(b)}
+                        aria-label={pick(`Correct the expiry of batch ${b.batch_number}`, `تصحيح صلاحية التشغيلة ${b.batch_number}`)}
+                        title={pick('Correct the expiry date', 'تصحيح تاريخ الصلاحية')}
+                        className="ms-2 align-middle p-1 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-teal-50 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-center font-bold tabular-nums">
                     <span>{formatNum(b.quantity, lang)}</span>
@@ -494,7 +541,7 @@ export const InventoryPage: React.FC = () => {
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Reason / Notes *', 'السبب / ملاحظات *')}</label>
-                <input
+                <input aria-label={pick('e.g. Crushed box during delivery, shelf audit correction...', 'مثال: علبة مكسورة أثناء التوصيل، تصحيح جرد الرف...')}
                   required
                   value={adjForm.reason}
                   onChange={(e) => setAdjForm({ ...adjForm, reason: e.target.value })}
@@ -658,6 +705,14 @@ export const InventoryPage: React.FC = () => {
         <ShortageModal
           onClose={() => setShortageOpen(false)}
           branchId={selectedBranchId}
+        />
+      )}
+
+      {expiryBatch && (
+        <BatchExpiryDialog
+          batch={expiryBatch}
+          onClose={() => setExpiryBatch(null)}
+          onSaved={() => load()}
         />
       )}
     </div>

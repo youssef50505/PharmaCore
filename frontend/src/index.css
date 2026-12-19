@@ -123,25 +123,41 @@ html.dark ::-webkit-scrollbar-thumb:active {
 aside.bg-slate-900 {
   background-color: var(--color-obsidian-900);
 }
+/* The sidebar's own scrollbar: the nav runs taller than a 768px till screen, so this is the only
+   affordance that tells staff there are more pages below. It has to be seen at rest, not only under the
+   pointer: 12px wide with a 3px transparent border leaves a 6px pill at 35% white, and the track is a
+   faint well so the bar reads as a track even where the thumb is short. */
 aside ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 12px;
+  height: 12px;
+}
+aside ::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.07);
+  border-radius: 9999px;
+  margin-block: 2px;
 }
 aside ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.35);
   border: 3px solid transparent;
   border-radius: 9999px;
   background-clip: content-box;
+  min-height: 44px;
 }
 aside:hover ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--color-teal-400) 40%, rgba(255, 255, 255, 0.2));
-  border: 2.5px solid transparent;
+  background: color-mix(in srgb, var(--color-teal-400) 45%, rgba(255, 255, 255, 0.35));
+  border: 3px solid transparent;
   background-clip: content-box;
 }
 aside ::-webkit-scrollbar-thumb:hover {
   background: linear-gradient(180deg, var(--color-teal-400), var(--color-teal-600));
   border: 2px solid transparent;
   background-clip: content-box;
+}
+@supports not selector(::-webkit-scrollbar) {
+  aside nav {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.35) rgba(255, 255, 255, 0.07);
+  }
 }
 html:not(.dark) main .bg-white.rounded-2xl {
   box-shadow: 0 1px 2px 0 rgba(12, 24, 33, 0.04);
@@ -157,6 +173,24 @@ html:not(.dark) main .bg-white.rounded-2xl {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
   white-space: nowrap;
+}
+
+/* The receipt's Arabic font ships with the app (Noto Sans Arabic, OFL - see assets/fonts/OFL.txt): the paper must
+   look the same on the pharmacy's Windows machine as it does anywhere else, and a CDN is not an option when the
+   shop is offline. Subset to Arabic + Latin + the punctuation the slips use. */
+@font-face {
+  font-family: 'PharmaCore Arabic';
+  src: url('./assets/fonts/NotoSansArabic-Regular.subset.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'PharmaCore Arabic';
+  src: url('./assets/fonts/NotoSansArabic-Bold.subset.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
 }
 
 /* Print styling for receipts, slips and barcode labels: keep only the print area,
@@ -194,6 +228,30 @@ html:not(.dark) main .bg-white.rounded-2xl {
   body:has(.print-sheet) {
     background: #ffffff !important;
   }
+  /* A receipt is paper, not a screenshot: the modal's dark overlay and the card's frame are on-screen furniture.
+     Without this the overlay prints as a grey band around the slip, which a mono thermal printer turns into a black
+     stripe. Measured at 300dpi: the outer 2mm of the page is 100% white (see the receipt audit). */
+  body:has(.print-area) {
+    background: #ffffff !important;
+  }
+  body *:has(.print-area) {
+    background: transparent !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+  }
+  /* the slip's own card: rounded corner, frame and inner padding are screen decoration */
+  .print-area > * {
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+  /* the paper's font is the bundled one, whatever the machine has installed */
+  .print-area,
+  .print-area * {
+    font-family: 'PharmaCore Arabic', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif !important;
+  }
   /* the ancestors that hold the sheet (a modal, a page wrapper) keep their own card and tint otherwise */
   body:has(.print-sheet) *:has(.print-sheet) {
     background: #ffffff !important;
@@ -208,6 +266,31 @@ html:not(.dark) main .bg-white.rounded-2xl {
     box-shadow: none !important;
     max-width: none !important;
   }
+  /* The e-invoice notice on a slip is the one block that must NOT print as plain paper (#1780): the generic rule
+     above forces every child of .print-area to white, which turned the warning box into a white box with a grey
+     border - invisible next to a normal slip. An inspector has to see at a glance that this paper is not an
+     e-receipt, so the box keeps its colour and its border on paper. */
+  .print-area .eta-notice,
+  .print-area .eta-notice * {
+    background: #FEF2F2 !important;
+    color: #B91C1C !important;
+    border-color: #B91C1C !important;
+  }
+  /* A VAT return that must not be filed has to say so on paper too (#2076). The same generic rule above would print
+the warning as a plain grey box, and the owner signs this sheet at the tax office: a return he must not hand over
+keeps its colour and its border, exactly like the e-invoice notice on a slip. */
+  .print-area .vat-warning,
+  .print-area .vat-warning * {
+    background: #FEF2F2 !important;
+    color: #B91C1C !important;
+    border-color: #B91C1C !important;
+  }
+  .print-area .vat-warning-caution,
+  .print-area .vat-warning-caution * {
+    background: #FFFBEB !important;
+    color: #92400E !important;
+    border-color: #D97706 !important;
+  }
   /* Receipts/slips can sit inside fixed/scrollable containers (e.g. modals);
      flatten their ancestors so print paginates instead of clipping. */
   body *:has(.print-area) {
@@ -218,9 +301,20 @@ html:not(.dark) main .bg-white.rounded-2xl {
   }
 }
 
+/* A receipt is a roll, not a sheet: the page is the paper it prints on, so an 80mm printer gets 80mm and a slip
+   never lands on an A4 default by accident. A4 stays for the slips that ask for it. */
+@page receipt { size: 80mm 297mm; margin: 3mm; }
+.print-area { page: receipt; }
+
 /* Owner close summary prints on A4; receipts and slips keep the printer default. */
 .a4-slip { page: a4; }
 @page a4 { size: A4; margin: 12mm; }
+
+/* A document that leaves the building is a page, not a till slip. The page is named so the sheet says which paper it
+   is instead of inheriting `.print-area`'s receipt roll: a dashboard or a summary printed on 80mm comes out as a
+   narrow strip of cards (#2109). */
+@page document { size: A4; margin: 12mm; }
+.document-sheet { page: document; }
 
 /* The charts are plain SVG: keep the drawing LTR inside RTL documents so Arabic labels are not mirrored */
 .chart-wrap { direction: ltr; }
@@ -556,3 +650,58 @@ html[data-accent="sapphire"].dark .bg-teal-50 { background-color: rgba(37, 99, 2
 html[data-accent="sapphire"].dark .bg-teal-50\/70 { background-color: rgba(37, 99, 235, 0.22); }
 html[data-accent="sapphire"].dark .border-teal-200,
 html[data-accent="sapphire"].dark .border-teal-200\/70 { border-color: rgba(59, 130, 246, 0.35); }
+
+/* The invoice history keeps its invoice numbers whole on the 1024 till: the number and its date never break, and the
+   cells give up their padding instead, so the columns stay readable without a horizontal scroll inside the table. */
+@media (max-width: 1100px) {
+  .hist-table th,
+  .hist-table td { padding-left: 0.5rem; padding-right: 0.5rem; }
+}
+
+/* The invoice line as a two-line card on a till narrower than 1100px (#2696). The wide grid needs ~820px before it
+   scrolls sideways, and its batch/stock columns wrap a line onto three rows at 100%; a 1024 counter screen has
+   neither room nor rows to spare. The card is the same row - the same cells, the same inputs, the same classes - so
+   the layout lives here and the markup stays one. Cells in order: #, code, name, box, strip, tablet, price,
+   discount, total, batch, stock, actions. */
+@media (max-width: 1100px) {
+  /* two lines, six columns: #, name, box, strip, tablet, actions on the first; price under the name, then the
+     discount, the batch, the stock and the line total on the second. The columns are shared by both lines, so the
+     quantity fields sit directly above the numbers they change. */
+  .pos-card {
+    display: grid;
+    grid-template-columns: 1rem minmax(0, 1fr) repeat(5, auto);
+    align-items: center;
+    column-gap: 0.5rem;
+    min-height: 54px;
+    padding: 0.125rem 0.5rem 0.5rem;
+  }
+  .pos-card > * { display: block; min-width: 0; padding: 0; }
+  .pos-card > :nth-child(1) { grid-area: 1 / 1; font-size: 11px; }
+  .pos-card > :nth-child(2) { display: none; }
+  .pos-card > :nth-child(3) { grid-area: 1 / 2; }
+  .pos-card > :nth-child(3) > div { font-size: 13px; }
+  .pos-card > :nth-child(4) { grid-area: 1 / 3; }
+  .pos-card > :nth-child(5) { grid-area: 1 / 4; }
+  .pos-card > :nth-child(6) { grid-area: 1 / 5; }
+  .pos-card > :nth-child(12) { grid-area: 1 / 6; justify-self: end; }
+  .pos-card > :nth-child(4) input,
+  .pos-card > :nth-child(5) input,
+  .pos-card > :nth-child(6) input { width: 3.5rem; padding-top: 0.125rem; padding-bottom: 0.125rem; font-size: 0.75rem; }
+  .pos-card > :nth-child(7) { grid-area: 2 / 2; font-size: 11px; line-height: 1.25; color: #64748b; }
+  .pos-card > :nth-child(8) { grid-area: 2 / 3; }
+  .pos-card > :nth-child(8) > div { justify-content: flex-start; gap: 0.25rem; }
+  .pos-card > :nth-child(8) input { width: 3rem; padding-top: 0.125rem; padding-bottom: 0.125rem; border-radius: 0.375rem; font-size: 11px; }
+  .pos-card > :nth-child(8) input + input { width: 2.5rem; }
+  .pos-card > :nth-child(10) { grid-area: 2 / 4; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pos-card > :nth-child(11) { grid-area: 2 / 5; }
+  .pos-card > :nth-child(9) { grid-area: 2 / 6; justify-self: end; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .pos-card > :nth-child(12) svg { width: 0.875rem; height: 0.875rem; }
+  .pos-card-insert { background-color: #fffbeb; padding: 0.25rem 0.75rem; font-size: 11px; color: #b45309; }
+}
+
+/* The app's own zoom (#2693): the page is drawn with CSS `zoom` on the root, which scales every length but leaves the
+   viewport units alone. `100dvh` inside a zoomed page is still the unzoomed window, so a screen pinned to the bottom of
+   the window would hang past it - the sidebar footer and the tender bar were the two that did. Dividing by the zoom
+   gives back the window's own height in the page's own units, so those screens stay exactly one screen tall. */
+:root { --app-zoom: 1; }
+.app-viewport-h { height: calc(100dvh / var(--app-zoom, 1)); }

@@ -20,6 +20,7 @@ from app.main import app  # noqa: E402
 from app.models import Attendance, EmployeeAdvance, PayrollPayment, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
+from support import dec_map  # noqa: E402
 
 MONTH = "2026-03"
 ABSENT = date(2026, 3, 17)     # a Tuesday
@@ -96,10 +97,10 @@ class PayrollWithheld(unittest.TestCase):
         # both: 200 h x 20.00 + 16 h x 20.00 x 1.5 + 500 allowance = 4980.00 gross pay; insurance 11% of 4980.00 = 547.80;
         # tax (4980.00 - 547.80 - 1000) x 10% = 343.22; advance 300.00; net 4980.00 - 300.00 - 547.80 - 343.22 = 3788.98
         posted = self.payment("posted")
-        self.assertEqual(posted, {"amount": 3788.98, "gross_amount": 4980.0, "insurance_withheld": 547.80, "tax_withheld": 343.22, "advance_booked": 300.0})
+        self.assertEqual(dec_map(posted), dec_map({"amount": 3788.98, "gross_amount": 4980.0, "insurance_withheld": 547.80, "tax_withheld": 343.22, "advance_booked": 300.0}))
         # the advance of the other employee was entered by hand: its installment is not part of the booked amounts
         manual = self.payment("manual")
-        self.assertEqual(manual, {"amount": 3788.98, "gross_amount": 4980.0, "insurance_withheld": 547.80, "tax_withheld": 343.22, "advance_booked": 0.0})
+        self.assertEqual(dec_map(manual), dec_map({"amount": 3788.98, "gross_amount": 4980.0, "insurance_withheld": 547.80, "tax_withheld": 343.22, "advance_booked": 0.0}))
         # the whole pay adds up: net + insurance + tax + the whole installment = gross
         self.assertEqual(round(3788.98 + 547.80 + 343.22 + 300.0, 2), 4980.0)
 

@@ -41,6 +41,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.security import verify_password  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Branch, Customer, PurchaseOrder, Sale, Supplier, SupplierPayment, User  # noqa: E402
+from app.modules.auth.setup_token import TOKEN_HEADER, ensure_setup_token  # noqa: E402
 from app.modules.finance import ledger  # noqa: E402
 from app.modules.platform.backups import consistent_backup, inspect_backup  # noqa: E402
 
@@ -51,7 +52,9 @@ def build_source() -> None:
     Base.metadata.create_all(bind=engine)
     c = TestClient(app)
     # a real first run: the setup wizard endpoint, then the owner logs in (no demo data)
-    r = c.post("/api/setup/bootstrap", json={
+    # The first-run write is guarded by the one-time code the server prints (app/modules/auth/setup_token.py), so the
+    # drill presents it exactly as the wizard does. That is the same door a client walks through, not a way around it.
+    r = c.post("/api/setup/bootstrap", headers={TOKEN_HEADER: ensure_setup_token() or ""}, json={
         "pharmacy_name_ar": "صيدلية التجربة", "pharmacy_name_en": "Drill Pharmacy", "branch_name_ar": "الرئيسي", "branch_name_en": "Main",
         "owner_username": "owner", "owner_full_name_ar": "المالك", "owner_full_name_en": "Owner", "owner_password": OWNER_PASSWORD})
     assert r.status_code == 200, r.text

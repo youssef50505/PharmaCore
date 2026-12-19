@@ -35,6 +35,8 @@ describe('Catalogue forms never invent a lot number (#1462)', () => {
     const required = dlg.querySelectorAll('input[required]');
     fireEvent.change(required[0], { target: { value: 'TestMed' } });
     fireEvent.change(required[1], { target: { value: 'اختبار' } });
+    // the barcode is required too and is no longer pre-filled (#1737): a medicine is saved with the number on its pack
+    fireEvent.change(dlg.querySelector('[data-testid="medicine-barcode"]') as HTMLInputElement, { target: { value: '6221001000014' } });
     fireEvent.click(within(dlg).getByRole('button', { name: /save/i }));
     await new Promise((r) => setTimeout(r, 50));
     expect(posts.filter((p) => p.url.includes('/api/medicines') && !p.url.includes('batches'))).toHaveLength(0);

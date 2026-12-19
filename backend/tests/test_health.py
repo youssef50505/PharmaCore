@@ -37,6 +37,31 @@ class HealthTests(unittest.TestCase):
         body = self.client.get("/api/health").json()
         self.assertEqual(body["system"], f"PharmaCore v{main_mod.app.version}")
 
+    def test_health_exposes_the_version_as_its_own_field(self):
+        # `system` is a sentence; a client comparing builds must not have to parse it (#2315 follow-up).
+        r = self.client.get("/api/health")  # no auth: the endpoint stays open like the rest of the body
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual(body["version"], main_mod.app.version)
+        self.assertEqual(body["system"], f"PharmaCore v{body['version']}")  # the two cannot drift
+
+    def test_the_degraded_answer_carries_the_version_too(self):
+        class _Boom:
+            def execute(self, *a, **k):
+                raise RuntimeError("db down")
+
+            def close(self):
+                pass
+
+        original = main_mod.SessionLocal
+        main_mod.SessionLocal = lambda: _Boom()
+        try:
+            r = self.client.get("/api/health")
+        finally:
+            main_mod.SessionLocal = original
+        self.assertEqual(r.status_code, 503)
+        self.assertEqual(r.json()["version"], main_mod.app.version)
+
     def test_health_db_failure_returns_503(self):
         class _Boom:
             def execute(self, *a, **k):

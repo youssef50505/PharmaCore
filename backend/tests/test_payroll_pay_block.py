@@ -16,6 +16,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.models import SystemSetting  # noqa: E402
 from app.modules.hr.attendance_report_service import PAYROLL_DIVISOR_KEY, build_report, pay_block, pay_settings  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
+from support import dec  # noqa: E402
 
 
 def emp(salary=5200.0, schedule="", mult=None, limit=None):
@@ -89,10 +90,10 @@ class PayBlockTests(unittest.TestCase):
     def test_total_is_always_the_sum_of_the_printed_lines(self):
         # odd numbers so rounding could drift if the total were computed separately
         b = pay_block(self.db, emp(salary=3333.33, mult=1.37, limit=77.7), 123.45)
-        self.assertEqual(b["total_pay"], round(b["regular_pay"] + b["overtime_pay"], 2))
+        self.assertEqual(dec(b["total_pay"]), dec(round(b["regular_pay"] + b["overtime_pay"], 2)))
         # the pay lines are computed from the unrounded rate; hourly_rate is the display rounding
-        self.assertEqual(b["regular_pay"], round(3333.33 / 208 * 77.7, 2))
-        self.assertEqual(b["overtime_pay"], round(3333.33 / 208 * 1.37 * 45.75, 2))
+        self.assertEqual(dec(b["regular_pay"]), dec(round(3333.33 / 208 * 77.7, 2)))
+        self.assertEqual(dec(b["overtime_pay"]), dec(round(3333.33 / 208 * 1.37 * 45.75, 2)))
 
     def test_passed_settings_match_self_read_settings(self):
         self.set_divisor(200)

@@ -9,7 +9,8 @@ from app.core.errors import ApiError
 from app.core.security import log_audit
 from app.models import Medicine, Supplier, SupplierPrice, User
 from app.models.base import local_now
-from app.shared.services import D, money_float
+from app.shared.services import D, money_float, tablet_cost
+from app.shared.stock import tablets_per_box
 
 
 def _row(p: SupplierPrice, with_medicine: bool = True) -> dict:
@@ -22,6 +23,12 @@ def _row(p: SupplierPrice, with_medicine: bool = True) -> dict:
         "medicine_name_en": (p.medicine.name_en if p.medicine else "") if with_medicine else "",
         "medicine_name_ar": (p.medicine.name_ar if p.medicine else "") if with_medicine else "",
         "unit_price": money_float(D(p.unit_price)),
+        # the pack the box price is for, and the same money per tablet: a 24-tablet box at 30.00 is 1.2500 a tablet,
+        # a 30-tablet box at 32.00 is 1.0667, so the dearer-looking box is 17% cheaper per tablet (#1740). Without
+        # this the price list and the quote chips only ever compared boxes, and two pack sizes of one drug are two
+        # unrelated catalogue rows.
+        "tablets_per_box": tablets_per_box(p.medicine) if p.medicine is not None else None,
+        "unit_price_per_tablet": tablet_cost(p.unit_price, p.medicine) if p.medicine is not None else None,
         "lead_days": p.lead_days,
         "min_order_qty": p.min_order_qty,
         "updated_at": p.updated_at.isoformat() if p.updated_at else None,
@@ -107,7 +114,7 @@ def best_quotes(db: Session, medicine_ids, with_medicine: bool = True) -> dict:
     if not ids:
         return {}
     rows = (
-        db.query(SupplierPrice).options(joinedload(SupplierPrice.supplier))
+        db.query(SupplierPrice).options(joinedload(SupplierPrice.supplier), joinedload(SupplierPrice.medicine))
         .join(Supplier, Supplier.id == SupplierPrice.supplier_id)
         .filter(SupplierPrice.medicine_id.in_(ids), Supplier.is_active == True)  # noqa: E712
         .all()
