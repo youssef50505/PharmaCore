@@ -48,6 +48,8 @@ describe('ShiftsPage float carry', () => {
     const fn = setup({ id: 5, status: 'open' });
     const btn = await screen.findByRole('button', { name: /فتح الشفت|Open shift/i });
     await waitFor(() => expect(document.querySelector('input[inputmode="decimal"]')).toBeTruthy());
+    const field = document.querySelector('input[inputmode="decimal"]') as HTMLInputElement;
+    await waitFor(() => expect(field.value).toBe('120'));
     fireEvent.click(btn);
     await waitFor(() => expect(openBody(fn).opening_cash).toBe(120));
     expect(screen.queryByTestId('float-notice')).toBeNull();

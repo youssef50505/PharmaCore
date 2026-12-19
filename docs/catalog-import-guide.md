@@ -14,10 +14,16 @@ The system finds the columns by their names. These are the names to use (others 
 | `Dosage form` | Tablet, Capsule, Syrup, Injection... | no | Arabic forms (`قرص`, `شراب`) are understood |
 | `Concentration` | `500 mg`, `125 mg/5 ml` | no | `التركيز` also works |
 | `Unit` | the pack: `Box of 20 tablets`, `Bottle 100 ml` | no | `العبوة` also works |
+| `Strips per box` | how many strips are inside one box, e.g. `2` | no | `عدد الشرائط` also works. See below |
+| `Tablets per strip` | how many tablets (or capsules) are on one strip, e.g. `12` | no | `اقراص في الشريط` also works. See below |
 | `Price` | the public price | yes, more than 0 | `12.50`, `12,50` and Arabic digits are all read |
 | `Barcode` | the number under the barcode | yes, unless you choose "generate in-store barcodes" | see below |
 
+**`Strips per box` and `Tablets per strip` are what let you sell by the strip.** A box of 2 strips of 12 tablets is `Strips per box` = 2 and `Tablets per strip` = 12, so the box holds 24. Leave both columns out and the product comes in as a single unit: the till has no شريط or قرص to offer for it, and there is no price per strip to work out. If you fill only one of the two, the other is taken as 1, which describes a box of one strip, so fill both or neither.
+
 A ready file with the exact headers and three placeholder rows is `backend/scripts/sample_data/catalog_FORMAT_EXAMPLE.csv`.
+The example also carries opening stock (`Quantity`, `Expiry date`, `Batch number`), so it previews as a valid stocked row instead of
+showing a shape the importer would refuse.
 **Every name, price and barcode in it is a placeholder (it says EXAMPLE) and is not medicine data. Do not import it into a real pharmacy.**
 An empty template with the right headers can also be downloaded from the import screen.
 
@@ -43,6 +49,8 @@ Running the same file twice is safe: the second run finds every product again an
 - It fills blanks in existing products. It replaces a value that already exists only if you tick "overwrite".
 - It never guesses: two products that look like the same one but disagree are left for you to decide.
 - It does not add stock. For opening stock, add the columns `Quantity`, `Expiry date`, `Batch number` (one batch per row).
+  `Batch number` is required whenever a row has a quantity: it is the lot printed on the pack, and a recall looks stock up by it,
+  so a row with stock and no batch number is refused instead of being given a made-up number.
 
 ## Official price list
 A price list (code or name plus the new public price) is a different job: it never creates products, only updates prices. Same three steps,

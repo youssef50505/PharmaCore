@@ -15,7 +15,6 @@ from pathlib import Path
 import sqlalchemy as sa
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from tests.support import app_now  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 SCRIPT = ROOT / "scripts" / "seed_pilot.py"
@@ -53,10 +52,12 @@ class SeedPilotTimestampTests(unittest.TestCase):
                  "--sales", "40", "--suppliers", "3", "--purchase-orders", "8", "--months", "3"],
                 cwd=str(ROOT), capture_output=True, text=True, timeout=300)
             self.assertEqual(r.returncode, 0, r.stderr[-2000:])
-            # The database stores wall-clock time in the pharmacy's timezone (app.core.clock), not the host's, so the
-            # upper bound has to be the same clock the seed used: on a UTC runner datetime.now() is two hours behind
-            # Cairo and every seeded row would look like it came from the future.
-            finished = app_now()
+            # The database stores wall-clock time in the pharmacy's timezone (app.core.clock), not the host's. The seed
+            # runs in a subprocess, which does not see conftest's frozen test clock, so the upper bound has to be the
+            # same real pharmacy wall clock the subprocess wrote with - not support.app_now(), which is frozen to the
+            # middle of the month inside pytest (#2764).
+            from app.core import clock as app_clock
+            finished = datetime.now(app_clock.APP_TZ).replace(tzinfo=None)
 
             engine = sa.create_engine(url)
             checked = []

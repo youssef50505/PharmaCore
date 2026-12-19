@@ -19,7 +19,7 @@ Without `PHARMACORE_SECRET_KEY` the server makes a random key and keeps it in th
 (`.secret_key`, mode 600). That is fine for one server, but it is lost on a read-only host and not shared
 between hosts, so set the variable in production.
 
-Run `python backend/scripts/go_live_check.py` for a PASS/FAIL report of this list and more (docs/go-live-readiness.md).
+Run `python backend/scripts/go_live_check.py` for a PASS/FAIL report of this list and more (docs/operations/go-live-readiness.md).
 
 ## Review notes (Nov 2026)
 
@@ -32,6 +32,5 @@ Run `python backend/scripts/go_live_check.py` for a PASS/FAIL report of this lis
   points at, so a live pharmacy runs it with `SMOKE_WRITE_DAY=0`.
 * `compose-smoke` is a required check and boots the stack with `PHARMACORE_STRICT_CONFIG=1`, runs the write day and
   then `safe_upgrade`, which has to report the database up to date.
-* Outdated but not vulnerable (majors, not upgraded here): lucide-react 0.511 (1.x), recharts 2.15 (3.x),
-  typescript 5.8. vite 8.4 and @vitejs/plugin-react 6.3 are the current majors after the frontend upgrade.
-  The fastapi/starlette major upgrade sits in the closed draft PR #277, owner decision still pending.
+* Frontend majors are current: lucide-react 1.x, typescript 7.x, vite 8.4, @vitejs/plugin-react 6.3. recharts is
+  gone (replaced on 2026-12-05 by ~2 KB of in-house SVG, which is what brought the bundle total back to 400 KB).

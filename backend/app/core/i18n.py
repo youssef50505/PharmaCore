@@ -20,6 +20,12 @@ import re
 
 from starlette.requests import Request
 
+from app.shared.values import digits_ar
+
+# One message for both screens: a purchase is a receipt, not an expense and not a drawer payment.
+PURCHASE_NEEDS_RECEIPT = ("purchase_needs_receipt: buying stock is recorded by receiving its purchase order, not from "
+                          "here. Receiving creates the batch and moves the stock.")
+
 _AR_DAY_NAMES = {
     "Monday": "الاثنين",
     "Tuesday": "الثلاثاء",
@@ -32,6 +38,7 @@ _AR_DAY_NAMES = {
 
 # PO and batch status words that appear inside purchasing error details.
 _AR_STATUS_NAMES = {
+    "completed": "مكتمل", "in_transit": "في الطريق", "draft": "مسودة",
     "pending": "معلق", "ordered": "مطلوب", "partial": "استلام جزئي", "received": "مستلم", "cancelled": "ملغي",
     "active": "نشطة", "open": "مفتوح", "awaiting_approval": "مستني الموافقة", "applied": "اتطبق", "recalled": "مسحوبة", "disposed": "متلفة", "returned": "مرتجعة", "expired": "منتهية", "depleted": "منتهية الكمية",
 }
@@ -41,9 +48,96 @@ _AR_STATUS_NAMES = {
 # trailing period where the router omits one). tests/test_error_i18n.py scans the
 # covered routers and fails when a static detail is missing here.
 EXACT: dict[str, str] = {
+    # A new medicine without the barcode printed on its pack, and a barcode-review answer that is neither of the
+    # two the screen offers (#1737). The pack's own number is the thing the pharmacist has in hand.
+    "A printed barcode is required. Choose 'no barcode on the pack' to have one generated.":
+        "باركود العلبة المطبوع مطلوب. لو العلبة مفيهاش باركود اختار «مفيش باركود على العلبة» ويتولّد كود داخلي.",
+    "Action must be 'kept' or 'replaced'.":
+        "الرد على مراجعة الباركود لازم يكون «احتفظ بيه» أو «بدّله بكود داخلي».",
+    # A refusal the server used to send as the text of its own exception (`str(exc)`): the driver, pg_dump or a
+    # library message reached the pharmacist. The sentence is fixed here, and the exception goes to the server log.
+    "Another sale took this stock at the same moment. Check the quantity and try again.":
+        "فيه عملية بيع تانية خدت الكمية دي في نفس اللحظة. راجع الكمية وجرّب تاني.",
+    "The backup could not be created. Nothing changed; try again, and check the server log if it keeps failing.":
+        "معرفناش نعمل النسخة الاحتياطية. مفيش حاجة اتغيرت. جرّب تاني، ولو المشكلة كملت شوف لوج السيرفر.",
+    "This backup file cannot be read: it is damaged or was written with a different key.":
+        "ملف النسخة الاحتياطية ده مش مقروء: يا إما تالف، يا إما متعمول بمفتاح تاني.",
+    "This backup file cannot be used: it is damaged, or it is not a backup of this database.":
+        "ملف النسخة الاحتياطية ده مش صالح: يا إما تالف، يا إما مش نسخة من قاعدة البيانات دي.",
+    "This backup file cannot be restored: it is damaged, or it is not a backup of this database.":
+        "مش هنقدر نسترجع من الملف ده: يا إما تالف، يا إما مش نسخة من قاعدة البيانات دي.",
+    "The restore failed.": "الاسترجاع فشل.",
+    "The backup just written could not be read back, so it was deleted.":
+        "النسخة الاحتياطية اللي اتكتبت لسه مش مقروءة، فاتمسحت.",
+    "This license file cannot be used here: bad signature, another computer, expired or damaged.":
+        "ملف الترخيص ده مش مقبول هنا: التوقيع غلط، أو الملف متعمول لجهاز تاني، أو منتهي، أو تالف.",
+    "This receipt cannot be re-issued in its current state. Check it and try again.":
+        "الفاتورة دي مش هتتصدر تاني في حالتها الحالية. راجعها وجرّب تاني.",
+    # The backup inspection messages (app/modules/platform/backups.py). They are ours and written for the owner,
+    # so they travel in `detail` as they are; this is the Arabic the screen shows.
+    "This backup is encrypted. Set PHARMACORE_BACKUP_KEY to the backup key first.":
+        "النسخة الاحتياطية دي مشفّرة. حط مفتاح النسخ في PHARMACORE_BACKUP_KEY الأول.",
+    "This backup cannot be decrypted: the backup key is wrong.":
+        "مش هنقدر نفك تشفير النسخة دي: مفتاح النسخ غلط.",
+    "pg_restore is not installed on this server; cannot inspect PostgreSQL backups.":
+        "أداة pg_restore مش متسطّبة على السيرفر، فمش هنقدر نفحص نسخ PostgreSQL.",
+    "Backup file is corrupted or not a valid pg_dump archive.":
+        "ملف النسخة تالف، أو مش أرشيف pg_dump صالح.",
+    "Backup file is corrupted or not a valid SQLite database.":
+        "ملف النسخة تالف، أو مش قاعدة بيانات SQLite صالحة.",
+    "Backup file is incomplete (missing core pharmacy tables).":
+        "النسخة ناقصة: جداول الصيدلية الأساسية مش موجودة فيها.",
+    "invalid backup name": "اسم ملف النسخة غير صالح.",
+    "backup path escapes the backup folder": "مسار الملف بيخرج بره مجلد النسخ.",
+    # The queue the shrink-only guard tracks (backend/tests/test_error_messages_arabic_coverage.py), batch 1: the
+    # refusals whose detail is one fixed sentence. A machine token (`session_closed`, `not_locked`, ...) is not
+    # translated here on purpose - the frontend matches on it - so those got a row in errorMessages.ts instead.
+    "Only the owner can reset a PIN.": "تصفير الرقم السري للمالك بس.",
+    "Only the owner can do this.": "الحاجة دي للمالك بس.",
+    "Only the owner can change the books.": "تعديل الدفاتر للمالك بس.",
+    "Only the owner or an admin can merge customer cards.": "دمج كروت العملاء للمالك أو الأدمن بس.",
+    "A card cannot be merged into itself.": "مينفعش تدمج الكارت في نفسه.",
+    "Preview the merge first; the merge carries the snapshot of what was previewed.":
+        "اعمل معاينة للدمج الأول؛ الدمج بيمشي على اللي اتشاف في المعاينة.",
+    "One of the two cards changed after the preview. Preview the merge again.":
+        "واحد من الكارتين اتغيّر بعد المعاينة. اعمل معاينة تاني.",
+    "No opening balance is recorded for this party.": "مفيش رصيد افتتاحي مسجّل للطرف ده.",
+    "Not allowed.": "مش مسموح.",
+    "Diagnostics bundle is too large.": "ملف التشخيص أكبر من المسموح.",
+    "Not a diagnostics bundle.": "الملف ده مش ملف تشخيص.",
+    "A held invoice needs at least one line.": "الفاتورة المعلّقة لازم يكون فيها سطر واحد على الأقل.",
+    "This held invoice is not here.": "الفاتورة المعلّقة دي مش موجودة.",
+    # The framework's own sentences. FastAPI and Starlette raise these themselves - a path that does not exist, a
+    # method that is not allowed, a bare 500 - and no router wrote them, so the catalog missed them and an Arabic
+    # screen answered "Not Found" in English on every wrong link. Every status default the handlers can produce
+    # has a line here.
+    "Not Found": "الصفحة أو الطلب ده مش موجود.",
+    "Method Not Allowed": "الطلب ده مش مسموح بالطريقة دي.",
+    "Unauthorized": "لازم تسجّل الدخول الأول.",
+    "Forbidden": "مالكش صلاحية تعمل العملية دي.",
+    "Bad Request": "الطلب غير صالح.",
+    "Internal Server Error": "حصل خطأ في السيرفر. جرّب تاني.",
+    "Conflict": "حصل تعارض مع طلب تاني. حدّث الصفحة وجرّب تاني.",
+    "Unprocessable Entity": "البيانات المرسلة غير صالحة.",
+    "Too Many Requests": "حاولت كتير في وقت قصير. استنى شوية وجرّب تاني.",
+    "Service Unavailable": "السيرفر مش متاح دلوقتي. جرّب تاني بعد شوية.",
+    "Request Timeout": "الطلب خد وقت أطول من المسموح. جرّب تاني.",
+    "Gateway Timeout": "السيرفر مش رد في الوقت. جرّب تاني.",
+    "Bad Gateway": "حصلت مشكلة في الاتصال بالسيرفر. جرّب تاني.",
+    "Gone": "الحاجة دي مبقاش ليها وجود.",
+    "Precondition Failed": "البيانات اتغيرت من ساعتها. حدّث الصفحة وجرّب تاني.",
+    "Precondition Required": "الطلب ناقص شرط لازم.",
+    "Payload Too Large": "البيانات المرسلة أكبر من المسموح.",
+    "Request Entity Too Large": "البيانات المرسلة أكبر من المسموح.",
+    "Unsupported Media Type": "نوع الملف المرسل غير مدعوم.",
+    "Not Acceptable": "صيغة الطلب غير مقبولة.",
+    "Not Implemented": "الخاصية دي مش متاحة دلوقتي.",
+    "Payment Required": "العملية دي محتاجة دفع.",
+    "Locked": "السجل مقفول.",
     "No image.": "مفيش صورة للصنف ده.",
     "Invalid image data.": "بيانات الصورة غير صالحة.",
     "Medicine not found.": "الدواء غير موجود.",
+    "Only the owner can approve a selling-price change past the limit.": "موافقة تغيير سعر البيع فوق الحد دي للمالك بس.",
     "Image must be JPEG, PNG or WebP.": "الصورة لازم تكون JPEG أو PNG أو WebP.",
     "Image is larger than 100 KB after resizing.": "الصورة أكبر من 100 كيلوبايت بعد التصغير.",
     "No medicine found matching this barcode.": "مفيش دواء بالباركود ده.",
@@ -105,6 +199,8 @@ EXACT: dict[str, str] = {
     "Give the drawer a name.": "ادّي الدرج اسم.",
     "That drawer has no open shift in this branch.": "الدرج ده مفيش عليه شفت مفتوح في الفرع.",
     "That drawer belongs to someone else. Open a shift on your own drawer, or choose your own drawer.": "الدرج ده بتاع حد تاني. افتح وردية على درجك أنت، أو اختار درجك.",
+    "Cash goes into the drawer: open a shift on your drawer before taking a cash payment from the customer.": "الكاش بيتحط في الدرج. افتح وردية على درجك قبل ما تسجل دفعة كاش من العميل.",
+    "return_wrong_branch: this sale was made in another branch. The refund has to come out of the drawer that took the money, in that branch.": "return_wrong_branch: الفاتورة دي اتعملت في فرع تاني. المرتجع لازم يخرج من الدرج اللي استلم الفلوس، في الفرع ده.",
     "This record belongs to another drawer.": "السجل ده تابع لدرج تاني.",
     "Open a shift for this branch before recording a sale.": "افتح شفت للفرع ده قبل ما تسجل بيع.",
     "A member of this shift is already in another open shift.": "في عضو من الشفت ده موجود في شفت مفتوح تاني.",
@@ -286,6 +382,7 @@ EXACT: dict[str, str] = {
     "Your role cannot see customer purchase history.": "دورك مش مسموح له يشوف سجل مشتريات العملاء.",
     "Your role cannot work with customer accounts.": "دورك مش مسموح له يشتغل على حسابات العملاء.",
     "Payment method must be cash, card, instapay or wallet.": "طريقة الدفع لازم تكون كاش أو كارت أو إنستا باي أو محفظة.",
+    "Refund method must be cash, card, instapay or wallet.": "طريقة الاسترداد لازم تكون كاش أو كارت أو إنستا باي أو محفظة.",
     "The user may only take payments in their own branch.": "المستخدم يقدر يستلم دفعات في فرعه بس.",
     "This idempotency key was used for a different payment.": "مفتاح التكرار ده اتستخدم في دفعة تانية.",
     "Only administrators or pharmacists can manage drivers.": "بس المالك أو الصيدلي يقدر يدير السائقين.",
@@ -306,6 +403,9 @@ EXACT: dict[str, str] = {
     "Your role cannot see insurance companies.": "دورك مش مسموح له يشوف شركات التأمين.",
     "The amount must be at least 0.01.": "المبلغ لازم يكون 0.01 على الأقل.",
     "Method must be bank, cash or cheque.": "طريقة الدفع لازم تكون تحويل بنكي أو كاش أو شيك.",
+    # a purchase is a receipt, not an expense or a drawer payment
+    PURCHASE_NEEDS_RECEIPT: "purchase_needs_receipt: شراء بضاعة بيتسجل من استلام أمر الشراء، مش من هنا. "
+                            "الاستلام هو اللي بيعمل الدفعة ويحدّث المخزون.",
     # suppliers, purchase orders, supplier prices (purchasing module)
     "Permission denied. You do not have purchasing access.": "مش مسموح. مفيش عندك صلاحية المشتريات.",
     "Purchase order not found.": "أمر الشراء غير موجود.",
@@ -330,6 +430,7 @@ EXACT: dict[str, str] = {
     "This branch is deactivated and takes no new expenses.": "هذا الفرع موقوف. مينفعش تتسجل عليه مصروفات جديدة.",
     "This month is not over yet. Close it after its last day.": "الشهر ده لسه ما خلصش. اقفله بعد آخر يوم فيه.",
     "month_not_finished": "الشهر ده لسه ما خلصش.",
+    "payroll_month_not_locked": "اقفل شهر الرواتب الأول عشان المبالغ تتثبت.",
     "Your account is not linked to a branch.": "حسابك مش مربوط بفرع.",
     # inventory: stock adjustments, stocktake, stock counts, shortages
     "Matching batch not found in this branch.": "مفيش تشغيلة مطابقة في الفرع ده.",
@@ -358,6 +459,8 @@ EXACT: dict[str, str] = {
     "Import run not found.": "عملية الاستيراد دي مش موجودة.",
     "User is not assigned to a branch.": "المستخدم ده مش مربوط بفرع.",
     "Remittance amount must be at least 0.01 EGP.": "مبلغ التوريد لازم يكون 0.01 جنيه على الأقل.",
+    "A remittance must name the authority it pays: insurance, tax or employer share.":
+        "التوريد لازم يحدد الجهة اللي بيتدفع لها: التأمينات، أو الضريبة، أو حصة الشركة.",
     "There is nothing left to remit: the insurance, income tax and employer share payables are already settled.":
         "مفيش حاجة متبقية للتوريد: مستحقات التأمينات والضريبة وحصة الشركة كلها اتسددت.",
     "Another request is still holding this record. Nothing was changed; try again.":
@@ -367,6 +470,11 @@ EXACT: dict[str, str] = {
 # Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
 # filled from the match groups in order). Day names are re-mapped to Arabic.
 PATTERNS: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"^This adjustment moves ([\d.,]+) of stock value, over the owner's limit\. The owner has to record it\.$"), "التسوية دي بتحرّك مخزون بقيمة {0}، أكبر من حد المالك. لازم المالك يسجّلها بنفسه."),
+    (re.compile(r"^Backup file failed its integrity check: (.+)$"), "النسخة فشلت في فحص السلامة: {0}"),
+    (re.compile(r"^VAT treatment must be one of (.+); got (.+)\.$"), "نوع ضريبة القيمة المضافة لازم يكون واحد من {0}؛ جالك {1}."),
+    (re.compile(r"^(.+) is not a reason for (\w+); use one of (.+)\.$"), "{0} مش سبب صالح لـ {1}؛ استخدم واحد من {2}."),
+    (re.compile(r"^No medicine with id (\d+)\.$"), "مفيش دواء بالرقم {0}."),
     (re.compile(r"^Cash expense is above the approval limit \(([\d.]+) EGP\)\. Send it as a shift cash-out request for the owner to approve\.$"), "المصروف النقدي أعلى من حد الموافقة ({0} جنيه). سجّله كطلب سحب من الدرج ليوافق عليه المالك."),
     (re.compile(r"^(\S+) belongs to another branch\.$"), "{0} تابع لفرع تاني."),
     (re.compile(r"^(\S+) cannot be responsible for the drawer\.$"), "{0} مش ممكن يكون مسؤول عن الدرج."),
@@ -393,21 +501,38 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^(.+): This medicine is not sold by strip\.$"), "{0}: الدواء ده ما بيتباعش بالشريط."),
     (re.compile(r"^(.+): Unknown unit\.$"), "{0}: وحدة البيع غير معروفة."),
     # stock transfers: status check on receive/cancel, and the FEFO shortage without the POS medicine-name prefix
-    (re.compile(r"^This transfer is '(\w+)', not in transit\.$"), "التحويل ده حالته '{0}'، مش في الطريق."),
+    # {st0}: the status is a word of ours, so it is named in the reader's language too
+    (re.compile(r"^This transfer is '(\w+)', not in transit\.$"), "التحويل ده حالته '{st0}'، مش في الطريق."),
     (re.compile(r"^Insufficient non-expired stock \(requested (\d+), available (\d+)\)\. Expired batches are blocked\.$"), "المخزون الصالح مش كفاية (المطلوب {0}، المتاح {1}). التشغيلات المنتهية مش متاحة."),
+    # the same refusal with the unit spelled out and no medicine name in front: this is the one a transfer raises,
+    # and it was the only refusal on the transfers screen still answered in English (#1791)
+    (re.compile(r"^Insufficient non-expired stock \(requested (\d+) tablets, available (\d+)\)\. Expired batches are blocked\.$"), "المخزون الصالح مش كفاية (المطلوب {0} حبة، المتاح {1}). التشغيلات المنتهية ممنوع بيعها."),
     (re.compile(r"^Duplicate barcode (.+) in CSV rows (\d+) and (\d+)\.$"), "الباركود {0} مكرر في صفوف CSV {1} و {2}."),
     (re.compile(r"^Invalid numeric value in CSV row (\d+)\.$"), "قيمة رقمية غير صالحة في صف CSV رقم {0}."),
     (re.compile(r"^Negative price or stock not allowed in CSV row (\d+)\.$"), "السعر أو المخزون لا يمكن أن يكون سالب في صف CSV رقم {0}."),
     (re.compile(r"^Price is too large in CSV row (\d+)\.$"), "السعر كبير جدا في صف CSV رقم {0}."),
     (re.compile(r"^Batch '(.+)' already exists for this medicine at this branch\.$"), "التشغيلة '{0}' موجودة بالفعل لنفس الدواء في الفرع ده."),
+    # two rows of one lot cannot carry one expiry: the refusal names the date that is taken and the way out (#1906)
+    (re.compile(r"^Lot '(.+)' already has a batch in this branch expiring on (\d{2}/\d{2}/\d{4})\. Choose a different expiry date for this batch, or correct that one instead\.$"), "التشغيلة '{0}' فيها بالفعل دفعة في الفرع ده بتنتهي في {1}. اختار تاريخ انتهاء تاني للدفعة دي، أو صحّح الدفعة التانية."),
+    (re.compile(r"^Batch '(.+)' with expiry (\d{2}/\d{2}/\d{4}) already exists for this medicine at this branch\. Add the stock to that batch, or use the expiry date printed on the box\.$"), "التشغيلة '{0}' بتاريخ انتهاء {1} موجودة بالفعل لنفس الدواء في الفرع ده. ضيف الكمية على الدفعة دي، أو استخدم تاريخ الانتهاء اللي على العلبة."),
     (re.compile(r"^Medicine #(\d+) not found\.$"), "الدواء رقم {0} مش موجود."),
+    # a lot with no supplier cannot go back to one (#1787): the refusal names the lot and the way out
+    (re.compile(r"^Batch (.+) has no supplier on it; nothing could be credited\. Dispose of it instead, so the loss is recorded\.$"), "الدفعة {0} ملهاش مورد، فمفيش حد هيتسجل له رصيد. اعملها إعدام بدل كده عشان الخسارة تتسجل."),
     # customers: a payment bigger than the debt, a bad date range, a bad list limit
     (re.compile(r"^The customer owes ([\d.]+); cannot take more\.$"), "العميل عليه {0}؛ مش ممكن تستلم أكتر من كده."),
     (re.compile(r"^The customer owes ([\d.]+); cannot write off more\.$"), "العميل عليه {0}؛ مش ممكن تشطب أكتر من كده."),
     (re.compile(r"^This number is already on file for (.+)\.$"), "الرقم ده مسجل بالفعل للعميل {0}."),
     (re.compile(r"^The company owes ([\d.]+); cannot settle more\.$"), "الشركة عليها {0}؛ مش ممكن تسجل دفعة أكبر من كده."),
+    (re.compile(r"^This customer already has an active policy with this company \(policy #(\d+)\)\. Edit that one, or switch it off first\.$"), "العميل عنده وثيقة نشطة بالفعل مع الشركة دي (وثيقة #{0}). عدّل الوثيقة الموجودة أو وقّفها الأول."),
     (re.compile(r"^A drawer can only be named for a cash settlement\.$"), "الصندوق بيتحدد للدفعة الكاش بس."),
     (re.compile(r"^The named drawer is not open\.$"), "الصندوق اللي اخترته مش مفتوح."),
+    # a settlement taken back (#1981): the reason, the missing row, the second attempt, the closed drawer
+    (re.compile(r"^Give a reason for reversing this settlement\.$"), "اكتب سبب عكس التسوية دي."),
+    (re.compile(r"^No such settlement for this company\.$"), "مفيش تسوية بالرقم ده للشركة دي."),
+    (re.compile(r"^This settlement was already reversed\.$"), "التسوية دي اتعكست بالفعل."),
+    (re.compile(r"^The drawer of shift #(.+?) is closed; reopen it before reversing this cash settlement\.$"), "صندوق وردية #{0} مقفول؛ افتحه تاني قبل ما تعكس الدفعة الكاش دي."),
+    # the returns path (#1710): the medicine, how many are coming back and how many can, in Arabic digits
+    (re.compile(r"^Cannot return (\d+) tablets of (.+): only (\d+) left to return\.$"), "{1}: مينفعش ترجّع {d0} حبة. اللي لسه ممكن يترجع من الفاتورة دي {d2} حبة بس."),
     (re.compile(r"^(from|to) must be YYYY-MM-DD\.$"), "{0} لازم يكون بالصيغة YYYY-MM-DD."),
     (re.compile(r"^limit must be between 1 and (\d+)\.$"), "الحد لازم يكون بين 1 و{0}."),
     # suppliers, purchase orders (purchasing module); {st0} is a PO or batch status word in Arabic
@@ -443,7 +568,57 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Row (\d+): lot (.+) is under an open recall and cannot be added\. Nothing was imported\.$"), "السطر {0}: التشغيلة {1} عليها سحب من السوق مفتوح ومينفعش تتضاف. مفيش حاجة اتستوردت."),
     (re.compile(r"^Lot (.+) is under an open recall and cannot be added as opening stock\. Nothing was imported\.$"), "التشغيلة {0} عليها سحب من السوق مفتوح ومينفعش تتضاف كمخزون افتتاحي. مفيش حاجة اتستوردت."),
     (re.compile(r"^Lot (.+) is under an open recall and cannot be added\.$"), "التشغيلة {0} عليها سحب من السوق مفتوح ومينفعش تتضاف."),
+    # a selling price moved past the shop's limit: the old price, the new one, the percentage and the limit all stay
+    # in the sentence, because the person confirming has to see every one of them
+    (re.compile(r"^Changing the selling price from (.+?) to (.+?) is (.+?)%, above the (.+?) limit\. Confirm the new price to save it\.$"),
+     "تغيير سعر البيع من {0} لـ{1} نسبة {2}%، والحد {3}%. أكّد السعر الجديد عشان يتحفظ."),
+    (re.compile(r"^The selling price is (.+?), so this move to (.+?) has no percentage to measure; the limit is (.+?)\. Confirm the new price to save it\.$"),
+     "سعر البيع {0}، فمفيش نسبة تتقاس بيها الحركة دي لـ{1}؛ والحد {2}%. أكّد السعر الجديد عشان يتحفظ."),
 ]
+
+
+# The framework's own sentences - a path that does not exist, a method that is not allowed, a body over the limit.
+# No router wrote them, so they are not in the catalog, and an Arabic screen used to answer them in English. They are
+# keyed by status, not by phrase: the phrase is the library's, and it moves under us (413 is "Request Entity Too
+# Large" on one Python and "Content Too Large" on the next), while the status is ours.
+STATUS_DEFAULTS: dict[int, str] = {
+    400: "الطلب غير صالح.",
+    401: "لازم تسجّل الدخول الأول.",
+    403: "مالكش صلاحية تعمل العملية دي.",
+    404: "الصفحة أو الطلب ده مش موجود.",
+    405: "الطلب ده مش مسموح بالطريقة دي.",
+    406: "صيغة الطلب غير مقبولة.",
+    409: "حصل تعارض مع طلب تاني. حدّث الصفحة وجرّب تاني.",
+    410: "الحاجة دي مبقاش ليها وجود.",
+    412: "البيانات اتغيرت من ساعتها. حدّث الصفحة وجرّب تاني.",
+    413: "البيانات المرسلة أكبر من المسموح.",
+    415: "نوع الملف المرسل غير مدعوم.",
+    422: "البيانات المرسلة غير صالحة.",
+    423: "السجل مقفول.",
+    428: "الطلب ناقص شرط لازم.",
+    429: "حاولت كتير في وقت قصير. استنى شوية وجرّب تاني.",
+    500: "حصل خطأ في السيرفر. جرّب تاني.",
+    501: "الخاصية دي مش متاحة دلوقتي.",
+    502: "حصلت مشكلة في الاتصال بالسيرفر. جرّب تاني.",
+    503: "السيرفر مش متاح دلوقتي. جرّب تاني بعد شوية.",
+    504: "السيرفر مش رد في الوقت. جرّب تاني.",
+}
+
+
+def translate_status_default(status: int, detail):
+    """Arabic for a detail that is only the framework's own phrase for this status; anything a router wrote is left
+    alone (it goes through the catalog). Matched on the status, so a Python upgrade cannot quietly untranslate it."""
+    from http import HTTPStatus
+
+    if not isinstance(detail, str):
+        return detail
+    try:
+        phrase = HTTPStatus(status).phrase
+    except ValueError:
+        return detail
+    if detail != phrase:
+        return detail
+    return STATUS_DEFAULTS.get(status, detail)
 
 
 def wants_arabic(request: Request) -> bool:
@@ -469,6 +644,10 @@ def translate_detail(detail: str) -> str:
                 out = out.replace("{" + str(i) + "}", g)
                 out = out.replace("{day" + str(i) + "}", _AR_DAY_NAMES.get(g, g))
                 out = out.replace("{st" + str(i) + "}", _AR_STATUS_NAMES.get(g, g))
+                # {dN}: a count in Arabic-Indic digits, the way the screen writes numbers (#1710). Only the marker
+                # the template actually carries is converted: not every group is a number.
+                if "{d" + str(i) + "}" in out:
+                    out = out.replace("{d" + str(i) + "}", digits_ar(g))
             return out
     return detail
 

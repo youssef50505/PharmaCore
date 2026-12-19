@@ -1,4 +1,4 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, Page } from './fixtures';
 import { createRequire } from 'node:module';
 
 // Automated accessibility scan (axe-core, WCAG 2.0 A and AA rules) of the main pages, Arabic and English,

@@ -1,9 +1,9 @@
 """Cash-out requests and drawer payments during an open shift (limits, owner approval, voiding)."""
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core import clock
 from app.core.attribution import current_session_id
 from app.core.database import WRITE_LOCK
@@ -14,6 +14,8 @@ from app.core.permissions import (
     can_see_expected_cash,
 )
 from app.core.security import log_audit
+from app.modules.finance import ledger as finance_ledger
+from app.core.i18n import PURCHASE_NEEDS_RECEIPT
 from app.models import (
     CashOutRequest, Expense, Shift, User,
 )
@@ -21,7 +23,7 @@ from app.shared.dedupe import pg_serialize, window_start
 from app.shared.services import D, money_float, money_round
 from app.modules.pos.shift_read_model import (
     CASH_OUT_CATEGORIES, cash_outs, cash_out_threshold,
-    cash_out_requests_out, drawer_condition,
+    cash_out_requests_out, drawer_condition, shift_figures,
 )
 from app.modules.pos.shift_lifecycle import user_holds_drawer
 from app.modules.pos.schemas import CashOutDecision, CashOutReject, ShiftCashOut
@@ -37,6 +39,8 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
     """Record money paid out of the drawer. It lowers the expected cash, so the closing count does not show a shortage."""
     if not can_manage_drawer(current_user):
         raise ApiError(403, "drawer_forbidden", "You are not allowed to record drawer payments.")
+    if payload.category in finance_ledger.PURCHASE_CATEGORIES:
+        raise ApiError(400, "purchase_needs_receipt", PURCHASE_NEEDS_RECEIPT)
     if payload.category not in CASH_OUT_CATEGORIES:
         raise ApiError(400, "cash_out_category_invalid", "Unknown category.")
     amount = money_round(D(payload.amount))  # what is stored is what is compared with the limit
@@ -82,6 +86,11 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
                 Expense.category != "supplier_payment").all()), Decimal("0"))
             already += sum((D(r.amount) for r in db.query(CashOutRequest).filter(
                 CashOutRequest.shift_id == shift.id, CashOutRequest.status == "pending").all()), Decimal("0"))
+        # The `not is_owner(current_user)` in this condition is load bearing for authorization, not only for the limit:
+        # a request exists only for a non-owner, which is what makes `approve_cash_out` safe with a plain `is_owner`
+        # check and no "the approver is not the requester" comparison. If the owner ever files a request, or the limit
+        # is ever applied to them, the owner can approve their own payout. tests/test_cashout_request_never_owner_1868.py
+        # pins it; do not simplify this condition without reading that test.
         if limit > 0 and not is_owner(current_user) and already + amount > limit:
             dup_req = (db.query(CashOutRequest)
                        .filter(CashOutRequest.shift_id == shift.id, CashOutRequest.requested_by == current_user.id, CashOutRequest.status == "pending",
@@ -109,11 +118,30 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
                       session_id=current_session_id(), created_at=clock.now())
         db.add(exp)
         db.flush()
+        # A drawer can be asked to pay out more cash than it holds (an electricity bill on a quiet morning). The
+        # owner may still need it paid, so this never blocks the payment: it names the figure the payout leaves the
+        # drawer at, because that is how a shift closes short with nobody able to say why. The figure is the same
+        # `shift_figures` the close shows, so the warning and the count cannot disagree.
+        warning = None
+        before = D(shift_figures(db, shift).get("expected_cash") or 0) + amount  # the drawer before this payout
+        if before < amount:
+            warning = {"expected_cash": money_float(before), "amount": money_float(amount),
+                       "shortfall": money_float(money_round(amount - before)), "blocking": False}
         log_audit(db, "SHIFT_CASH_OUT", "expense", str(exp.id),
                   f"Shift {shift.id}: {exp.category} {exp.amount:.2f} EGP, {exp.description}, receipt {exp.reference_no or 'none'}",
                   user=current_user, severity="warning" if not exp.reference_no else "info")
+        if finance_ledger.defaulted_expense_account(exp.category):
+            log_audit(db, "EXPENSE_CATEGORY_DEFAULTED", "expense", str(exp.id),
+                      f"{exp.category} has no account of its own in the chart, so it is booked to "
+                      f"{finance_ledger.DEFAULT_EXPENSE_ACCOUNT} (miscellaneous).",
+                      user=current_user, severity="warning")
         db.commit()
-    return {"id": exp.id, "amount": exp.amount, "cash_outs": cash_outs(db, shift), "requests": cash_out_requests_out(db, shift, current_user)}
+    out = {"id": exp.id, "amount": exp.amount}
+    if warning:
+        out["warning"] = warning
+    out["cash_outs"] = cash_outs(db, shift)
+    out["requests"] = cash_out_requests_out(db, shift, current_user)
+    return out
 
 
 def shift_cash_out_void(db: Session, current_user: User, shift_id: int, expense_id: int):
@@ -174,6 +202,11 @@ def approve_cash_out(db: Session, current_user: User, request_id: int, payload: 
         req.decision_note = (payload.note if payload else "").strip()
         log_audit(db, "SHIFT_CASH_OUT_APPROVED", "cash_out_request", str(req.id),
                   f"Shift {shift.id}: owner approved {req.amount:.2f} EGP ({req.description}), expense {exp.id}.", user=current_user)
+        if finance_ledger.defaulted_expense_account(exp.category):
+            log_audit(db, "EXPENSE_CATEGORY_DEFAULTED", "expense", str(exp.id),
+                      f"{exp.category} has no account of its own in the chart, so it is booked to "
+                      f"{finance_ledger.DEFAULT_EXPENSE_ACCOUNT} (miscellaneous).",
+                      user=current_user, severity="warning")
         db.commit()
     return {"id": req.id, "status": req.status, "expense_id": exp.id, "cash_outs": cash_outs(db, shift), "requests": cash_out_requests_out(db, shift, current_user)}
 

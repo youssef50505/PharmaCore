@@ -3,13 +3,22 @@ import { Activity, Download, RefreshCw } from 'lucide-react';
 import { apiRequest, apiDownload } from '@/shared/api/api';
 import { getDesktopBridge } from '@/shared/lib/desktop';
 import { useApp } from '@/shared/state/AppContext';
-import { formatNum } from '@/shared/i18n/i18n';
+import { formatSize, formatNum } from '@/shared/i18n/i18n';
 import { AR_DAYS, AR_HOURS, arCountPhrase } from '@/shared/i18n/arabicCount';
 
 export interface SystemStatus {
   generated_at: string;
   database: { engine: string; size_mb: number | null };
-  last_backup: { filename: string | null; created_at: string | null; age_hours: number | null; count: number };
+  last_backup: {
+    filename: string | null;
+    created_at: string | null;
+    age_hours: number | null;
+    count: number;
+    /** Whether this machine could restore the newest copy. null: taken before the version was recorded. */
+    restorable?: boolean | null;
+    dump_version?: string | null;
+    restore_version?: string | null;
+  };
   errors: { server_errors_24h: number; failed_logins_24h: number };
   migrations: { state: 'up_to_date' | 'pending' | 'not_tracked' | 'newer_database'; current: string | null; head: string | null; pending: string[] };
   log_format: string;
@@ -31,7 +40,7 @@ export function backupTone(s: SystemStatus['last_backup']): Tone {
 }
 
 export function backupAgeText(hours: number | null, ar: boolean): string {
-  if (hours === null) return ar ? 'مفيش نسخة احتياطية لحد دلوقتي' : 'No backup yet';
+  if (hours === null) return ar ? 'لا توجد نسخة احتياطية لحد دلوقتي' : 'No backup yet';
   if (hours < 1) return ar ? 'من أقل من ساعة' : 'less than an hour ago';
   if (hours < 48) {
     const h = Math.round(hours);
@@ -93,7 +102,7 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
     {
       key: 'db',
       title: ar ? 'قاعدة البيانات' : 'Database',
-      value: data.database.size_mb === null ? '-' : `${formatNum(data.database.size_mb, lang, 2)} MB`,
+      value: data.database.size_mb === null ? '-' : formatSize(data.database.size_mb * 1024 * 1024, lang),
       note: data.database.engine === 'postgresql' ? 'PostgreSQL' : 'SQLite',
       tone: 'neutral',
     },
@@ -101,17 +110,23 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
       key: 'backup',
       title: ar ? 'آخر نسخة احتياطية' : 'Last backup',
       value: backupAgeText(data.last_backup.age_hours, ar),
-      note: data.last_backup.count > 0
-        ? (ar ? `${formatNum(data.last_backup.count, lang)} نسخة محفوظة` : `${formatNum(data.last_backup.count, lang)} saved`)
-        : (ar ? 'اضغط "إنشاء نسخة احتياطية الآن"' : 'Use "Create Backup Snapshot Now"'),
-      tone: backupTone(data.last_backup),
+      // A snapshot this machine cannot restore is not a healthy backup, however fresh it is: it says so here, on
+      // the panel the owner opens when something feels wrong, in the same words as the backups list (#2314).
+      note: data.last_backup.restorable === false
+        ? (ar
+          ? `النسخة دي مش هترجع على السيرفر ده — مكتوبة بـpg_dump ${data.last_backup.dump_version ?? '؟'} والموجود ${data.last_backup.restore_version ?? '؟'}`
+          : `This copy will not restore on this server - written by pg_dump ${data.last_backup.dump_version ?? '?'}, this server has ${data.last_backup.restore_version ?? '?'}`)
+        : data.last_backup.count > 0
+          ? (ar ? `${formatNum(data.last_backup.count, lang)} نسخة محفوظة` : `${formatNum(data.last_backup.count, lang)} saved`)
+          : (ar ? 'اضغط "إنشاء نسخة احتياطية الآن"' : 'Use "Create Backup Snapshot Now"'),
+      tone: data.last_backup.restorable === false ? 'bad' : backupTone(data.last_backup),
     },
     {
       key: 'errors',
       title: ar ? 'أخطاء السيرفر (٢٤ ساعة)' : 'Server errors (24 h)',
       value: String(data.errors.server_errors_24h),
       note: data.errors.server_errors_24h === 0
-        ? (ar ? 'مفيش أخطاء' : 'No errors')
+        ? (ar ? 'لا توجد أخطاء' : 'No errors')
         : (ar ? 'راجع سجل السيرفر بالـ request id' : 'Check the server log by request id'),
       tone: data.errors.server_errors_24h === 0 ? 'ok' : 'warn',
     },
@@ -188,7 +203,9 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
             <div key={c.key} data-testid={`health-${c.key}`} className={`rounded-xl border p-3 ${TONE[c.tone]}`}>
               <div className="text-[11px] font-bold opacity-80">{c.title}</div>
               <div className="text-lg font-black mt-0.5">{c.key === 'db' ? <span dir="ltr">{c.value}</span> : c.value}</div>
-              <div className="text-[11px] opacity-80 mt-0.5">{c.note}</div>
+              {/* the row's direction follows the interface language, never the container: an English sentence
+                  inside an RTL box lays its fragments out backwards and reads as the opposite claim (#2314) */}
+              <div dir={ar ? 'rtl' : 'ltr'} className="text-[11px] opacity-80 mt-0.5">{c.note}</div>
             </div>
           ))}
         </div>

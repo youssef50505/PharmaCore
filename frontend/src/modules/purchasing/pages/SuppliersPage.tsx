@@ -8,6 +8,7 @@ import { Truck, Plus, PackageCheck, CreditCard, Upload, X, Pencil, FileText, Ban
 import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
 import { canImportContacts } from '@/shared/lib/contactsImport';
 import { apiRequest, fetchAllMedicines, retryKeyFor } from '@/shared/api/api';
+import { IdempotencyBanner, refusalOf, IdempotencyRefusalKind } from '@/shared/ui/IdempotencyBanner';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 import { SupplierPricesPanel, QuoteHint } from '@/modules/purchasing/components/SupplierPricesPanel';
@@ -23,6 +24,19 @@ const PAY_METHOD_LABEL: Record<string, [string, string]> = {
 };
 
 const PO_STATUS_AR: Record<string, string> = { pending: 'معلق', ordered: 'مطلوب', partial: 'استلام جزئي', received: 'مستلم', cancelled: 'ملغي' };
+
+// The receipts have to add up to the line they came on, and the comparison is in whole tablets: a lot of 7 tablets
+// out of a 10-tablet box is 7, never 0.7 of anything. Dividing into boxes made a false alarm on every pack that does
+// not divide evenly, and a warning that cries wolf is one people learn to ignore (#1784).
+const lotsTablets = (lots: any[]) => (lots || []).reduce(
+  (t: number, l: any) => t + Number(l.boxes || 0) * Math.max(1, Number(l.units_per_box || 1)) + Number(l.loose_units || 0), 0);
+const lotsBoxes = (lots: any[]) => (lots || []).reduce((t: number, l: any) => t + Number(l.boxes || 0), 0);
+const lotsLoose = (lots: any[]) => (lots || []).reduce((t: number, l: any) => t + Number(l.loose_units || 0), 0);
+// the line counts boxes; the tablets it stands for are whole tablets too, whatever the multiplication rounds to
+const lineTablets = (it: any, lots: any[]) => {
+  const upb = Math.max(1, Number((lots || [])[0]?.units_per_box || 1));
+  return Math.round(Number(it.quantity_received || 0) * upb);
+};
 
 export const SuppliersPage: React.FC = () => {
   const { user, lang, pick, money, branches, selectedBranchId, notify } = useApp();
@@ -57,6 +71,10 @@ export const SuppliersPage: React.FC = () => {
   const canManage = hasAnyRole(user?.role, ['admin', 'pharmacist', 'inventory_manager']);
 
   const [supForm, setSupForm] = useState({ name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' });
+  // An idempotency refusal on any money write from this page: the first call is still running, its key already
+  // belongs to a recorded document, or nobody knows whether it was saved. Shown at the top of the page, above
+  // whichever dialog sent it, and every dialog's own submit waits while it is up.
+  const [idemRefusal, setIdemRefusal] = useState<{ kind: IdempotencyRefusalKind; message: string } | null>(null);
   const [payForm, setPayForm] = useState({ amount: '1000', payment_method: 'bank_transfer', reference_no: '', notes: '' });
   const blankPoForm = {
     supplier_id: '',
@@ -113,7 +131,7 @@ export const SuppliersPage: React.FC = () => {
         return [...prev, ...more.filter((o) => !seen.has(o.id))];
       });
     } catch (err: any) {
-      notify(err.message, 'error');
+      notify(err.message, 'error'); noteRefusal(err);
     } finally {
       setLoadingMore(false);
     }
@@ -144,6 +162,7 @@ export const SuppliersPage: React.FC = () => {
   const handleSaveSupplier = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
+      setIdemRefusal(null); // a fresh attempt answers the last refusal
       try {
         if (editSupplierId) {
           await apiRequest(`/api/suppliers/${editSupplierId}`, { method: 'PUT', body: JSON.stringify(supForm) });
@@ -157,7 +176,7 @@ export const SuppliersPage: React.FC = () => {
         setSupForm(blankSupForm);
         load();
       } catch (err: any) {
-        notify(err.message, 'error');
+        notify(err.message, 'error'); noteRefusal(err);
       }
     });
   };
@@ -178,7 +197,7 @@ export const SuppliersPage: React.FC = () => {
       await apiRequest(`/api/suppliers/${sup.id}/deactivate`, { method: 'POST' });
       notify(lang === 'ar' ? 'تم إيقاف المورد' : 'Supplier deactivated');
       load();
-    } catch (err: any) { notify(err.message, 'error'); }
+    } catch (err: any) { notify(err.message, 'error'); noteRefusal(err); }
   };
 
   const handleReactivate = async (sup: any) => {
@@ -186,7 +205,7 @@ export const SuppliersPage: React.FC = () => {
       await apiRequest(`/api/suppliers/${sup.id}/reactivate`, { method: 'POST' });
       notify(lang === 'ar' ? 'تم إعادة تفعيل المورد' : 'Supplier reactivated');
       load();
-    } catch (err: any) { notify(err.message, 'error'); }
+    } catch (err: any) { notify(err.message, 'error'); noteRefusal(err); }
   };
 
   const openStatement = async (sup: any) => {
@@ -204,12 +223,13 @@ export const SuppliersPage: React.FC = () => {
       setStatement({ ...st, price_history: prices.slice(0, 12), credit_notes: notes, batches });
       setPrinting(false);
       setReturnForm({ batch_id: '', quantity: '1', unit: 'box', reason: '' });
-    } catch (err: any) { notify(err.message, 'error'); }
+    } catch (err: any) { notify(err.message, 'error'); noteRefusal(err); }
   };
 
   const handleReturn = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
+      setIdemRefusal(null); // a fresh attempt answers the last refusal
       try {
         const q = parseCount(returnForm.quantity);
         if (!('value' in q) || q.value < 1) { notify('error' in q ? countErrorText(q.error, pick) : pick('Type the quantity.', 'اكتب الكمية.'), 'error'); return; }
@@ -220,7 +240,7 @@ export const SuppliersPage: React.FC = () => {
         notify(lang === 'ar' ? `إشعار دائن ${r.credit_number}: ${money(r.amount)}` : `${r.credit_number}: ${money(r.amount)}`);
         await openStatement({ id: statement.supplier_id });
         load();
-      } catch (err: any) { notify(err.message, 'error'); }
+      } catch (err: any) { notify(err.message, 'error'); noteRefusal(err); }
     });
   };
 
@@ -232,7 +252,7 @@ export const SuppliersPage: React.FC = () => {
       await apiRequest(`/api/purchases/${po.id}/cancel`, { method: 'POST' });
       notify(lang === 'ar' ? 'تم إلغاء أمر الشراء' : 'Purchase order cancelled');
       load();
-    } catch (err: any) { notify(err.message, 'error'); }
+    } catch (err: any) { notify(err.message, 'error'); noteRefusal(err); }
   };
 
   const handleApprovePO = async (po: any) => {
@@ -240,12 +260,19 @@ export const SuppliersPage: React.FC = () => {
       await apiRequest(`/api/purchases/${po.id}/approve`, { method: 'POST' });
       notify(lang === 'ar' ? `تمت الموافقة على \u2066${po.po_number}\u2069` : `${po.po_number} approved`);
       load();
-    } catch (err: any) { notify(err.message, 'error'); }
+    } catch (err: any) { notify(err.message, 'error'); noteRefusal(err); }
+  };
+
+  /** Keep the refusal on screen instead of a toast that disappears while the dialog is still open. */
+  const noteRefusal = (err: any) => {
+    const r = refusalOf(err);
+    if (r) setIdemRefusal({ kind: r.kind, message: r.message });
   };
 
   const handlePaySupplier = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
+      setIdemRefusal(null); // a fresh attempt answers the last refusal
       try {
         const amt = parseMoney(payForm.amount);
         if (amt === null || amt <= 0) { notify(pick('Type the amount.', 'اكتب المبلغ.'), 'error'); return; }
@@ -257,7 +284,7 @@ export const SuppliersPage: React.FC = () => {
         setPaySupplier(null);
         load();
       } catch (err: any) {
-        notify(err.message, 'error');
+        notify(err.message, 'error'); noteRefusal(err);
       }
     });
   };
@@ -265,6 +292,7 @@ export const SuppliersPage: React.FC = () => {
   const handleCreatePO = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
+      setIdemRefusal(null); // a fresh attempt answers the last refusal
       try {
         const cleanItems: { medicine_id: number; quantity_ordered: number; unit_cost: number }[] = [];
         for (const i of poForm.items.filter((x) => x.medicine_id)) {
@@ -291,7 +319,7 @@ export const SuppliersPage: React.FC = () => {
         setPoModal(false);
         load();
       } catch (err: any) {
-        notify(err.message, 'error');
+        notify(err.message, 'error'); noteRefusal(err);
       }
     });
   };
@@ -391,6 +419,7 @@ export const SuppliersPage: React.FC = () => {
   const handleReceiveSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
+      setIdemRefusal(null); // a fresh attempt answers the last refusal
       try {
         const items: { item_id: number; quantity_received: number; batch_number: string; expiry_date: string }[] = [];
         for (const l of receiveLines) {
@@ -406,7 +435,7 @@ export const SuppliersPage: React.FC = () => {
           items.push({ item_id: l.item_id, quantity_received: q.value, batch_number: l.batch_number, expiry_date: l.expiry_date });
         }
         if (items.length === 0) {
-          notify(pick('Nothing to receive: type a quantity for at least one line.', 'مفيش حاجة للاستلام: اكتب كمية لسطر واحد على الأقل.'), 'error');
+          notify(pick('Nothing to receive: type a quantity for at least one line.', 'لا يوجد شيء للاستلام: اكتب كمية لسطر واحد على الأقل.'), 'error');
           return;
         }
         const body = JSON.stringify({ items });
@@ -417,7 +446,7 @@ export const SuppliersPage: React.FC = () => {
         setReceivePO(null);
         load();
       } catch (err: any) {
-        notify(err.message, 'error');
+        notify(err.message, 'error'); noteRefusal(err);
       }
     });
   };
@@ -437,6 +466,9 @@ export const SuppliersPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      {idemRefusal && (
+        <IdempotencyBanner kind={idemRefusal.kind} message={idemRefusal.message} disableSubmit={idemRefusal.kind === 'in-progress'} />
+      )}
       {/* Purchasing KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
@@ -473,7 +505,9 @@ export const SuppliersPage: React.FC = () => {
             {lang === 'ar' ? 'الموردون' : 'Suppliers'}
           </div>
           <div className="text-xl xl:text-2xl font-extrabold text-teal-700 mt-1 tabular-nums">
-            {formatNum(Math.max(suppliersTotal, suppliers.length), lang)}
+            {/* a dash until the supplier page lands: the count starts at 0, and a card that says "0 suppliers" for a
+                second on a shop with forty of them is a number the owner reads and believes */}
+            {loadingSuppliers ? '—' : formatNum(Math.max(suppliersTotal, suppliers.length), lang)}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
             {lang === 'ar' ? `${formatNum(ordersTotal, lang)} أمر شراء مسجل` : `${formatNum(ordersTotal, lang)} total orders`}
@@ -493,7 +527,7 @@ export const SuppliersPage: React.FC = () => {
             onClick={() => setTab('suppliers')}
             className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${tab === 'suppliers' ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
           >
-            {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({formatNum(Math.max(suppliersTotal, suppliers.length), lang)})
+            {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({loadingSuppliers ? '—' : formatNum(Math.max(suppliersTotal, suppliers.length), lang)})
           </button>
           <button
             onClick={() => setTab('prices')}
@@ -647,6 +681,45 @@ export const SuppliersPage: React.FC = () => {
                     <div>
                       <div className="font-semibold">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
                       <div className="text-[11px] text-slate-400">{lang === 'ar' ? 'الكمية' : 'Qty'}: {formatNum(it.quantity_ordered, lang)} {it.unit === 'strip' ? (lang === 'ar' ? 'شريط' : 'strips') : (lang === 'ar' ? 'علبة' : 'boxes')} × {money(it.unit_cost)}</div>
+                      {/* a line keeps only the last lot it received; the lots that actually came in are listed here (#1784) */}
+                      {/* a line that says it received stock but has no receipt movement is a contradiction: the lots
+                          cannot be shown, and silence would read as "this screen does not do that" (#1784) */}
+                      {Number(it.quantity_received || 0) > 0 && !(Array.isArray(it.receipt_lots) && it.receipt_lots.length > 0) && (
+                        <div className="mt-1 text-[11px] text-amber-700" data-testid={`po-no-lots-${po.id}-${it.id}`}>
+                          {pick('Received, but no receipts are recorded in the ledger.',
+                                'مستلم، بس مفيش استلامات مسجلة في الليدجر.')}
+                        </div>
+                      )}
+                      {Array.isArray(it.receipt_lots) && it.receipt_lots.length > 0 && (
+                        <div className="mt-1" data-testid={`po-lots-${po.id}-${it.id}`}>
+                          <div className="text-[10px] font-semibold text-slate-500">
+                            {pick('Lots received', 'التشغيلات المستلمة')}: {formatNum(it.receipt_lots.length, lang)}
+                            {' · '}
+                            {lotsBoxes(it.receipt_lots) > 0 && <>{formatNum(lotsBoxes(it.receipt_lots), lang)} {lang === 'ar' ? 'علبة' : 'boxes'}</>}
+                            {lotsBoxes(it.receipt_lots) > 0 && lotsLoose(it.receipt_lots) > 0 && ' + '}
+                            {lotsLoose(it.receipt_lots) > 0 && <>{formatNum(lotsLoose(it.receipt_lots), lang)} {lang === 'ar' ? 'قرص' : 'tablets'}</>}
+                          </div>
+                          {/* the lots are the receipts: if they do not add up to the line, the movements disagree
+                              with the line and that has to be seen, not smoothed over */}
+                          {lotsTablets(it.receipt_lots) !== lineTablets(it, it.receipt_lots) && (
+                            <div className="text-[11px] text-rose-700 font-semibold" role="alert">
+                              {pick(
+                                `The lots add up to ${formatNum(lotsTablets(it.receipt_lots), lang)} tablets but the line stands for ${formatNum(lineTablets(it, it.receipt_lots), lang)}.`,
+                                `الـlots مجموعها ${formatNum(lotsTablets(it.receipt_lots), lang)} قرص والسطر بيمثل ${formatNum(lineTablets(it, it.receipt_lots), lang)}.`,
+                              )}
+                            </div>
+                          )}
+                          {it.receipt_lots.map((lot: any, i: number) => (
+                            <div key={`${lot.batch_number}-${i}`} className="text-[11px] text-slate-500">
+                              <bdi dir="ltr" className="font-mono">{lot.batch_number}</bdi>
+                              {' · '}{formatNum(lot.boxes, lang)} {lang === 'ar' ? 'علبة' : 'boxes'}
+                              {lot.loose_units > 0 && <>{' + '}{formatNum(lot.loose_units, lang)} {lang === 'ar' ? 'قرص' : 'tablets'}</>}
+                              {lot.expiry_date && <>{' · '}{lang === 'ar' ? 'صلاحية' : 'exp'} <bdi dir="ltr">{formatDate(lot.expiry_date, lang)}</bdi></>}
+                              {lot.received_at && <>{' · '}<bdi dir="ltr">{formatDate(lot.received_at, lang)}</bdi></>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div className="font-bold">{money(it.line_total)}</div>
                   </div>
@@ -940,7 +1013,7 @@ export const SuppliersPage: React.FC = () => {
               <input aria-label={lang === 'ar' ? 'ملاحظات الأمر' : 'Order Notes'} placeholder={lang === 'ar' ? 'ملاحظات الأمر' : 'Order Notes'} value={poForm.notes} onChange={(e) => setPoForm({ ...poForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setPoModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'إنشاء الأمر' : 'Create Order'}</button>
+                <button type="submit" disabled={!!idemRefusal} className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold disabled:opacity-50">{lang === 'ar' ? 'إنشاء الأمر' : 'Create Order'}</button>
               </div>
             </form>
           </DialogBox>
@@ -1027,7 +1100,7 @@ export const SuppliersPage: React.FC = () => {
               <p className="text-[11px] text-slate-500">{lang === 'ar' ? 'اكتب 0 في السطر اللي مجاش مع الاستلام ده، وهيتسجل الباقي بس.' : 'Type 0 on a line the supplier did not deliver this time: only the rest is received.'}</p>
               <div className="flex justify-end gap-2 pt-3">
                 <button type="button" onClick={() => setReceivePO(null)} className="px-4 py-2 rounded-xl border border-slate-200 font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-emerald-600 text-white font-bold">{lang === 'ar' ? 'تأكيد الاستلام وإنشاء التشغيلات' : 'Confirm Receipt & Create Batches'}</button>
+                <button type="submit" disabled={!!idemRefusal} className="px-5 py-2 rounded-xl bg-emerald-600 text-white font-bold disabled:opacity-50">{lang === 'ar' ? 'تأكيد الاستلام وإنشاء التشغيلات' : 'Confirm Receipt & Create Batches'}</button>
               </div>
             </form>
           </DialogBox>
@@ -1059,7 +1132,7 @@ export const SuppliersPage: React.FC = () => {
               <input aria-label={lang === 'ar' ? 'الرقم المرجعي' : 'Reference Number'} placeholder={lang === 'ar' ? 'الرقم المرجعي' : 'Reference Number'} value={payForm.reference_no} onChange={(e) => setPayForm({ ...payForm, reference_no: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setPaySupplier(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'تأكيد الدفع' : 'Confirm Payment'}</button>
+                <button type="submit" disabled={!!idemRefusal} className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold disabled:opacity-50">{lang === 'ar' ? 'تأكيد الدفع' : 'Confirm Payment'}</button>
               </div>
             </form>
           </DialogBox>
@@ -1217,7 +1290,7 @@ export const SuppliersPage: React.FC = () => {
                   <span className="font-mono font-bold text-teal-700">{p.po_number}</span>
                   <span className="text-slate-500">{formatDate(p.order_date, lang)}</span>
                   <span className="uppercase font-bold text-[11px]">{lang === 'ar' ? (PO_STATUS_AR[p.status] || p.status) : p.status}</span>
-                  <span className="font-bold">{money(p.total_amount)}</span>
+                  <span className="font-bold">{money(p.total_with_tax ?? p.total_amount)}</span>
                   <span className="text-slate-500">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(p.paid_amount)}</span>
                 </div>
               ))}
@@ -1261,7 +1334,7 @@ export const SuppliersPage: React.FC = () => {
                       <option value="tablet">{pick('tablets', 'أقراص')}</option>
                     </select>
                     <input aria-label={lang === 'ar' ? 'السبب' : 'Reason'} required placeholder={lang === 'ar' ? 'السبب' : 'Reason'} value={returnForm.reason} onChange={(e) => setReturnForm({ ...returnForm, reason: e.target.value })} className="col-span-6 sm:col-span-2 px-2.5 py-2 rounded-xl border border-slate-200" />
-                    <button type="submit" className="col-span-12 sm:col-span-2 px-3 py-2 rounded-xl bg-rose-600 text-white font-bold cursor-pointer">{lang === 'ar' ? 'مرتجع' : 'Return'}</button>
+                    <button type="submit" disabled={!!idemRefusal} className="col-span-12 sm:col-span-2 px-3 py-2 rounded-xl bg-rose-600 text-white font-bold cursor-pointer disabled:opacity-50">{lang === 'ar' ? 'مرتجع' : 'Return'}</button>
                   </form>
                 ) : (
                   <div className="text-xs text-slate-400">{lang === 'ar' ? 'لا توجد تشغيلات متاحة للإرجاع' : 'No returnable stock from this supplier'}</div>

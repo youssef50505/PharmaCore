@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, Shift, ShiftMember  # noqa: E402
+from app.models import Medicine, Sale, SaleItem, SaleReturn, SaleReturnItem, Shift, ShiftMember  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
 
@@ -43,6 +43,12 @@ class RefundRailTests(unittest.TestCase):
             db.query(Shift).delete()
             med = db.query(Medicine).filter(Medicine.requires_prescription == False,  # noqa: E712
                                             Medicine.controlled_class == "").first()
+            # a branch that has sold the medicine prices an invoice-less return off that sale (#2089), and this
+            # file walks the rails, not the price: clear the seed's demo sales so the shelf price is the one used
+            db.query(SaleReturnItem).delete()
+            db.query(SaleReturn).delete()
+            db.query(SaleItem).delete()
+            db.query(Sale).delete()
             med.strips_per_box, med.tablets_per_strip = 2, 5
             db.commit()
             self.med_id = med.id
@@ -102,6 +108,9 @@ class RefundRailTests(unittest.TestCase):
                                msg="a refused return refunds nothing")
 
     def test_a_return_without_an_invoice_may_name_cash_and_then_it_leaves_the_drawer(self):
+        # An invoice-less return is priced off the sale lines it consumes (#2089), so this branch has to have sold
+        # the tablet it gives back: sold on the card, which leaves the drawer figure this test walks untouched.
+        self._sale("card", paid=13.60)  # two tablets at 6.80; a card cannot overpay its bill
         back = self.c.post("/api/returns", headers=self.h, json={
             "branch_id": 1, "refund_method": "cash", "reason": "bought elsewhere, brought back",
             "items": [{"medicine_id": self.med_id, "quantity": 1, "unit": "tablet"}]})

@@ -7,11 +7,12 @@ import { formatDate } from '@/shared/i18n/i18n';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { digitsToAscii } from '@/shared/lib/countInput';
+import { drawerName } from '@/shared/i18n/drawerName';
 
 interface Company { id: number; name_en: string; name_ar: string; kind: 'insurer' | 'company'; phone: string; contact_person: string; default_coverage_pct: number; notes: string; is_active: boolean }
 interface Line { claim_id: number; sale_id: number; invoice_number: string; date: string | null; customer: string; member_no: string; invoice_total: number; coverage_pct: number; company_share: number; reversed: number; settled: number; outstanding: number; credit?: number }
 interface Drawer { id: number; branch_id: number; name: string; open_shift_id: number | null }
-interface Statement { company: Company; lines: Line[]; totals: { claimed: number; reversed: number; settled: number; outstanding: number; credit?: number }; settlements: { id: number; amount: number; method: string; reference: string; note: string; created_at: string | null }[] }
+interface Statement { company: Company; lines: Line[]; totals: { opening: number; closing: number; claimed: number; reversed: number; settled: number; outstanding: number; credit?: number }; settlements: { id: number; amount: number; method: string; reference: string; note: string; created_at: string | null }[] }
 
 const EMPTY = { name_en: '', name_ar: '', kind: 'insurer' as 'insurer' | 'company', phone: '', contact_person: '', default_coverage_pct: '80', notes: '' };
 const EMPTY_PAY = { amount: '', method: 'bank', reference: '', note: '', drawer: '' };
@@ -144,7 +145,7 @@ export const InsurancePage: React.FC = () => {
         </div>
       </form>
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={3} label={pick('Loading companies', 'جاري تحميل الشركات')} /> : companies.length === 0 ? (
-        <p className="text-sm text-slate-500 p-6 text-center">{pick('No insurance companies yet.', 'مفيش شركات تأمين لسه.')}</p>
+        <p className="text-sm text-slate-500 p-6 text-center">{pick('No insurance companies yet.', 'لا توجد شركات تأمين بعد.')}</p>
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <table className="w-full">
@@ -184,6 +185,9 @@ export const InsurancePage: React.FC = () => {
             <button type="button" onClick={closeStatement} aria-label={pick('Close statement', 'إغلاق كشف الحساب')} className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">{pick('Close', 'إغلاق')}</button>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+            {Math.abs(stmt.totals.opening) > 0.005 && (
+              <div className="rounded-xl bg-slate-50 p-3 col-span-2 md:col-span-4" data-testid="insurer-opening">{pick('Brought forward', 'رصيد مرحّل')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.opening)}</div></div>
+            )}
             <div className="rounded-xl bg-slate-50 p-3">{pick('Claimed', 'المطالبات')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.claimed)}</div></div>
             <div className="rounded-xl bg-slate-50 p-3">{pick('Reversed by returns', 'مرتجعات')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.reversed)}</div></div>
             <div className="rounded-xl bg-slate-50 p-3">{pick('Received', 'المستلم')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.settled)}</div></div>
@@ -191,7 +195,7 @@ export const InsurancePage: React.FC = () => {
               ? pick('In credit', 'رصيد دائن') : pick('Still owed', 'المتبقي')}<div className="font-extrabold tabular-nums text-sm text-amber-800">{stmt.totals.outstanding < -0.005
               ? money(-stmt.totals.outstanding) : money(stmt.totals.outstanding)}</div></div>
           </div>
-          {stmt.lines.length === 0 ? <p className="text-xs text-slate-500">{pick('No claims yet.', 'مفيش مطالبات لسه.')}</p> : (
+          {stmt.lines.length === 0 ? <p className="text-xs text-slate-500">{pick('No claims yet.', 'لا توجد مطالبات بعد.')}</p> : (
             <div className="overflow-x-auto"><table className="w-full">
               <thead><tr>
                 <th className={th}>{pick('Invoice', 'الفاتورة')}</th><th className={th}>{pick('Date', 'التاريخ')}</th><th className={th}>{pick('Customer', 'العميل')}</th><th className={th}>{pick('Member no', 'رقم العضوية')}</th>
@@ -224,7 +228,7 @@ export const InsurancePage: React.FC = () => {
               <label className="text-xs text-slate-600">{pick('Cash paid into', 'الكاش اتحفظ فين')}
                 <select value={pay.drawer} onChange={(e) => setPay({ ...pay, drawer: e.target.value })} className={inp}>
                   <option value="">{pick('The safe (not a drawer)', 'الخزنة (مش الدرج)')}</option>
-                  {drawers.map((d) => <option key={d.id} value={String(d.id)}>{pick(`Drawer: ${d.name}`, `الدرج: ${d.name}`)}</option>)}
+                  {drawers.map((d) => <option key={d.id} value={String(d.id)}>{pick(`Drawer: ${drawerName(d.name, 'en')}`, `الدرج: ${drawerName(d.name, 'ar')}`)}</option>)}
                 </select></label>
               {!pay.drawer && (
                 <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5">

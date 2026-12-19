@@ -20,6 +20,7 @@ from app.core.db_availability import DISK_FULL_BODY, RETRY_AFTER_SECONDS, UNAVAI
 from app.core.db_startup import wait_for_database
 from app.core.attribution import SessionAttributionMiddleware
 from app.core.idempotency import IdempotencyMiddleware
+from app.core.json_money import ExactJSONResponse
 from app.api.router_registry import register_routers
 from app.core.schema_guard import assert_schema_current
 from app.core.monitoring import capture_client_error, capture_exception, init_monitoring, is_enabled as error_reporting_on
@@ -111,6 +112,11 @@ async def lifespan(app: FastAPI):
         Base.metadata.create_all(bind=engine)
         assert_schema_current()  # never alters the schema: `python -m app.safe_upgrade` does, see docs/migrations.md
         try:
+            from app.modules.auth.setup_token import announce_setup_token
+            announce_setup_token()  # the one-time code the owner needs to finish the first-run wizard (#1975)
+        except Exception:  # noqa: BLE001 - a missing console line must never keep the server down
+            logger.warning("could not announce the first-run setup code", exc_info=True)
+        try:
             from app.modules.platform.backups import cleanup_stale_temp_files
             cleanup_stale_temp_files()
         except Exception:
@@ -158,11 +164,12 @@ async def lifespan(app: FastAPI):
 _docs_on = api_docs_enabled(os.getenv("PHARMACORE_API_DOCS"), os.getenv("PHARMACORE_STRICT_CONFIG"))
 app = FastAPI(
     title="PharmaCore — Complete Pharmacy Management System API",
-    version="2.0.8",
+    version="2.0.15",
     lifespan=lifespan,
     docs_url="/docs" if _docs_on else None,
     redoc_url="/redoc" if _docs_on else None,
     openapi_url="/openapi.json" if _docs_on else None,
+    default_response_class=ExactJSONResponse,
 )
 init_monitoring(app.version)  # opt-in: does nothing unless PHARMACORE_SENTRY_DSN is set (docs/monitoring-sentry.md)
 
@@ -278,9 +285,13 @@ def health():
     except Exception:
         return JSONResponse(
             status_code=503,
-            content={"status": "degraded", "database": "unreachable", "system": f"PharmaCore v{app.version}"},
+            content={"status": "degraded", "database": "unreachable", "system": f"PharmaCore v{app.version}",
+                     "version": app.version},
         )
-    return {"status": "ok", "database": "ok", "system": f"PharmaCore v{app.version}", "mode": "pharmacy-management-v1"}
+    # `version` is the same number on its own: `system` is a sentence, and a client that has to parse a sentence to
+    # learn which build it is talking to breaks the moment the wording changes (#2315 follow-up).
+    return {"status": "ok", "database": "ok", "system": f"PharmaCore v{app.version}", "version": app.version,
+            "mode": "pharmacy-management-v1"}
 
 
 # A crash in the page itself. Small, bounded, and only useful while error reporting is on.

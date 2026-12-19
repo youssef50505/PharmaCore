@@ -6,6 +6,8 @@ import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { MedicineItem } from '@/shared/types';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
+import { EmptyState } from '@/shared/ui/EmptyState';
+import { noData } from '@/shared/ui/emptyStateText';
 
 interface Recall { id: number; medicine_id: number; medicine_name_en: string; medicine_name_ar: string; batch_number: string; reason: string; status: string; close_action: string | null; units_quarantined: number; units_held_now?: number | null; loose_quarantined?: number; loose_held_now?: number | null; created_at: string | null; closed_at: string | null }
 interface Lookup { medicine_name_en: string; medicine_name_ar: string; recall: { id: number; status: string; reason: string; created_at: string | null } | null; batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity: number; loose_units: number; status: string }[] }
@@ -14,6 +16,9 @@ interface Detail extends Recall {
   batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity_at_recall: number; quantity_now: number; loose_at_recall?: number; loose_now?: number; batch_status: string }[];
   sold_from_lot: { sale_id: number; invoice_number: string; status: string; sold_at: string | null; quantity: number; unit: string; returned?: Qty; still_out?: Qty; customer_name?: string; customer_phone?: string }[];
   lot_totals?: { sold: Qty; returned: Qty; still_out: Qty; returned_without_invoice?: Qty };
+  in_transit?: { to_branch_id: number; transfer_numbers: string[]; to_branch_name_en: string; to_branch_name_ar: string; boxes: number; loose: number; tablets: number }[];
+  units_in_transit?: Qty;
+  units_accounted_now?: Qty;
 }
 
 /** Lot recalls: stop selling a lot in every branch, see who bought it, then release or keep it quarantined. */
@@ -137,17 +142,23 @@ export const RecallsPage: React.FC = () => {
               ? lkRes.recall.status === 'open'
                 ? <span className="font-bold text-rose-700">{pick(`Under an OPEN recall: ${lkRes.recall.reason}`, `تحت سحب مفتوح: \u2066${lkRes.recall.reason}\u2069`)}</span>
                 : <span className="text-slate-600">{pick('Its recall is closed.', 'السحب على التشغيلة دي مقفول.')}</span>
-              : <span className="font-bold text-emerald-700">{pick('No recall on this lot.', 'مفيش سحب على التشغيلة دي.')}</span>}
+              : <span className="font-bold text-emerald-700">{pick('No recall on this lot.', 'لا يوجد سحب على التشغيلة دي.')}</span>}
             {' - '}
             {lkRes.batches.length
               ? pick(`${formatNum(lkRes.batches.length, lang)} batch(es) in your branch`, `في ${formatNum(lkRes.batches.length, lang)} تشغيلة في فرعك`)
-              : pick('no stock of it in your branch', 'مفيش مخزون منها في فرعك')}
+              : pick('no stock of it in your branch', 'لا يوجد مخزون منها في فرعك')}
           </p>
         )}
       </form>
       <div role="tablist" className="flex gap-2">{tab('open', 'Open', 'مفتوحة')}{tab('closed', 'Closed', 'مغلقة')}</div>
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={4} label={pick('Loading recalls', 'جاري تحميل السحوبات')} /> : rows.length === 0 ? (
-        <p className="text-sm text-slate-500 p-6 text-center">{status === 'open' ? pick('No open recalls.', 'مفيش سحوبات مفتوحة.') : pick('No closed recalls.', 'مفيش سحوبات مغلقة.')}</p>
+        <EmptyState
+          title={status === 'open'
+            ? noData(lang, { ar: 'سحوبات مفتوحة', en: 'open recalls' })
+            : noData(lang, { ar: 'سحوبات مغلقة', en: 'closed recalls' })}
+          hint={lang === 'ar' ? 'السحب بيتفتح من الفورم فوق لما تشغيلة تطلع منها مشكلة.' : 'A recall starts from the form above when a lot turns out to be a problem.'}
+          data-testid="recalls-empty"
+        />
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <table className="w-full">
@@ -174,6 +185,22 @@ export const RecallsPage: React.FC = () => {
       {detail && (
         <section aria-label={pick('Recall details', 'تفاصيل السحب')} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
           <h2 className="text-sm font-bold text-slate-800">{pick(detail.medicine_name_en, detail.medicine_name_ar)} · <bdi dir="ltr" className="font-mono">{detail.batch_number}</bdi> {badge(detail)}</h2>
+          {detail.status === 'open' && detail.units_accounted_now && (
+            <p className="text-xs font-semibold text-slate-700">
+              {pick('On the shelf', 'على الرف')}: <b className="tabular-nums">{unitsText(detail.units_held_now || 0, detail.loose_held_now || 0)}</b>
+              {(detail.units_in_transit?.tablets || 0) > 0 && (
+                <>
+                  {' + '}
+                  {pick('in transit', 'في الطريق')}: <b className="tabular-nums text-sky-700">
+                    {unitsText(detail.units_in_transit!.boxes, detail.units_in_transit!.loose)}
+                  </b>
+                  {detail.in_transit!.length === 1 ? ` (${pick('to', 'إلى')} ${pick(detail.in_transit![0].to_branch_name_en, detail.in_transit![0].to_branch_name_ar)})` : ''}
+                </>
+              )}
+              {' = '}
+              {pick('the lot is answerable for', 'اللوط مسؤول عن')}: <b className="tabular-nums">{unitsText(detail.units_accounted_now.boxes, detail.units_accounted_now.loose)}</b>
+            </p>
+          )}
           {detail.status === 'closed' && (
             <p className="text-xs text-slate-500">
               {detail.close_action === 'release' ? pick('Released back to sale', 'رجعت للبيع') : pick('Kept quarantined for return or disposal', 'اتحتفظ بيها في الحجر للإرجاع أو الإتلاف')}
@@ -183,7 +210,7 @@ export const RecallsPage: React.FC = () => {
           <div>
             <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('Stock by branch', 'المخزون في كل فرع')}</h3>
             <table className="w-full">
-              <thead><tr><th className={th}>{pick('Branch', 'الفرع')}</th><th className={th}>{pick('At recall', 'وقت السحب')}</th><th className={th}>{pick('Now', 'الآن')}</th></tr></thead>
+              <thead><tr><th className={th}>{pick('Branch', 'الفرع')}</th><th className={th}>{pick('At recall', 'وقت السحب')}</th><th className={th}>{pick('Now', 'دلوقتي')}</th></tr></thead>
               <tbody>
               {detail.batches.map((b) => (
                 <tr key={b.batch_id}>
@@ -195,6 +222,25 @@ export const RecallsPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {(detail.in_transit?.length || 0) > 0 && (
+            <div>
+              {/* a unit shipped and not yet received is on no shelf, so it is not in the table above - and a sheet that
+                  left it out read as "3 and complete" for a lot of 5 (#1796) */}
+              <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('In transit, not received yet', 'في الطريق، لسه مااتستلمتش')}</h3>
+              <table className="w-full">
+                <thead><tr><th className={th}>{pick('To branch', 'إلى فرع')}</th><th className={th}>{pick('Transfer', 'التحويل')}</th><th className={th}>{pick('Units on the way', 'وحدات في الطريق')}</th></tr></thead>
+                <tbody>
+                  {detail.in_transit!.map((t) => (
+                    <tr key={t.to_branch_id}>
+                      <td className={td}>{pick(t.to_branch_name_en, t.to_branch_name_ar)}</td>
+                      <td className={`${td} font-mono`}><bdi dir="ltr">{t.transfer_numbers.join(', ')}</bdi></td>
+                      <td className={`${td} tabular-nums`}>{unitsText(t.boxes, t.loose)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
           <div>
             <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('Sold from this lot', 'اتباع من التشغيلة دي')} ({formatNum(detail.sold_from_lot.length, lang)})</h3>
             {detail.lot_totals && (
@@ -210,7 +256,7 @@ export const RecallsPage: React.FC = () => {
                 ) : null}
               </p>
             )}
-            {detail.sold_from_lot.length === 0 ? <p className="text-xs text-slate-500">{pick('No sales from this lot.', 'مفيش مبيعات من التشغيلة دي.')}</p> : (
+            {detail.sold_from_lot.length === 0 ? <p className="text-xs text-slate-500">{pick('No sales from this lot.', 'لا توجد مبيعات من التشغيلة دي.')}</p> : (
               <div className="overflow-x-auto">
               <table className="w-full">
                 <thead><tr>

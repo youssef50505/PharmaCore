@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import require_roles
 from app.models import User
+from app.modules.auth.setup_token import require_setup_token
 from app.modules.auth.setup_service import (
     SetupPayload,
     SetupRestoreConfirm,
@@ -35,9 +36,12 @@ def setup_state(db: Session = Depends(get_db)):
     return setup_state_view(db)
 
 
-@router.post("/api/setup/bootstrap")
+@router.post("/api/setup/bootstrap", dependencies=[Depends(require_setup_token)])
 def setup_bootstrap(payload: SetupPayload, db: Session = Depends(get_db)):
-    """One-shot initializer. Works exactly once: the first user row ends setup for good."""
+    """One-shot initializer. Works exactly once: the first user row ends setup for good.
+
+    Needs the setup code printed in the server console (#1975): until the first account exists this route is open to
+    the whole network, and it creates the owner."""
     return bootstrap_setup(payload, db)
 
 
@@ -51,19 +55,21 @@ def reset_demo_data(
     return reset_demo_data_flow(db, current_user)
 
 
-@router.get("/api/setup/backups")
+@router.get("/api/setup/backups", dependencies=[Depends(require_setup_token)])
 def setup_list_backups(db: Session = Depends(get_db)):
-    """Snapshot files already on this machine, listed only while no account exists yet."""
+    """Snapshot files already on this machine, listed only while no account exists yet.
+
+    Behind the setup code too: the names alone tell a stranger what this machine holds and when it was last copied."""
     return setup_backups_view(db)
 
 
-@router.post("/api/setup/restore-upload")
+@router.post("/api/setup/restore-upload", dependencies=[Depends(require_setup_token)])
 def setup_restore_upload(file: UploadFile = File(...), db: Session = Depends(get_db)):
     """Store a backup file from the old machine, deep-checked before it is kept. Never overwrites."""
     return store_restore_upload(file, db)
 
 
-@router.post("/api/setup/restore/{filename}")
+@router.post("/api/setup/restore/{filename}", dependencies=[Depends(require_setup_token)])
 def setup_restore(filename: str, payload: SetupRestoreConfirm, db: Session = Depends(get_db)):
     """First-run restore: replace the empty database with a backup, then end setup for good.
     Same typed-filename confirmation as the admin restore."""

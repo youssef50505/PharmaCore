@@ -132,7 +132,9 @@ def activate(db: "Session", text: str, user: "User") -> dict:
     try:
         status = install_license(text)
     except L.LicenseError as exc:
-        raise ApiError(422, "license_rejected", str(exc))
+        logging.getLogger("pharmacore").warning("license file refused: %s", exc, exc_info=True)
+        raise ApiError(422, "license_rejected",
+                       "This license file cannot be used here: bad signature, another computer, expired or damaged.")
     log_audit(db, "LICENSE_ACTIVATED", "system", status.license_id,
               f"license {status.license_id} for {status.customer}, expires {status.expires_at or 'never'}", user=user)
     db.commit()
