@@ -60,7 +60,10 @@ class TheDayComesFromTheApp(unittest.TestCase):
 class NoHarnessBuildsADayFromItsOwnClock(unittest.TestCase):
     def test_every_local_clock_use_in_deploy_is_an_expiry_a_tag_or_a_timer(self):
         offenders = []
-        for path in sorted(DEPLOY.rglob("*.py")):
+        harnesses = sorted(DEPLOY.rglob("*.py"))
+        # a scan that read nothing proves nothing
+        self.assertGreaterEqual(len(harnesses), 4, "no deploy harnesses were found to read")
+        for path in harnesses:
             if path.name == "harness_day.py":
                 continue
             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):

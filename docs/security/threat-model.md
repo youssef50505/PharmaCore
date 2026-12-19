@@ -86,9 +86,11 @@ Update it when a trust boundary or a control changes.
   machine (different secret) will not verify; that is expected, not an attack sign.
 
 ### Dependencies
-- All backend pins in backend/requirements.txt; Dependabot groups minor/patch bumps.
-- No known-vulnerable versions at time of writing; re-check before each release
-  (`pip-audit` in CI is blocked until Actions billing is fixed — tracked separately).
+- All backend pins in backend/requirements.txt; there is no update bot: dependency and base-image bumps are
+  raised by hand (Dependabot was removed on 5 Dec 2026, docs/devops.md).
+- No known-vulnerable versions at time of writing. `dependency-audit` in ci.yml runs `pip-audit` on the
+  backend pins and `npm audit --audit-level=high` on the desktop and frontend and fails on a high finding,
+  so a vulnerable pin blocks the pull request that adds it.
 
 ## Out of scope (accepted)
 

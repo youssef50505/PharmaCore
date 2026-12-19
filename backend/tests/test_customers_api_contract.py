@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.error_codes import SPECIFIC_CODES, STATUS_CODES  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import CustomerPayment  # noqa: E402
+from app.models import CustomerPayment, IdempotencyKey  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 LOGINS = {
@@ -276,6 +276,38 @@ class CustomersApiContractTests(unittest.TestCase):
         other = self.customer()
         self.give_debt(other["id"], 100)
         self.assert_envelope(self.pay(other["id"], 25, idempotency_key=key), 422, "idempotency_key_reused")
+
+    def test_payment_header_key_is_written_on_the_document_and_outlives_the_middleware(self):
+        cust = self.customer()
+        self.give_debt(cust["id"], 100)
+        key = f"contract-header-key-{cust['id']}"
+        url = f"/api/customers/{cust['id']}/payments"
+        body = {"amount": 25, "method": "card", "branch_id": 1}
+        a = self.call("admin", "POST", url, body, headers={"Idempotency-Key": key})
+        self.assertEqual(a.status_code, 200, a.text)
+        db = SessionLocal()
+        try:
+            rows = db.query(CustomerPayment).filter(CustomerPayment.idempotency_key == key).all()
+            self.assertEqual(len(rows), 1, "the Idempotency-Key header must be written on the payment row")
+            # the middleware row lives 24h; once it is gone the document itself has to stop the replay (#2382)
+            db.query(IdempotencyKey).filter(IdempotencyKey.key == key).delete(synchronize_session=False)
+            db.commit()
+        finally:
+            db.close()
+        b = self.call("admin", "POST", url, body, headers={"Idempotency-Key": key})
+        self.assertEqual(b.status_code, 200, b.text)
+        self.assertEqual(a.json()["id"], b.json()["id"], "after the middleware row expires the same key must not pay twice")
+        self.assertAlmostEqual(a.json()["debt_balance"], b.json()["debt_balance"], places=2)
+        db = SessionLocal()
+        try:
+            self.assertEqual(db.query(CustomerPayment).filter(CustomerPayment.idempotency_key == key).count(), 1)
+            db.query(IdempotencyKey).filter(IdempotencyKey.key == key).delete(synchronize_session=False)
+            db.commit()
+        finally:
+            db.close()
+        # a different amount under the same key is refused by the payment row's key even with no middleware row
+        self.assert_envelope(self.call("admin", "POST", url, {"amount": 30, "method": "card", "branch_id": 1},
+                                       headers={"Idempotency-Key": key}), 422, "idempotency_key_reused")
 
     # -- drivers ------------------------------------------------------------------------
 

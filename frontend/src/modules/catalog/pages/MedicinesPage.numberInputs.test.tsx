@@ -43,6 +43,7 @@ describe('MedicinesPage numeric fields on an Arabic keyboard', () => {
     fireEvent.change(within(dlg).getByDisplayValue('50'), { target: { value: '٦٥٫٥' } });
     fireEvent.change(within(dlg).getByDisplayValue('70'), { target: { value: '٨٠' } });
     fireEvent.change(within(dlg).getByDisplayValue('15'), { target: { value: '٢٠' } });
+    fireEvent.change(dlg.querySelector('[data-testid="medicine-barcode"]') as HTMLInputElement, { target: { value: '6221001000014' } });  // the number on the pack is typed, never invented (#1737)
     fireEvent.change(dlg.querySelector('[data-testid="batch-number"]') as HTMLInputElement, { target: { value: 'LOT-1' } });  // the printed lot is typed, never invented (#1462)
     fireEvent.click(within(dlg).getByRole('button', { name: /حفظ|Save/ }));
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -60,6 +61,7 @@ describe('MedicinesPage numeric fields on an Arabic keyboard', () => {
     fireEvent.change(required[0], { target: { value: 'TestMed' } });
     fireEvent.change(required[1], { target: { value: 'اختبار' } });
     fireEvent.change(within(dlg).getByDisplayValue('25'), { target: { value: '٢٥' } });
+    fireEvent.change(dlg.querySelector('[data-testid="medicine-barcode"]') as HTMLInputElement, { target: { value: '6221001000014' } });  // the number on the pack is typed, never invented (#1737)
     fireEvent.change(dlg.querySelector('[data-testid="batch-number"]') as HTMLInputElement, { target: { value: 'LOT-1' } });  // the printed lot is typed, never invented (#1462)
     fireEvent.click(within(dlg).getByRole('button', { name: /حفظ|Save/ }));
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -71,6 +73,9 @@ describe('MedicinesPage numeric fields on an Arabic keyboard', () => {
     const required = dlg.querySelectorAll('input[required]');
     fireEvent.change(required[0], { target: { value: 'TestMed' } });
     fireEvent.change(required[1], { target: { value: 'اختبار' } });
+    // the barcode is required and no longer pre-filled (#1737): without it the browser blocks the save and the app's
+    // own price check never runs, which is what this test is about
+    fireEvent.change(dlg.querySelector('[data-testid="medicine-barcode"]') as HTMLInputElement, { target: { value: '6221001000014' } });
     fireEvent.change(within(dlg).getByDisplayValue('50'), { target: { value: 'abc' } });
     fireEvent.click(within(dlg).getByRole('button', { name: /حفظ|Save/ }));
     expect(await screen.findByText('اكتب السعر بالأرقام، زي 12.50.')).toBeInTheDocument();

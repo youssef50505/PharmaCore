@@ -11,6 +11,7 @@ from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from app.core.errors import ApiError
 from app.models import Branch, SalaryHistory, Sale, User
 from app.core.permissions import (
+    MERGED_ROLES,
     OVERRIDE_KEYS,
     OWNER_ROLES,
     PAGE_PREFIX,
@@ -20,7 +21,7 @@ from app.core.permissions import (
     valid_role,
 )
 from app.core.security import hash_password, log_audit
-from app.shared.services import D, money_float
+from app.shared.services import D, money_float, money_for_column
 
 
 EMPLOYMENT_FIELDS = ("hire_date", "termination_date", "contract_type", "contract_end_date", "contract_notes", "insured_salary",
@@ -41,6 +42,17 @@ def employment_view(u: User, viewer: User) -> dict:
         "contract_end_date": u.contract_end_date.isoformat() if u.contract_end_date else None,
         "contract_notes": u.contract_notes or "",
     }
+
+
+def canonical_role(role: str) -> str:
+    """The role a retired name was merged into, so an older client or an import still works.
+
+    "cashier", "shift_manager" and "inventory_manager" were merged into the four roles at startup, and every
+    endpoint answers to them through ROLE_ALIASES. The create and edit paths were the one place that did not:
+    a payload carrying "cashier" was refused with "Unknown role", which says nothing about what to send instead.
+    """
+    name = (role or "").strip().lower()
+    return MERGED_ROLES.get(name, name)
 
 
 _USER_EDITABLE = ("full_name_en", "full_name_ar", "email", "phone", "role", "branch_id", "salary", "shift_schedule", "weekly_off",
@@ -100,33 +112,59 @@ def _check_employment_edit(u: User, data: dict, current_user: User) -> None:
         raise ApiError(403, "owner_only", "فقط المالك يقدر يغيّر شروط الأوفرتايم.")
 
 
-def _audit_user_changes(db: Session, u: User, data: dict, current_user: User, salary_reason: str) -> list[str]:
-    """Write the pay/privilege audit rows for this edit (before the values change) and return the change list."""
+def _change_list(u: User, data: dict) -> list[str]:
+    """Every watched field this edit changes, as "field: before -> after" lines."""
     watched = ("role", "branch_id", "is_active", "salary", "allowance") + EMPLOYMENT_FIELDS
-    changes = [f"{k}: {getattr(u, k)} -> {data[k]}" for k in watched if k in data and getattr(u, k) != data[k]]
-    # Pay and privilege changes get their own audit entries (warning level) so they can be found
-    # and filtered without reading every USER_UPDATED line.
+    return [f"{k}: {getattr(u, k)} -> {data[k]}" for k in watched if k in data and getattr(u, k) != data[k]]
+
+
+def _role_audit(db: Session, u: User, data: dict, current_user: User) -> None:
+    """A role change is a privilege change: its own warning-level entry."""
     if "role" in data and data["role"] != u.role:
         log_audit(db, "USER_ROLE_CHANGED", "user", str(u.id),
                   f"{current_user.username} changed the role of {u.username}: {u.role} -> {data['role']}",
                   user=current_user, severity="warning")
-    if "salary" in data and data["salary"] is not None and float(data["salary"]) != float(u.salary or 0):
-        log_audit(db, "USER_SALARY_CHANGED", "user", str(u.id),
-                  f"{current_user.username} changed the salary of {u.username}: {u.salary or 0} -> {data['salary']}"
-                  + (f" ({salary_reason})" if salary_reason else ""),
-                  user=current_user, severity="warning")
-    if "allowance" in data and data["allowance"] is not None and float(data["allowance"]) != float(u.allowance or 0):
-        log_audit(db, "USER_ALLOWANCE_CHANGED", "user", str(u.id),
-                  f"{current_user.username} changed the allowance of {u.username}: {u.allowance or 0} -> {data['allowance']}",
-                  user=current_user, severity="warning")
-    if data.get("is_active") is not None and bool(data["is_active"]) != bool(u.is_active):
-        log_audit(db, "USER_REACTIVATED" if data["is_active"] else "USER_DEACTIVATED", "user", str(u.id),
-                  f"{current_user.username} {'reactivated' if data['is_active'] else 'deactivated'} {u.username} (branch {u.branch_id}): active {bool(u.is_active)} -> {bool(data['is_active'])}",
-                  user=current_user, severity="warning")
+
+
+def _pay_audit(db: Session, u: User, data: dict, current_user: User, field: str, action: str, label: str,
+               reason: str = "") -> None:
+    """One pay field - salary or allowance - as its own warning-level entry, with the reason when there is one."""
+    value = data.get(field)
+    if value is None or float(value) == float(getattr(u, field) or 0):
+        return
+    log_audit(db, action, "user", str(u.id),
+              f"{current_user.username} changed the {label} of {u.username}: {getattr(u, field) or 0} -> {value}"
+              + (f" ({reason})" if reason else ""),
+              user=current_user, severity="warning")
+
+
+def _active_audit(db: Session, u: User, data: dict, current_user: User) -> None:
+    """Taking a login down and bringing it back are different entries."""
+    if data.get("is_active") is None or bool(data["is_active"]) == bool(u.is_active):
+        return
+    log_audit(db, "USER_REACTIVATED" if data["is_active"] else "USER_DEACTIVATED", "user", str(u.id),
+              f"{current_user.username} {'reactivated' if data['is_active'] else 'deactivated'} {u.username} (branch {u.branch_id}): active {bool(u.is_active)} -> {bool(data['is_active'])}",
+              user=current_user, severity="warning")
+
+
+def _branch_audit(db: Session, u: User, data: dict, current_user: User) -> None:
+    """Moving someone to another branch is a privilege change: its own warning-level entry."""
     if data.get("branch_id") is not None and data["branch_id"] != u.branch_id:
         log_audit(db, "USER_BRANCH_CHANGED", "user", str(u.id),
                   f"{current_user.username} moved {u.username}: branch {u.branch_id} -> {data['branch_id']}",
                   user=current_user, severity="warning")
+
+
+def _audit_user_changes(db: Session, u: User, data: dict, current_user: User, salary_reason: str) -> list[str]:
+    """Write the pay/privilege audit rows for this edit (before the values change) and return the change list."""
+    changes = _change_list(u, data)
+    # Pay and privilege changes get their own audit entries (warning level) so they can be found
+    # and filtered without reading every USER_UPDATED line.
+    _role_audit(db, u, data, current_user)
+    _pay_audit(db, u, data, current_user, "salary", "USER_SALARY_CHANGED", "salary", salary_reason)
+    _pay_audit(db, u, data, current_user, "allowance", "USER_ALLOWANCE_CHANGED", "allowance")
+    _active_audit(db, u, data, current_user)
+    _branch_audit(db, u, data, current_user)
     return changes
 
 
@@ -137,6 +175,9 @@ def update_user_locked(user_id, payload, db, current_user, if_match):
     if not if_match_ok(if_match, user_etag(u)):
         raise ApiError(412, "user_changed_elsewhere", PRECONDITION_DETAIL)
     data = payload.model_dump(exclude_unset=True)
+    if "role" in data:
+        # an edit carrying a retired role name lands on the role it was merged into, same as create
+        data["role"] = canonical_role(data["role"])
     _check_user_edit_allowed(db, u, data, current_user)
     _check_employment_edit(u, data, current_user)
     pwd = data.pop("password", None)
@@ -175,6 +216,59 @@ def _safe_json_list(raw) -> list:
         return []
 
 
+def _user_row(u: User, current_user: User, sales_stats) -> dict:
+    """One employee as the list shows them: salary fields only for the owner, branch-scoped like the list."""
+    return {
+        "id": u.id,
+        "username": u.username,
+        "full_name_en": u.full_name_en,
+        "full_name_ar": u.full_name_ar,
+        "email": u.email,
+        "phone": u.phone,
+        "role": u.role,
+        "branch_id": u.branch_id,
+        "branch_name_en": u.branch.name_en if u.branch else "",
+        "branch_name_ar": u.branch.name_ar if u.branch else "",
+        "salary": u.salary if is_owner(current_user) else 0.0,
+        "allowance": (u.allowance or 0.0) if is_owner(current_user) else 0.0,
+        "shift_schedule": u.shift_schedule,
+        "weekly_off": u.weekly_off or "Friday",
+        "overtime_limit_hours": u.overtime_limit_hours if is_owner(current_user) else None,
+        "overtime_multiplier": u.overtime_multiplier if is_owner(current_user) else None,
+        "is_active": u.is_active,
+        "etag": user_etag(u),
+        **employment_view(u, current_user),
+        # Flags a non-admin account without a branch so the owner can fix it from the staff page.
+        "needs_branch": u.branch_id is None and not is_owner(u),
+        "perm_allow": sorted(parse_override_list(u.perm_allow)),
+        "perm_deny": sorted(parse_override_list(u.perm_deny)),
+        "last_login": u.last_login.isoformat() if u.last_login else None,
+        "has_pin": bool(u.pin_hash),
+        "sales_count": int(sales_stats[0] or 0),
+        "sales_total": money_float(D(sales_stats[1] or 0)) if is_owner(current_user) else 0.0,
+    }
+
+
+def get_user(db: Session, current_user: User, user_id: int) -> dict:
+    """One employee by id, in the shape the list returns, or 404.
+
+    The same branch scoping as the list: a shift manager reads his own branch, and an employee of another
+    branch is not found rather than forbidden, which is what the list already shows him.
+    """
+    q = db.query(User).options(joinedload(User.branch)).filter(User.id == user_id)
+    if not is_owner(current_user) and current_user.branch_id:
+        q = q.filter(User.branch_id == current_user.branch_id)
+    u = q.first()
+    if not u:
+        raise ApiError(404, "user_not_found", "User not found.")
+    n, total = (
+        db.query(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
+        .filter(Sale.cashier_id == u.id, Sale.status == "completed")
+        .one()
+    )
+    return _user_row(u, current_user, (n, total))
+
+
 def list_users(db: Session, current_user: User, limit: int, offset: int) -> list:
     q = db.query(User).options(joinedload(User.branch))
     if not is_owner(current_user) and current_user.branch_id:
@@ -189,45 +283,16 @@ def list_users(db: Session, current_user: User, limit: int, offset: int) -> list
         .group_by(Sale.cashier_id).all()
     } if users else {}
     for u in users:
-        sales_stats = stats.get(u.id, (0, 0.0))
-        out.append(
-            {
-                "id": u.id,
-                "username": u.username,
-                "full_name_en": u.full_name_en,
-                "full_name_ar": u.full_name_ar,
-                "email": u.email,
-                "phone": u.phone,
-                "role": u.role,
-                "branch_id": u.branch_id,
-                "branch_name_en": u.branch.name_en if u.branch else "",
-                "branch_name_ar": u.branch.name_ar if u.branch else "",
-                "salary": u.salary if is_owner(current_user) else 0.0,
-                "allowance": (u.allowance or 0.0) if is_owner(current_user) else 0.0,
-                "shift_schedule": u.shift_schedule,
-                "weekly_off": u.weekly_off or "Friday",
-                "overtime_limit_hours": u.overtime_limit_hours if is_owner(current_user) else None,
-                "overtime_multiplier": u.overtime_multiplier if is_owner(current_user) else None,
-                "is_active": u.is_active,
-                "etag": user_etag(u),
-                **employment_view(u, current_user),
-                # Flags a non-admin account without a branch so the owner can fix it from the staff page.
-                "needs_branch": u.branch_id is None and not is_owner(u),
-                "perm_allow": sorted(parse_override_list(u.perm_allow)),
-                "perm_deny": sorted(parse_override_list(u.perm_deny)),
-                "last_login": u.last_login.isoformat() if u.last_login else None,
-                "has_pin": bool(u.pin_hash),
-                "sales_count": int(sales_stats[0] or 0),
-                "sales_total": money_float(D(sales_stats[1] or 0)) if is_owner(current_user) else 0.0,
-            }
-        )
+        out.append(_user_row(u, current_user, stats.get(u.id, (0, 0.0))))
     return out
 
 
 def create_user(db: Session, payload, current_user: User) -> dict:
     if db.query(User).filter(func.lower(User.username) == payload.username.strip().lower()).first():
         raise ApiError(400, "username_taken", "Username already exists.")
-    if not valid_role(payload.role):
+    sent_role = (payload.role or "").strip().lower()
+    role = canonical_role(payload.role)
+    if not valid_role(role):
         raise ApiError(400, "role_invalid", "Unknown role.")
     if payload.branch_id is not None:
         br = db.query(Branch).filter(Branch.id == payload.branch_id).first()
@@ -249,12 +314,12 @@ def create_user(db: Session, payload, current_user: User) -> dict:
             raise ApiError(403, "owner_only", "فقط المالك يقدر يحدد نسبة تأمينات الشركة.")
         if payload.allowance:
             raise ApiError(403, "owner_only", "فقط المالك يقدر يحدد البدل.")
-        if payload.role in ("admin", "owner"):
+        if role in ("admin", "owner"):
             raise ApiError(403, "owner_only", "فقط المالك يقدر ينشئ حساب مالك.")
         if branch_id is not None and branch_id != current_user.branch_id:
             raise ApiError(403, "branch_forbidden", "تقدر تنشئ موظفين في فرعك فقط.")
         branch_id = current_user.branch_id
-    elif payload.role not in ("admin", "owner") and branch_id is None:
+    elif role not in ("admin", "owner") and branch_id is None:
         # Owner decision: a non-admin account must always belong to a branch.
         raise ApiError(400, "branch_required", "يجب اختيار الفرع لهذا الدور قبل إنشاء الحساب.")
     u = User(
@@ -264,12 +329,14 @@ def create_user(db: Session, payload, current_user: User) -> dict:
         full_name_ar=payload.full_name_ar.strip(),
         email=payload.email.strip(),
         phone=payload.phone.strip(),
-        role=payload.role,
+        role=role,
+        # the retired name the payload carried, kept so the merge stays reversible (same column the startup merge uses)
+        previous_role=sent_role if sent_role != role else None,
         branch_id=branch_id,
-        salary=money_float(D(payload.salary)),
-        insured_salary=money_float(D(payload.insured_salary)) if payload.insured_salary is not None else None,
-        insurance_employer_pct=money_float(D(payload.insurance_employer_pct)) if payload.insurance_employer_pct is not None else None,
-        allowance=money_float(D(payload.allowance)),
+        salary=money_for_column(User.salary, D(payload.salary)),
+        insured_salary=money_for_column(User.insured_salary, D(payload.insured_salary)) if payload.insured_salary is not None else None,
+        insurance_employer_pct=money_for_column(User.insurance_employer_pct, D(payload.insurance_employer_pct)) if payload.insurance_employer_pct is not None else None,
+        allowance=money_for_column(User.allowance, D(payload.allowance)),
         shift_schedule=payload.shift_schedule,
         weekly_off=payload.weekly_off,
     )

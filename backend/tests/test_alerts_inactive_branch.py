@@ -9,6 +9,7 @@ from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_alert_inactive_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'alert_inactive.db').as_posix()}"
+os.environ["PHARMACORE_DEMO_DATA"] = "1"  # the seed only runs with demo data on; conftest sets it for pytest, not for unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.core import clock  # noqa: E402

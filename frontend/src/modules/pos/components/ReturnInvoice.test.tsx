@@ -99,6 +99,31 @@ describe('ReturnInvoice (money out of the drawer)', () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
+  it('a 422 says the return is recorded already, and the confirm button waits instead of refunding twice', async () => {
+    // the sentence the cashier reads is the server's Arabic, so this test pins the till to Arabic
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setup('admin', () => Promise.resolve(json(422, { code: 'idempotency_key_reused', detail: 'idempotency_key_reused', detail_ar: 'الفاتورة دي اتسجلت خلاص.' })));
+    await addPanadol();
+    const confirm = screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ });
+    fireEvent.click(confirm);
+    const banner = await screen.findByTestId('idempotency-banner');
+    expect(banner).toHaveAttribute('data-kind', 'recorded');
+    expect(banner).toHaveTextContent('الفاتورة دي اتسجلت خلاص');
+    expect(confirm).toBeDisabled();
+  });
+
+  it('a 409 says the first call is still running, so the cashier waits rather than sending again', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setup('admin', () => Promise.resolve(json(409, { code: 'idempotency_request_in_progress', detail: 'idempotency_request_in_progress', detail_ar: 'الفاتورة دي بتتسجل دلوقتي. استنى ثانية وجرّب تاني.' })));
+    await addPanadol();
+    const confirm = screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ });
+    fireEvent.click(confirm);
+    const banner = await screen.findByTestId('idempotency-banner');
+    expect(banner).toHaveAttribute('data-kind', 'in-progress');
+    expect(banner).toHaveTextContent('بتتسجل دلوقتي');
+    expect(confirm).toBeDisabled();
+  });
+
   it('only pharmacist/owner roles can edit the refund price; a cashier gets a locked field', async () => {
     setup('assistant');
     await addPanadol();

@@ -78,7 +78,7 @@ FastAPI + SQLAlchemy (SQLite WAL by default, PostgreSQL 16 via `DATABASE_URL`), 
 
 ### تشغيل سريع (عربي)
 
-المطلوب: Python 3.11+ (يفضّل 3.13) و Node.js 20.19+ أو 22.12+ (ده اللي Vite 8 بيطلبه؛ الـ CI بيستخدم Node 22).
+المطلوب: Python 3.12+ (ده أرضية الـ CI، و3.13 هو اللي بيتشحن في صورة الدوكر) و Node.js 20.19+ أو 22.12+ (ده اللي Vite 8 بيطلبه؛ الـ CI بيستخدم Node 22).
 
 ```bash
 git clone https://github.com/youssef50505/PharmaCore.git
@@ -87,7 +87,9 @@ cd PharmaCore
 # الترمينال الأول: الـ API على http://127.0.0.1:8000
 cd backend
 pip install -r requirements.txt
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+PHARMACORE_DEMO_DATA=1 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+# PHARMACORE_DEMO_DATA=1 = بيانات وحسابات تجربة (الجدول تحت). شيله لبداية حقيقية: القاعدة تفضل فاضية
+# وأول ما تفتح الواجهة يظهر معالج الإعداد الأول اللي بيعمل الصيدلية وحساب المالك.
 
 # الترمينال التاني: الواجهة على http://localhost:5173
 cd frontend
@@ -96,11 +98,11 @@ npm run dev
 ```
 
 على Windows ممكن دبل كليك على [`start.bat`](start.bat) للويب أو [`start-desktop.bat`](start-desktop.bat) لتطبيق سطح المكتب.
-أول تشغيل بيعمل بيانات تجريبية وحسابات تجربة (الجدول تحت). للتشغيل الحقيقي شوف "Configuration".
+الأمر اللي فوق بيحمّل بيانات تجريبية وحسابات تجربة (الجدول تحت) بسبب `PHARMACORE_DEMO_DATA=1`؛ من غيره القاعدة تفضل فاضية. `start.bat` و`make dev-backend` بيحطوا المتغير ده لوحدهم، و`make dev-backend` بياخد قيمته من البيئة لو كانت متعرّفة. للتشغيل الحقيقي شوف "Configuration".
 
 ### Quick start (English)
 
-Requirements: Python 3.11+ (3.13 recommended), Node.js 20.19+ or 22.12+ (required by Vite 8; CI uses Node 22).
+Requirements: Python 3.12+ (the CI floor; 3.13 is what the Docker image ships) and Node.js 20.19+ or 22.12+ (required by Vite 8; CI uses Node 22).
 
 ```bash
 git clone https://github.com/youssef50505/PharmaCore.git
@@ -108,13 +110,13 @@ cd PharmaCore
 
 # Terminal 1: API on http://127.0.0.1:8000 (interactive docs at /docs)
 cd backend && pip install -r requirements.txt
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+PHARMACORE_DEMO_DATA=1 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 # Terminal 2: UI on http://localhost:5173
 cd frontend && npm ci && npm run dev
 ```
 
-The first start seeds demo data and demo accounts. For a real pharmacy see [Configuration](#configuration).
+`PHARMACORE_DEMO_DATA=1` makes the first start seed the demo data and the accounts below (on Windows set the variable in the shell first: `set PHARMACORE_DEMO_DATA=1`). Without it the database stays empty and the first-run wizard creates the pharmacy and the owner. For a real pharmacy see [Configuration](#configuration).
 
 Detailed guides live in [`docs/`](docs/) and the high-level diagram is in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
@@ -205,7 +207,7 @@ desktop/ (Electron + PyInstaller sidecar)  --IPC / Loopback-->  frontend/ (React
 ```
 
 - `backend/app/main.py` creates the app, CORS, security headers, and startup schema guards, mounting all routers from `backend/app/api/router_registry.py`.
-- `backend/app/` is structured as a **Domain-Driven Modular Monolith** across `core/`, `shared/`, `models/`, `schemas/`, `api/`, and bounded `modules/<domain>/` (`auth`, `catalog`, `inventory`, `pos`, `purchasing`, `customers`, `finance`, `hr`, `analytics`, `eptts`, `platform`). Full mapping: [backend/app/ARCHITECTURE_MAP.md](backend/app/ARCHITECTURE_MAP.md); routes: [docs/architecture/api-overview.md](docs/architecture/api-overview.md).
+- `backend/app/` is structured as a **Domain-Driven Modular Monolith** across `core/`, `shared/`, `models/`, `schemas/`, `api/`, and bounded `modules/<domain>/` (`auth`, `catalog`, `contacts`, `customers`, `inventory`, `pos`, `purchasing`, `finance`, `hr`, `analytics`, `eptts`, `platform`). Full mapping: [backend/app/ARCHITECTURE_MAP.md](backend/app/ARCHITECTURE_MAP.md); routes: [docs/architecture/api-overview.md](docs/architecture/api-overview.md).
 - `app/core/permissions.py` is the single place where role rules live. `app/core/security.py` has JWT, password hashing and the audit log helper.
 - `frontend/src/` follows a **Feature-Sliced** layout (`app/`, `shared/`, `modules/<domain>/`) using `@/*` path aliases; `@/shared/i18n/i18n` holds Arabic/English helpers and `@/shared/api/api` wraps every request. Full mapping: [frontend/src/ARCHITECTURE_MAP.md](frontend/src/ARCHITECTURE_MAP.md).
 - `desktop/src/` is a modular Electron main/preload shell (`window/`, `security/`, `server/`, `setup/`, `hardware/`, `ipc/`, `lifecycle/`, `backup/`, `sidecar/`, `updater/`). Full mapping: [desktop/src/ARCHITECTURE_MAP.md](desktop/src/ARCHITECTURE_MAP.md).
@@ -234,7 +236,7 @@ npm run test         # vitest
 npm run test:e2e     # playwright (starts the API and the UI itself, see frontend/playwright.config.ts)
 ```
 
-Desktop & one-command Windows verification (runs backend `ruff` + parallel `pytest`, frontend `tsc`/`vitest`/`build`/450 KB bundle budget, and desktop `build`/`test`):
+Desktop & one-command Windows verification (runs backend `ruff` + parallel `pytest`, frontend `tsc`/`vitest`/`build`/bundle budget (415 KB total, see docs/TESTING.md), and desktop `build`/`test`):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1
@@ -272,7 +274,7 @@ Short version: branch from `main`, open a small pull request, keep CI green, nev
 
 Start at the [documentation index](docs/README.md).
 
-- [Architecture diagram](ARCHITECTURE.md), [Architecture notes](docs/architecture/architecture.md), [API overview](docs/architecture/api-overview.md)
+- [Architecture in one page (start here)](docs/architecture/README.md), [Architecture diagram](ARCHITECTURE.md), [Architecture notes](docs/architecture/architecture.md), [API overview](docs/architecture/api-overview.md)
 - [Roles and permissions](docs/security/roles-and-permissions.md), [Shifts and drawer](docs/architecture/shifts-and-drawer.md)
 - [Shared device mode](docs/architecture/shared-device-mode.md), [Session attribution](docs/architecture/session-attribution.md)
 - [Production readiness checklist](docs/operations/production-readiness.md), [Commercial desktop & hardware operations guide](docs/operations/desktop-guide.md), [Docker deployment (PostgreSQL + HTTPS)](docs/deployment-docker.md), [Migrations (Alembic)](docs/migrations.md)

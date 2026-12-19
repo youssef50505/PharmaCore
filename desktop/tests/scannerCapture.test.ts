@@ -28,10 +28,10 @@ class FakeTarget implements ScannerCaptureTarget {
     return this.destroyed;
   }
 
-  press(key: string, type = 'keyDown'): boolean {
+  press(key: string, type = 'keyDown', mods: { control?: boolean; meta?: boolean; alt?: boolean } = {}): boolean {
     let prevented = false;
     const listener = this.listeners.get('before-input-event');
-    listener?.({ preventDefault: () => { prevented = true; } }, { key, type });
+    listener?.({ preventDefault: () => { prevented = true; } }, { key, type, ...mods });
     return prevented;
   }
 }
@@ -119,5 +119,27 @@ describe('Main-process HID scanner capture', () => {
 
     expect(capture.enable()).toEqual({ ok: false, error: 'Window unavailable for scanner capture' });
     expect(capture.enabled).toBe(false);
+  });
+
+  // The payload test is a character-class test, and Ctrl+Plus is the printable "+". Before this guard the
+  // handler swallowed the View menu's zoom accelerator, so a till with capture on could not be zoomed from the
+  // keyboard at all (#2671). A held modifier means the operator is asking the application for something.
+  it('never swallows a keystroke that is holding a modifier', () => {
+    const target = new FakeTarget();
+    const capture = makeCapture(target);
+    capture.enable();
+
+    expect(target.press('+', 'keyDown', { control: true, shift: true })).toBe(false);
+    expect(target.press('-', 'keyDown', { control: true })).toBe(false);
+    expect(target.press('0', 'keyDown', { control: true })).toBe(false);
+    expect(target.press('p', 'keyDown', { meta: true })).toBe(false);
+    expect(target.press('Enter', 'keyDown', { alt: true })).toBe(false);
+    // nothing was buffered or forwarded by those
+    expect(target.sent).toHaveLength(0);
+
+    // and a plain scan still behaves exactly as before
+    for (const key of PAYLOAD) expect(target.press(key)).toBe(true);
+    expect(target.press('Enter')).toBe(true);
+    expect(target.sent).toHaveLength(1);
   });
 });

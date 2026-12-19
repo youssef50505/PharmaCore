@@ -223,7 +223,7 @@ export interface DesktopBridge {
   printReceiptHtml: (
     html: string,
     options?: { deviceName?: string; copies?: number; paperWidthMm?: 80 | 58; openDrawer?: boolean }
-  ) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<{ ok: boolean; error?: string; drawer?: { ok: boolean; error?: string } }>;
   printTestReceipt: (options?: { deviceName?: string; paperWidthMm?: 80 | 58 }) => Promise<{ ok: boolean; error?: string }>;
   openCashDrawer: (deviceName?: string) => Promise<{ ok: boolean; error?: string }>;
   openPath: (target: 'backups' | 'logs' | 'data') => Promise<{ ok: boolean; error?: string }>;

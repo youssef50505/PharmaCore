@@ -15,7 +15,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Medicine  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
-from support import login_headers  # noqa: E402
+from support import ExactTestClient, login_headers  # noqa: E402
 
 
 class AuditTests(unittest.TestCase):
@@ -28,7 +28,7 @@ class AuditTests(unittest.TestCase):
             seed_database(db)
         finally:
             db.close()
-        cls.c = TestClient(app)
+        cls.c = ExactTestClient(app)
         cls.h = login_headers(cls.c, {"admin": ("admin", "admin123"), "pharmacist": ("pharmacist", "pharma123")})
 
     @classmethod
@@ -42,7 +42,7 @@ class AuditTests(unittest.TestCase):
             mid, old = med.id, med.selling_price
         finally:
             db.close()
-        r = self.c.put(f"/api/medicines/{mid}", json={"selling_price": old + 7}, headers=self.h["pharmacist"])
+        r = self.c.put(f"/api/medicines/{mid}", json={"selling_price": old + 7}, headers=self.h["pharmacist"])  # +9.3% on the seeded price: inside the limit, no approval needed
         self.assertEqual(r.status_code, 200, r.text)
         logs = self.c.get("/api/security/audit-logs?group=prices", headers=self.h["admin"]).json()
         self.assertEqual(len(logs), 1)
@@ -65,7 +65,7 @@ class AuditTests(unittest.TestCase):
             mid, old = med.id, med.selling_price
         finally:
             db.close()
-        r = self.c.put(f"/api/medicines/{mid}", json={"selling_price": old + 13}, headers=self.h["pharmacist"])
+        r = self.c.put(f"/api/medicines/{mid}", json={"selling_price": old + 13}, headers=self.h["pharmacist"])  # +17.3%: still inside the limit
         self.assertEqual(r.status_code, 200, r.text)
 
         needle = f"{old + 13}"  # the new price appears verbatim in the logged details
@@ -76,7 +76,10 @@ class AuditTests(unittest.TestCase):
         wild = "_" * len(needle)
         self.assertEqual(self.c.get(f"/api/security/audit-logs?q={wild}", headers=self.h["admin"]).json(), [])
         self.assertEqual(self.c.get(f"/api/security/audit-logs?q={needle}%25", headers=self.h["admin"]).json(), [])
-        self.assertEqual(self.c.get("/api/security/audit-logs?q=%25", headers=self.h["admin"]).json(), [])
+        # a bare % is still a character, not "match everything": it finds the rows whose details really carry one -
+        # the price-change line now records the percentage it moved - and no others
+        pct_hits = self.c.get("/api/security/audit-logs?q=%25", headers=self.h["admin"]).json()
+        self.assertEqual({h["action"] for h in pct_hits}, {"MEDICINE_PRICE_CHANGED"}, pct_hits)
 
 
 if __name__ == "__main__":

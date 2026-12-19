@@ -49,6 +49,9 @@ class SplitRefundRailTests(unittest.TestCase):
         cls.c = TestClient(app)
         r = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
         cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        # This file prices at a zero rate on purpose: it measures how a split refund goes back per rail, not the
+        # shop's VAT setting, so it pins the rate instead of inheriting it from the seed.
+        assert cls.c.put("/api/settings", headers=cls.h, json={"settings": {"tax_rate": "0"}}).status_code == 200
         assert cls.c.post("/api/shifts/open", headers=cls.h, json={"branch_id": 1, "opening_cash": 100}).status_code == 200
 
     @classmethod
@@ -100,6 +103,22 @@ class SplitRefundRailTests(unittest.TestCase):
         # the largest leg was card, but the 60 cash leg did reach the drawer and goes back out of it
         self.assertAlmostEqual(self.figures()["expected_cash"], opening, places=2)
         self.assertAlmostEqual(self.figures()["cash_refunds"] - refunds_before, 60.0, places=2)
+
+    def test_a_partial_return_on_three_rails_hands_back_the_whole_refund(self):
+        """The rails of a partial return add up to the refund: 130.00 over three equal legs is 43.34 + 43.33 + 43.33.
+
+        Every leg's share is rounded to the piaster, so the piastre left over has to land somewhere; dropping it makes
+        the drawer and the card disagree with the return by a piaster."""
+        sale = self.split_sale([("cash", 86.67), ("card", 86.67), ("instapay", 86.66)])
+        item = sale["items"][0]
+        r = self.c.post(f"/api/sales/{sale['id']}/returns", headers=type(self).h,
+                        json={"items": [{"sale_item_id": item["id"], "quantity": 1}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertAlmostEqual(body["refund_amount"], 130.00, places=2)
+        rails = body["rails"]
+        self.assertEqual(set(rails), {"cash", "card", "instapay"})
+        self.assertAlmostEqual(sum(rails.values()), 130.00, places=2)
 
     def test_single_tender_cash_refund_unchanged(self):
         opening = self.figures()["expected_cash"]

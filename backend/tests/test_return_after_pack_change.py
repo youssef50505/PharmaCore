@@ -156,6 +156,51 @@ class ReturnAfterPackChange(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(float(r.json()["refund_amount"]), 10.00, "one of three strips of a 30.00 box")
 
+    def _batch_tablets(self, med_id, today_pack):
+        """What the shelf holds for the lot the sale came from, counted in tablets at today's pack.
+
+        Stock is kept as whole boxes plus loose tablets and read back through the medicine's current pack, so the
+        number that has to balance is the tablet count, not the box count."""
+        db = SessionLocal()
+        try:
+            b = db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med_id).one()
+            return int(b.quantity or 0) * today_pack + int(b.loose_units or 0)
+        finally:
+            db.close()
+
+    def test_a_box_returned_after_the_pack_grew_puts_back_only_the_tablets_that_left(self):
+        """One box of a one-tablet pack: one tablet left the shelf. Corrected to two strips of twelve, that same
+        box back is still one tablet - not a whole 24-tablet box of stock the pharmacy never had."""
+        med_id = self._med("PACK-E", 46, 1, 1)
+        sale = self._sell_box(med_id)
+        line = sale["items"][0]
+        self.assertEqual(float(line["line_total"]), 46.0)
+        self.assertEqual(self._batch_tablets(med_id, 1), 19, "one box of one tablet sold")
+
+        self._repackage(med_id, 2, 12)  # today's pack: twenty-four tablets a box
+
+        r = self.c.post(f"/api/sales/{sale['id']}/returns", headers=self.h,
+                        json={"items": [{"sale_item_id": line["id"], "quantity": 1, "unit": "box"}],
+                              "reason": "customer"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self._batch_tablets(med_id, 24), 19 * 24 + 1,
+                         "one tablet left the shelf, so exactly one comes back")
+
+    def test_a_box_returned_after_the_pack_shrank_puts_back_every_tablet(self):
+        """One box of twenty-four, later corrected to twelve a box: the box that comes back is twenty-four tablets,
+        which is two of today's boxes - not one."""
+        med_id = self._med("PACK-F", 48, 2, 12)
+        sale = self._sell_box(med_id)
+        line = sale["items"][0]
+        self._repackage(med_id, 1, 12)  # today's pack: twelve tablets a box
+
+        r = self.c.post(f"/api/sales/{sale['id']}/returns", headers=self.h,
+                        json={"items": [{"sale_item_id": line["id"], "quantity": 1, "unit": "box"}],
+                              "reason": "customer"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self._batch_tablets(med_id, 12), 19 * 12 + 24,
+                         "the box that was sold held twenty-four tablets, so all twenty-four come back")
+
 
 if __name__ == "__main__":
     unittest.main()

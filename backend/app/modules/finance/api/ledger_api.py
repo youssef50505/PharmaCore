@@ -21,6 +21,7 @@ from app.modules.finance.ledger_service import (
     close_period_flow,
     correct_party_opening_flow,
     get_opening_balances_view,
+    get_stock_records_value,
     get_party_openings_view,
     journal_view,
     list_periods_view,
@@ -28,6 +29,7 @@ from app.modules.finance.ledger_service import (
     reconciliation_view,
     record_settlement_flow,
     reopen_period_flow,
+    recognised_opening_stock_view,
     set_opening_balances_flow,
     statutory_dues_view,
     trial_balance_view,
@@ -62,6 +64,21 @@ def get_opening_balances(db: Session = Depends(get_db), current_user: User = Dep
     return get_opening_balances_view(db, current_user)
 
 
+@router.get("/api/ledger/stock-value")
+def stock_records_value(as_of: date = Query(...), db: Session = Depends(get_db),
+                        current_user: User = Depends(get_current_user)):
+    """The value the stock records state on `as_of` - the figure the opening inventory balance has to agree with."""
+    return get_stock_records_value(db, current_user, as_of)
+
+
+@router.get("/api/ledger/opening-stock")
+def recognised_opening_stock(as_of: Optional[date] = Query(default=None), db: Session = Depends(get_db),
+                            current_user: User = Depends(get_current_user)):
+    """Every medicine whose starting value was recognised from its first stock movement, because no opening figure
+    states it: the entry is Dr 1200 Inventory / Cr 3000 Owner equity, and `total` is what that rule has booked."""
+    return recognised_opening_stock_view(as_of, db, current_user)
+
+
 @router.put("/api/ledger/opening-balances")
 def set_opening_balances(body: OpeningBalancesIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Owner enters what the shop had on `as_of` (cash, bank, stock value, owed by customers, owed to suppliers). Each save is a new
@@ -91,7 +108,11 @@ def correct_party_opening(body: PartyCorrectionIn, db: Session = Depends(get_db)
 @router.get("/api/ledger/balance-sheet")
 def balance_sheet(as_of: Optional[date] = Query(default=None), db: Session = Depends(get_db),
                   current_user: User = Depends(get_current_user)):
-    """Assets, liabilities and equity on a day (default today), shop wide. `balanced` is always true."""
+    """Assets, liabilities and equity on a day (default today), shop wide. `balanced` is always true.
+
+    `opening_balances_recorded` says whether the opening snapshot is part of this sheet, `opening_as_of` is the day it
+    was taken, and `before_opening` is true when the day asked for is earlier than that: the sheet then shows the
+    records booked up to that day and leaves the snapshot out, and `warnings` says so in words."""
     return balance_sheet_view(as_of, db, current_user)
 
 

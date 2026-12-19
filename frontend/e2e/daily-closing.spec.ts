@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 import { login, navItem } from './helpers';
 
 test('owner sees the daily closing with its reconciliation and exports', async ({ page }) => {

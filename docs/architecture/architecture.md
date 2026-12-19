@@ -83,7 +83,7 @@ frontend/
 
 - SQLite افتراضيا مع إعدادات: `foreign_keys=ON`، `journal_mode=WAL`، `busy_timeout=15000`.
 - `WRITE_LOCK` قفل على مستوى العملية للأقسام الذرية مع SQLite (مع PostgreSQL بيتم الاعتماد على `SELECT FOR UPDATE`).
-- عند كل تشغيل: `Base.metadata.create_all` بينشئ الجداول الناقصة، و`assert_schema_current()` بيرفض قاعدة قديمة (ناقصها أعمدة أو revision أقدم) من غير ما يغير فيها، والترقية بتتم بـ `python -m app.safe_upgrade` (Alembic، `0017_close_manual_alters`)، وبعدين `seed_database()` بيزرع البيانات الأولية لو القاعدة فاضية.
+- عند كل تشغيل: `Base.metadata.create_all` بينشئ الجداول الناقصة، و`assert_schema_current()` بيرفض قاعدة قديمة (ناقصها أعمدة أو revision أقدم) من غير ما يغير فيها، والترقية بتتم بـ `python -m app.modules.platform.safe_upgrade` (Alembic، `0017_close_manual_alters`)، وبعدين `seed_database()` بيزرع البيانات الأولية لو القاعدة فاضية.
 
 ## FEFO والمخزون
 

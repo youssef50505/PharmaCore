@@ -87,6 +87,17 @@ class CountLooseTabletTests(_Base):
         finally:
             db.close()
 
+    def test_the_variance_value_prices_the_loose_tablets_too(self):
+        """Five loose tablets missing at 3.00 a box of 20 is 0.75, not 0.00: the opened box is stock and it is money."""
+        b = self.med("LT9", 0, 5, cost=3)
+        cid = self.open()
+        r = self.scan("admin", cid, "LT9", quantity=0, loose_quantity=0, mode="set")
+        self.assertEqual(r.status_code, 200, r.text)
+        d = self.call("admin", "GET", f"/api/inventory/counts/{cid}").json()
+        row = next(x for x in d["rows"] if x["batch_id"] == b)
+        self.assertEqual((row["variance"], row["variance_loose"]), (0, -5))
+        self.assertAlmostEqual(row["variance_value"], -0.75, places=2)
+
     def test_a_loose_only_batch_is_offered_as_left_to_count(self):
         """A batch with no whole boxes and 5 loose tablets is stock on the shelf: the count must list it as uncounted."""
         cid = self.open()

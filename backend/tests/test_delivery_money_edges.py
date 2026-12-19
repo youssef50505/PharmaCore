@@ -136,19 +136,29 @@ class DeliveryMoneyEdgeTests(unittest.TestCase):
         r = self.post(sale["id"], "remit", who="drv", amount=1)
         self.assertEqual(403, r.status_code, r.text)
 
-    def test_a_handover_key_reused_with_another_amount_is_not_a_second_handover(self):
+    def test_a_handover_key_reused_with_another_amount_is_refused_and_is_not_a_second_handover(self):
+        # A key names one request: the same handover sent again is a replay, and a different amount under that key is
+        # another request, refused. The property this test has always protected - one handover, never two - is
+        # asserted on the refused call as well: it leaves no row and moves no money.
         sale = self.order()
         total = float(sale["total_amount"])
         self.post(sale["id"], "start")
         self.post(sale["id"], "deliver", collected_amount=total)
         hdr = dict(self.h["admin"], **{"Idempotency-Key": "edge-key-1"})
         a = self.c.post(f"/api/sales/{sale['id']}/delivery/remit", headers=hdr, json={"amount": 5})
-        b = self.c.post(f"/api/sales/{sale['id']}/delivery/remit", headers=hdr, json={"amount": 7})
         self.assertEqual(200, a.status_code, a.text)
-        self.assertEqual(200, b.status_code, b.text)
+        self.assertAlmostEqual(5.0, float(a.json()["delivery_remitted"]), places=2)
+
+        b = self.c.post(f"/api/sales/{sale['id']}/delivery/remit", headers=hdr, json={"amount": 7})
+        self.assertEqual(422, b.status_code, b.text)
+        self.assertEqual("idempotency_key_reused", b.json().get("code"))
+
         db = SessionLocal()
         try:
-            self.assertEqual(1, db.query(DeliveryRemittance).count())
+            rows = db.query(DeliveryRemittance).all()
+            self.assertEqual(1, len(rows), "a refused handover writes nothing")
+            self.assertAlmostEqual(5.0, float(rows[0].amount), places=2,
+                                   msg="the refused 7.00 never reached the handover")
         finally:
             db.close()
 

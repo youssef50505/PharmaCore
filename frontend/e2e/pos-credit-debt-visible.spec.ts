@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 // #1473: a cashier has to read what the customer already owes at the moment he decides to extend credit, so the
 // debt line belongs under the آجل button in the tender bar, and it has to be on screen at 1366x768.

@@ -25,7 +25,7 @@ docker compose logs api | head -30  # لو سبت PHARMACORE_ADMIN_PASSWORD فا
 ./deploy/smoke.sh http://localhost:8080   # تحقق سريع: health + واجهة + دخول admin — لازم يطبع SMOKE-OK
 # آخر خطوة في السكربت هي يوم كتابة (deploy/write_day.py): فتح درج، استلام مخزون، بيع، مرتجع، تقفيل درج وتصدير
 # التقفيل. ده بيكتب بيانات حقيقية في القاعدة، فعلى صيدلية شغالة شغّله بـ SMOKE_WRITE_DAY=0
-# وبعدها كمّل docs/first-run-checklist.md قبل أول يوم شغل
+# وبعدها كمّل docs/operations/first-run-checklist.md قبل أول يوم شغل
 ```
 
 الافتراضي `PHARMACORE_DEMO_DATA=0`: من غير بيانات تجريبية. لو ظبطت `PHARMACORE_ADMIN_PASSWORD`، أول تشغيل بيعمل فرع واحد وحساب مالك `admin` بالكلمة دي (تهيئة headless). لو سبتها فاضية، القاعدة بتفضل فاضية وأول ما تفتح التطبيق بيمشي معالج الإعداد الأول: اسم الصيدلية والفرع، حساب المالك، العملة والضريبة وساعات العمل (`/api/setup/bootstrap`، مرة واحدة وبعدها 409). للتجربة حط `PHARMACORE_DEMO_DATA=1`.
@@ -34,9 +34,9 @@ docker compose logs api | head -30  # لو سبت PHARMACORE_ADMIN_PASSWORD فا
 
 1. وجّه دومين (سجل A) للسيرفر وافتح البورتات 80 و443.
 2. في `.env`: `DOMAIN=pharmacy.example.com` و `PHARMACORE_CORS_ORIGINS=https://pharmacy.example.com`.
-3. `docker compose --profile https up -d --build`. Caddy بيجيب شهادة Let's Encrypt لوحده ويجددها، وبيبعت `Strict-Transport-Security: max-age=31536000` من `deploy/Caddyfile` (من غير `includeSubDomains`؛ زوّدها لما كل الـ subdomains تبقى HTTPS). `Content-Security-Policy` لسه خطوة يدوية على الـ proxy، نقطة بداية في `docs/first-run-checklist.md`.
+3. `docker compose --profile https up -d --build`. Caddy بيجيب شهادة Let's Encrypt لوحده ويجددها، وبيبعت `Strict-Transport-Security: max-age=31536000` من `deploy/Caddyfile` (من غير `includeSubDomains`؛ زوّدها لما كل الـ subdomains تبقى HTTPS). `Content-Security-Policy` لسه خطوة يدوية على الـ proxy، نقطة بداية في `docs/operations/first-run-checklist.md`.
 
-عنوان الـ IP اللي بيتسجل في سجل التدقيق وبيتحسب عليه حد محاولات الـ PIN مش ممكن يتزوّر من هيدر. التفاصيل ولو حطيت Cloudflare أو load balancer قدام: docs/client-ip.md.
+عنوان الـ IP اللي بيتسجل في سجل التدقيق وبيتحسب عليه حد محاولات الـ PIN مش ممكن يتزوّر من هيدر. التفاصيل ولو حطيت Cloudflare أو load balancer قدام: docs/security/client-ip.md.
 
 ## البيانات والنسخ الاحتياطي
 
@@ -56,11 +56,16 @@ docker compose exec -T db pg_restore -U pharmacore -d pharmacore --clean --if-ex
 
 ```bash
 git pull
-docker compose run --rm api python -m app.safe_upgrade   # نسخة احتياطية أولا ثم ترحيلات Alembic
+docker compose stop api                                                  # الترقية بتقفل جداول المبيعات لحظتها
+docker compose run --rm api python -m app.modules.platform.safe_upgrade   # نسخة احتياطية أولا ثم ترحيلات Alembic
 docker compose up -d --build
 ```
 
 تعديلات الجداول بقت بـ Alembic (`backend/migrations`، شوف docs/migrations.md). أمر `safe_upgrade` بياخد نسخة احتياطية قبل أي ترحيل، وبيقف من غير ما يغير حاجة لو الترحيل فشل، وقاعدة قديمة من قبل Alembic بتتعلّم baseline الأول. شغّله قبل `up` في كل تحديث (الاختبار `tests/test_safe_upgrade.py`). الـ API **مش** بيشغّل migrations لوحده عند الإقلاع.
+
+**الـapi لازم يكون واقف:** الترقية بتغيّر أعمدة فلوس في `sales` و`sale_items` بـ`ALTER TABLE` (قفل `ACCESS EXCLUSIVE`). لو التطبيق لسه بيبيع، الترحيل بيتعلق ويعمل deadlock ويتفشل (اتجرب على داتابيز 200 ألف فاتورة). المدة المتوقعة: **~73 ثانية** لأطول خطوة، **~84 ثانية** للترقية كاملة من إصدار قديم على داتابيز 285MB، وأقل من ثانيتين على داتابيز صغيرة. `safe_upgrade` بقى بيحط `lock_timeout` ويعيد المحاولة، ولو الصيدلية فضلت شغالة بيقول للمالك إن الترقية محتاجة التطبيق يقف دقيقتين. الجدول الكامل في docs/migrations.md.
+
+**الرجوع بعد ترقية = استرجاع النسخة الاحتياطية، مش `alembic downgrade`** (27 ترحيل بيشيلوا أعمدة، و0085 بيرفض الرجوع لو فيه دواء معفى من الضريبة). التفاصيل والأسباب في docs/migrations.md.
 
 ## ملاحظات
 
