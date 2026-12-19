@@ -1286,7 +1286,10 @@ def balance_sheet(db: Session, as_of: date) -> dict:
     entries = journal(db, start, as_of)
     tb = trial_balance(entries)
     bal = {r["code"]: D(str(r["balance"])) for r in tb["accounts"]}
-    assets = {k: bal.get(k, ZERO) for k in ("1000", "1010", "1050", "1100", "1110", "1200", "1300")}
+    # 1005 is the change float's own account: money that left the safe for a drawer and has not come back yet, so it
+    # carries a credit (negative asset) while a shift is open. Leaving it out of this list is what made the sheet
+    # stop balancing the moment a shift opened with a float (#1882).
+    assets = {k: bal.get(k, ZERO) for k in ("1000", "1005", "1010", "1050", "1100", "1110", "1200", "1300")}
     liabilities = {k: -bal.get(k, ZERO) for k in ("2000", "2100", "2200", "2210", "2220")}
     equity_opening = -bal.get("3000", ZERO)
     profit = D(str(tb["net_income"]))
