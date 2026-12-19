@@ -154,7 +154,8 @@ class VerifiedVatReturn(unittest.TestCase):
         self.assertEqual(round(float(vat["net_vat_payable"]), 2), ledger_net_payable,
                          f"the return says {vat['net_vat_payable']} and the ledger says {ledger_net_payable}")
 
-    @unittest.expectedFailure
+    # #2074 is fixed on main (the generic return carries its tax and reverses it), so this is a normal passing test
+    # now; the expectedFailure marker is what turned it into "unexpected success" the moment the fix landed.
     def test_2074_a_return_without_an_invoice_still_reverses_the_vat(self):
         """#2074: `POST /api/returns` refunds the net only, so the customer gets 28.00 less and the VAT stays owed."""
         self.sell(2)
