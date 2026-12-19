@@ -718,6 +718,12 @@ def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCr
     return _with_price_warning(med, serialize_medicine(med))
 
 
+def _egs(code) -> str:
+    """The EGS tax code as ETA wants it: upper case, no spaces. Empty stays empty - an in-store pack has none, and the
+    receipt refuses it at issue time rather than the catalogue guessing a code."""
+    return (code or "").strip().upper().replace(" ", "")
+
+
 def _in_store_barcode(db: Session, payload: MedicineCreate, typed: str) -> str:
     """The in-store code for a pack that carries none: deterministic from the product, unique in the catalogue.
 
@@ -814,6 +820,7 @@ def _medicine_from_payload(payload: MedicineCreate, barcode: str) -> Medicine:
         brand_name=strip_invisible(payload.brand_name).strip(),
         active_ingredient=payload.active_ingredient.strip(),
         barcode=barcode,
+        egs_tax_code=_egs(payload.egs_tax_code),
         barcode_kind=payload.barcode_kind,
         category=payload.category.strip(),
         manufacturer=payload.manufacturer.strip(),
@@ -886,6 +893,8 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
             raise ApiError(412, "medicine_changed_elsewhere", PRECONDITION_DETAIL)
 
         update_data = payload.model_dump(exclude_unset=True)
+        if update_data.get("egs_tax_code") is not None:
+            update_data["egs_tax_code"] = _egs(update_data["egs_tax_code"])
         # The approval switch is part of the request, not a column: it never reaches the row.
         approved_price_move = bool(update_data.pop("allow_large_price_change", False))
         if approved_price_move and not has_role(current_user, "admin"):
