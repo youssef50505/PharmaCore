@@ -26,7 +26,7 @@ from app.modules.platform.seed import seed_database  # noqa: E402
 
 LINE_FIELDS = {"claim_id", "sale_id", "invoice_number", "date", "customer", "member_no", "invoice_total",
                "coverage_pct", "company_share", "reversed", "settled", "outstanding", "credit"}
-TOTAL_FIELDS = {"claimed", "reversed", "settled", "outstanding"}
+TOTAL_FIELDS = {"opening", "claimed", "reversed", "settled", "closing", "outstanding"}
 
 
 class InsuranceStatementContractTests(unittest.TestCase):

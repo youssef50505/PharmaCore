@@ -35,6 +35,11 @@ class ReturnAccountingTests(unittest.TestCase):
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
             db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").update({SystemSetting.value: "14"})  # the shop rate; a till cannot pick its own
+            # This file measures tax arithmetic - what a refund owes back when the invoice carried tax - not which
+            # products are exempt. The seeded drugs are exempt on purpose since #2212 (VAT law 67/2016), so the
+            # medicines this file sells are put on the shop rate; otherwise there is no tax on the invoice to refund
+            # and both assertions below would be measuring an untaxed sale.
+            db.query(Medicine).update({Medicine.tax_treatment: "shop", Medicine.tax_reason_code: "shop_default"})
             db.commit()
         finally:
             db.close()
@@ -113,7 +118,7 @@ class ReturnAccountingTests(unittest.TestCase):
             db.close()
 
     def test_daily_closing_counts_returns_and_other_branch_staff_get_404(self):
-        s = self.sale(discount=0, tax=0, qty=3)
+        s = self.sale(discount=0, tax=14, qty=3)
         a = s["items"][0]
         before = self.call("admin", "GET", f"/api/finance/daily-closing?day={clock_today().isoformat()}&branch_id={self.branch}").json()
         r = self.call("assistant", "POST", f"/api/sales/{s['id']}/returns", {"items": [{"sale_item_id": a["id"], "quantity": 1}]})

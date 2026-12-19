@@ -10,6 +10,7 @@ from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_sysstat_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'sysstat.db').as_posix()}"
+TEST_BACKUP_DIR = TMP / "backups"  # last_backup reads this module's own folder, not whatever another module left
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402

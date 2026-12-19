@@ -1,7 +1,8 @@
 """A partial receipt stamps the PO's received_date (it was only set when the PO was fully received) and the FIRST
 receipt wins: payables aging dates the due day from it, so goods that arrived today are not overdue because the
-order was placed long ago, a later partial receipt does not push an older debt out of overdue, and the ledger
-books "goods received" on the first receipt day, not the order day.
+order was placed long ago, a later partial receipt does not push an older debt out of overdue. The ledger books each
+"goods received" on the day its own receipt happened (#2150), never on the order's day and never on the stamp the
+order carries: the stamp is for aging only.
 Isolated temporary SQLite database."""
 import sys
 from datetime import date, timedelta
@@ -76,5 +77,10 @@ class PartialReceiptDateTests(_Base):
             on_second_day = [x for x in journal(db, today, today) if x["memo"] == memo]
         finally:
             db.close()
-        self.assertEqual(len(on_first_day), 1)
-        self.assertEqual(on_second_day, [])
+        # #2150: the entry follows the receipt movement, not the stamped received_date. Both deliveries happened today
+        # in this test - only the stamp was moved back 40 days - so today carries one entry per receipt and the
+        # stamped day carries none.
+        self.assertEqual(on_first_day, [])
+        self.assertEqual(len(on_second_day), 2)
+        booked = sum((d for x in on_second_day for a, d, _ in x["lines"] if a == "1200"), 0)
+        self.assertAlmostEqual(float(booked), 300.0, places=2)

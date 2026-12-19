@@ -8,7 +8,8 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from app.shared.services import _escape, _register_fonts, shape_ar
+from app.shared.services import D, _escape, _register_fonts, shape_ar
+from app.shared.pdf import seller_identity_rows
 from app.shared.print_format import document_digits, document_money, document_month
 
 ROLE_AR = {"admin": "المدير", "pharmacist": "صيدلي", "assistant": "مساعد", "shift_manager": "مدير وردية", "inventory_manager": "مدير مخزون",
@@ -65,11 +66,17 @@ def payslip_blocks(e: dict, ar: bool, month: str) -> list[tuple[str, list[tuple[
         ("إجمالي الساعات" if ar else "Total hours", _num(e["hours"], ar)),
     ]
     reg_h = e["hours"] - e.get("overtime_paid_hours", 0)
+    # A full month with no attendance rows is paid as the month, not as hours (attendance_report_service sets
+    # full_salary_no_attendance). The hours line would read "0.00 hours" beside a full month's pay, and an
+    # employee holding that slip is right to ask how 0 hours became 6,000 (issue 2197).
+    if e.get("full_salary_no_attendance"):
+        reg_label = "أجر الشهر (لا يوجد سجل حضور)" if ar else "Month pay (no attendance records)"
+    else:
+        reg_label = f"أجر الساعات العادية ({_num(reg_h, ar)} ساعة)" if ar else "Regular pay (%.2f h)" % reg_h
     earn = [
         ("المرتب الأساسي" if ar else "Base salary", _money(e["salary"], ar)),
         ("سعر الساعة" if ar else "Hourly rate", _money(e["hourly_rate"], ar)),
-        ((f"أجر الساعات العادية ({_num(reg_h, ar)} ساعة)") if ar else "Regular pay (%.2f h)" % reg_h,
-         _money(e["regular_pay"], ar)),
+        (reg_label, _money(e["regular_pay"], ar)),
         ((f"أجر الإضافي ({_num(e.get('overtime_paid_hours', 0), ar)} ساعة × {_num(e.get('overtime_multiplier'), ar)})")
          if ar else "Overtime pay (%.2f h x %s)" % (e.get("overtime_paid_hours", 0), e.get("overtime_multiplier")),
          _money(e["overtime_pay"], ar)),
@@ -105,7 +112,8 @@ def payslip_blocks(e: dict, ar: bool, month: str) -> list[tuple[str, list[tuple[
             ("الخصومات" if ar else "Deductions", ded), ("الحضور" if ar else "Attendance", flags)]
 
 
-def build_payslips_pdf(employees: list[dict], month: str, settings: dict[str, str], lang: str = "ar") -> bytes:
+def build_payslips_pdf(employees: list[dict], month: str, settings: dict[str, str], lang: str = "ar",
+                       identity_note: str = "") -> bytes:
     ar = lang == "ar"
     ok = _register_fonts()
     base, bold = ("PCSans", "PCSans-Bold") if ok else ("Helvetica", "Helvetica-Bold")
@@ -130,7 +138,20 @@ def build_payslips_pdf(employees: list[dict], month: str, settings: dict[str, st
     for n, e in enumerate(employees):
         if n:
             story.append(PageBreak())
-        story += [P(name, title), P(("قسيمة مرتب شهر " if ar else "Payslip for ") + document_month(month, lang), sub), Spacer(1, 14)]
+        story += [P(name, title), P(("قسيمة مرتب شهر " if ar else "Payslip for ") + document_month(month, lang), sub)]
+        # Who issued the slip: the tax registration, the branch address and the phone the receipts
+        # print (#2613). The name is the title already, so it is not repeated, and an empty setting is
+        # left out rather than printed as a blank label.
+        seller = [(label, value) for label, value in seller_identity_rows(settings, None, lang) if value]
+        if seller:
+            # One line, not four: a payslip is one page per employee and the block must not push a slip onto a second
+            # page (test_payslip pins that), so the seller prints the way the receipt's shop line does.
+            story.append(Spacer(1, 4))
+            story.append(P(" · ".join(f"{label}: {value}" for label, value in seller), small))
+        if identity_note:
+            story.append(P(identity_note, ParagraphStyle("idn", parent=small, fontSize=8,
+                                      textColor=colors.HexColor("#8a1c1c"))))
+        story.append(Spacer(1, 10))
         def block(heading, rows_):
             tb = Table([[P(heading, cellb), ""]] + rows_, colWidths=[300, 215] if ar else [215, 300])
             tb.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e6f4f1")), ("SPAN", (0, 0), (-1, 0)),
@@ -165,6 +186,10 @@ def pay_basis(e: dict, ar: bool = False) -> str:
     if e.get("pro_rata"):
         days, total = e.get("pro_rata_days", 0), e.get("pro_rata_scheduled_days", 0)
         return (f"أجر نسبي {days} من {total} يوم" if ar else f"Pro rata {days} of {total} days")
+    if e.get("full_salary_no_attendance"):
+        # nothing was recorded, so the pay was not worked out from hours: saying "hours worked" beside 0.00 hours
+        # is the slip contradicting itself (issue 2197)
+        return "شهر كامل بدون سجل حضور" if ar else "Full month, no attendance records"
     return "بالساعات" if ar else "Hours worked"
 
 
@@ -188,7 +213,9 @@ def build_payslips_xlsx(employees: list[dict], month: str, lang: str = "ar") -> 
             net_pay(e), e["late_count"], e["early_leave_count"], e["absent_count"], e.get("absence_pay", 0.0), pay_basis(e, ar),
         ])
     if rows:
-        tot = lambda i: round(sum(r[i] for r in rows), 2)  # noqa: E731
+        # the columns are money, and a column can hold a Decimal for one employee and a default 0.0 for the next, so
+        # the total is summed as Decimal rather than relying on whichever type the first row happened to carry
+        tot = lambda i: round(sum((D(r[i]) for r in rows), D(0)), 2)  # noqa: E731
         rows.append(["الإجمالي" if ar else "TOTAL", "", tot(2), tot(3), tot(4), "", tot(6), tot(7), tot(8), tot(9), tot(10), tot(11), tot(12), tot(13), tot(14), tot(15), tot(16), tot(17), tot(18), ""])
     # the sheet name is data, not paper: a "/" in ١٢/٢٠٢٦ is invalid in an Excel sheet title, so the month stays ISO here
     title = (f"مرتبات {month}" if ar else f"Payroll {month}")

@@ -347,10 +347,16 @@ def test_return_to_supplier_never_pushes_the_balance_below_zero(api):
     assert api.supplier_balance(supplier) == 0.0
 
 
-def test_return_without_a_supplier_still_clears_the_stock(api):
+def test_return_without_a_supplier_is_refused_and_leaves_the_shelf_alone(api):
+    """Was: the return cleared the stock and marked the lot returned with no supplier behind it, so the shelf went down
+    and nothing in the books said where it went. Now the action is refused before anything is written (#1787)."""
     batch = api.batch(expiry_offset=-1, quantity=3)
+    before = api.row(batch)
+    losses = api.losses(api.main)
     r = api.act(batch, "return_supplier")
-    assert r.status_code == 200 and api.row(batch) == (0, "returned")
+    assert r.status_code == 400 and r.json()["code"] == "batch_has_no_supplier"
+    assert api.row(batch) == before == (3, "expired"), "the shelf and the lot's status are untouched"
+    assert api.losses(api.main) == losses, "a refusal books nothing"
 
 
 def test_action_is_not_limited_to_expired_batches(api):
@@ -393,17 +399,21 @@ def test_dispose_then_return_is_refused_and_keeps_the_first_outcome(api):
     batch = api.batch(expiry_offset=-1, quantity=5)
     assert api.act(batch, "dispose").status_code == 200
     r = api.act(batch, "return_supplier")
-    assert r.status_code == 400 and r.json()["code"] == "batch_empty"
-    assert api.row(batch) == (0, "disposed")
+    # the supplier check comes before the empty check: a lot with no supplier is refused whatever is left in it
+    assert r.status_code == 400 and r.json()["code"] == "batch_has_no_supplier"
+    assert api.row(batch) == (0, "disposed"), "the first outcome stands"
 
 
-def test_return_then_dispose_is_refused_and_books_no_loss(api):
-    batch = api.batch(expiry_offset=-1, quantity=5)
-    assert api.act(batch, "return_supplier").status_code == 200
+def test_the_way_out_the_refusal_names_works(api):
+    """The refusal tells the pharmacist to dispose of the lot instead, so the loss is recorded. That path has to work:
+    a refused return leaves the lot on the shelf, and disposing of it books exactly one loss."""
+    batch = api.batch(expiry_offset=-1, quantity=5, price=2.0)
     losses = api.losses(api.main)
-    r = api.act(batch, "dispose")
-    assert r.status_code == 400 and api.losses(api.main) == losses
-    assert api.row(batch) == (0, "returned")
+    assert api.act(batch, "return_supplier").status_code == 400
+    assert api.losses(api.main) == losses
+    assert api.act(batch, "dispose", reason="no supplier to return to").status_code == 200
+    assert api.row(batch) == (0, "disposed")
+    assert len(api.losses(api.main)) == len(losses) + 1, "disposing books the loss the return could not"
 
 
 def test_two_parallel_disposals_book_one_loss(api):
@@ -497,7 +507,8 @@ def test_who_can_dispose(api, role, allowed):
 
 @pytest.mark.parametrize("role,allowed", [("admin", True), ("pharmacist", True), ("assistant", False), ("delivery", False)])
 def test_who_can_return_to_supplier(api, role, allowed):
-    batch = api.batch(expiry_offset=-1, quantity=6)
+    # a supplier, so this measures the role and not the "no supplier" refusal (#1787)
+    batch = api.batch(expiry_offset=-1, quantity=6, supplier_id=api.supplier(0))
     r = api.act(batch, "return_supplier", role=role)
     assert r.status_code == (200 if allowed else 403), r.text
     assert api.row(batch) == ((0, "returned") if allowed else (6, "expired"))

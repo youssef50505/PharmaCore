@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 import { login, navItem } from './helpers';
 
 test('skip link is the first tab stop and moves focus to the content', async ({ page }) => {

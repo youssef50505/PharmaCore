@@ -178,7 +178,7 @@ export const StockCountPanel: React.FC = () => {
             </div>
           </div>
         )}
-        {list.length === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No open counts.', 'مفيش جرد مفتوح.')}</p> : (
+        {list.length === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No open counts.', 'لا يوجد جرد مفتوح.')}</p> : (
           <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
             {list.map((h) => (
               <div key={h.id} className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs">

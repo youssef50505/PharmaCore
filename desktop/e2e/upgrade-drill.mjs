@@ -68,7 +68,32 @@ function sqliteSnapshot(dbFile) {
   return JSON.parse(execFileSync(PYTHON, ['-c', script, dbFile], { encoding: 'utf-8' }));
 }
 
-function alembicDowngrade(env, revision) {
+// 0085_line_tax_treatment refuses to drop the VAT treatment columns while any row still carries a treatment that
+// is not the shop rate: dropping them would lose the reason those lines were not taxed. This drill goes below 0085
+// on purpose, on a throwaway copy, so the copy is un-classified first. Nothing the drill proves moves - the columns
+// and the reason codes are dropped by that downgrade anyway, and the row counts it compares are untouched. The
+// catalogue keeps its exemptions everywhere that matters; only this copy, on its way to an old revision, forgets them.
+function releaseClassifiedRows(dbFile) {
+  // One python program, not a list of lines: a SQL string split across array elements is an unterminated literal.
+  const script = `
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+def cols(t):
+    return {r[1] for r in c.execute("pragma table_info(%s)" % t)}
+released = 0
+if 'tax_treatment' in cols('medicines'):
+    released += c.execute("UPDATE medicines SET tax_treatment = 'shop', tax_reason_code = 'shop_default', tax_note = '' WHERE tax_treatment <> 'shop'").rowcount
+if 'tax_treatment' in cols('sale_items'):
+    released += c.execute("UPDATE sale_items SET tax_treatment = 'shop', tax_reason_code = 'shop_default', tax_note = '' WHERE tax_treatment IS NOT NULL AND tax_treatment <> 'shop'").rowcount
+c.commit()
+print(released)
+`;
+  return Number(execFileSync(PYTHON, ['-c', script, dbFile], { encoding: 'utf-8' }).trim());
+}
+
+function alembicDowngrade(env, revision, dbFile) {
+  const released = releaseClassifiedRows(dbFile);
+  if (released) console.log(`   un-classified ${released} row(s) so 0085 can drop its columns`);
   execFileSync(PYTHON, ['-m', 'alembic', '-c', 'alembic.ini', 'downgrade', revision], {
     cwd: BACKEND,
     env,
@@ -131,7 +156,7 @@ async function main() {
     console.log(`   revision ${headSnapshot.revision}, ${Object.keys(headSnapshot.counts).length} tables, sales=${headSnapshot.counts.sales}`);
 
     console.log(`2. downgrade the copy to ${OLD_REVISION} (an install from an older release)`);
-    alembicDowngrade(backendEnv, OLD_REVISION);
+    alembicDowngrade(backendEnv, OLD_REVISION, dbFile);
     const before = sqliteSnapshot(dbFile);
     assert.equal(before.revision, OLD_REVISION);
     assert.equal(fs.readdirSync(dirs.backupDir).length, 0, 'backup folder should be empty before the upgrade');
@@ -153,7 +178,7 @@ async function main() {
     console.log(`   backup(s): ${backups.join(', ')}; row counts preserved in ${Object.keys(before.counts).length} tables`);
 
     console.log('4. backup cannot be written: the engine must not start and the database must not change');
-    alembicDowngrade(backendEnv, OLD_REVISION);
+    alembicDowngrade(backendEnv, OLD_REVISION, dbFile);
     const hashBefore = sha256(dbFile);
     const backupsBefore = fs.readdirSync(dirs.backupDir).length;
     fs.chmodSync(dirs.backupDir, 0o555);

@@ -47,7 +47,7 @@ export const OwnerKpiPanel: React.FC<{ low: number | null }> = ({ low }) => {
   const sv = k.shift_variance;
   const card = 'bg-white rounded-2xl border border-slate-200 p-4';
   return (
-    <section data-testid="owner-kpi" aria-label={ar ? 'مؤشرات المالك' : 'Owner KPIs'} className="space-y-4 print-area">
+    <section data-testid="owner-kpi" aria-label={ar ? 'مؤشرات المالك' : 'Owner KPIs'} className="space-y-4 print-area document-sheet">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-bold text-slate-700">{ar ? 'ملخص المالك' : 'Owner summary'} <span dir="ltr" className="hidden print:inline text-xs font-normal text-slate-500">{formatDate(new Date(), lang)}</span></h2>
         <button type="button" data-testid="kpi-print" onClick={() => printPage(lang)} className="print:hidden text-xs px-3 py-1.5 min-h-10 rounded-lg border border-slate-200 bg-white hover:bg-slate-50">{ar ? 'طباعة / PDF' : 'Print / PDF'}</button>
@@ -90,9 +90,9 @@ export const OwnerKpiPanel: React.FC<{ low: number | null }> = ({ low }) => {
         <div className={card}>
           <div className="text-xs text-slate-500 mb-2">{ar ? 'أعلى الموظفين مبيعا النهارده' : 'Top staff by sales today'}</div>
           <ol className="space-y-1 text-sm" data-testid="kpi-top-staff">
-            {k.top_staff.length === 0 && <li className="text-slate-400 text-xs">{ar ? 'لسه مفيش مبيعات' : 'No sales yet'}</li>}
+            {k.top_staff.length === 0 && <li className="text-slate-400 text-xs">{ar ? 'لا توجد مبيعات بعد' : 'No sales yet'}</li>}
             {k.top_staff.map((s, i) => (
-              <li key={s.user_id} className="flex justify-between gap-2"><span className="truncate">{formatNum(i + 1, lang)}. {ar ? s.name_ar || s.name_en : s.name_en}</span><b dir="ltr" className="inline-block">{money(s.total)}</b></li>
+              <li key={s.user_id} className="flex justify-between gap-2"><span className="min-w-0 break-words">{formatNum(i + 1, lang)}. {ar ? s.name_ar || s.name_en : s.name_en}</span><b dir="ltr" className="inline-block">{money(s.total)}</b></li>
             ))}
           </ol>
         </div>

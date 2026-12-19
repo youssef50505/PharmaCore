@@ -58,6 +58,11 @@ class HoldRefusesWhatTheSaleWouldRefuseTests(unittest.TestCase):
         opened = self.c.post("/api/shifts/open", headers=self.h["admin"], json={"branch_id": 1, "opening_cash": 0})
         self.assertEqual(200, opened.status_code, opened.text)
 
+        # Deliberate: this file measures the hold limits, not VAT. Pin the rate to zero here instead of
+        # inheriting whatever the seed charges, so the cap arithmetic reads off round numbers.
+        pinned = self.c.put("/api/settings", headers=self.h["admin"], json={"settings": {"tax_rate": "0"}})
+        self.assertEqual(200, pinned.status_code, pinned.text)
+
     # --- helpers -------------------------------------------------------------------------------------------------
     def _body(self, discount=0.0, qty=2, customer=None, method="cash", amount_paid=100.0):
         return {"branch_id": 1, "payment_method": method, "discount_amount": discount, "amount_paid": amount_paid,

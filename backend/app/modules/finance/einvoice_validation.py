@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
-from decimal import Decimal
 from typing import Any
 
+from decimal import Decimal
 from app.modules.finance import einvoice_codes as codes
 
 TOL = Decimal("0.5")  # ETA's own tolerance on the derived amounts (the SDK documents +/-0.5)

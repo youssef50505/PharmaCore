@@ -17,20 +17,9 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-_SESSION_TMP = Path(tempfile.mkdtemp(prefix="pharmacore_suite_"))
-_PG_URL = os.environ.get("PHARMACORE_TEST_PG")
-if _PG_URL:
-    # PostgreSQL mode (opt-in, same convention as tests/test_smoke_postgres.py):
-    # the whole suite shares one scratch PG database. Bind the engine NOW,
-    # before any test module import — modules overwrite DATABASE_URL with their
-    # own sqlite paths at import time, which only matters if the engine is not
-    # created yet. Point PHARMACORE_TEST_PG at scratch data only.
-    os.environ["DATABASE_URL"] = _PG_URL
-else:
-    os.environ.setdefault("DATABASE_URL", f"sqlite:///{(_SESSION_TMP / 'suite.db').as_posix()}")
-# Demo data is off by default (known passwords); the suite logs in with the demo accounts.
-os.environ.setdefault("PHARMACORE_DEMO_DATA", "1")
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# The environment itself lives in tests/_env.py, imported by tests/__init__.py, so a run that never
+# touches pytest (python -m unittest tests.test_x) starts with the same database and demo data.
+from tests._env import PG_URL as _PG_URL, SESSION_TMP as _SESSION_TMP  # noqa: E402
 
 if _PG_URL:
     import app.core.database as _pg_engine_bind  # noqa: F401,E402
@@ -56,6 +45,7 @@ if os.environ.get("PHARMACORE_TEST_ANCHOR"):  # longevity check: PHARMACORE_TEST
 _CLOCK_REAL_NOW = _clock_mod.now
 _CLOCK_REAL_TODAY = _clock_mod.today
 _CLOCK_REAL0 = _CLOCK_REAL_NOW()
+_CLOCK_ORIGINAL = _CLOCK_ANCHOR  # what every module starts from, put back after each one
 
 
 def _frozen_now():
@@ -76,15 +66,25 @@ def _freeze_business_clock(request):
     # Re-apply before every module: modules that importlib.reload(app.core.clock) (the clock's
     # own contract tests) would otherwise undo the freeze for the rest of the process. A module
     # can opt out with REAL_CLOCK = True (the clock's own tests need the real functions).
+    #
+    # And put the anchor back after every module. `support.move_calendar` moves the one anchor every
+    # module shares, on purpose, and a module that moves it to another day and finishes leaves it moved
+    # for the rest of the process: a later module that read `clock.today()` at import time then writes
+    # dates the moved clock calls "in the future" (test_day_sheet_expense_date failed that way after
+    # test_verified_einvoice, issue #2647). Restoring here makes each module start where conftest says.
+    global _CLOCK_ANCHOR
     if getattr(request.module, "REAL_CLOCK", False):
         # the clock's own contract tests: hand them the real functions, freeze again after
         _clock_mod.now = _CLOCK_REAL_NOW
         _clock_mod.today = _CLOCK_REAL_TODAY
         yield
+        _CLOCK_ANCHOR = _CLOCK_ORIGINAL
         _apply_frozen_clock()
         return
     _apply_frozen_clock()
     yield
+    _CLOCK_ANCHOR = _CLOCK_ORIGINAL
+    _apply_frozen_clock()
 
 _DEFAULT_BACKUPS = _SESSION_TMP / "backups"
 _DEFAULT_BACKUPS.mkdir(parents=True, exist_ok=True)
@@ -143,18 +143,20 @@ def pytest_make_collect_report(collector):
 @pytest.fixture(scope="module", autouse=True)
 def _module_env(request):
     delta = _MODULE_ENV.get(str(request.path), {})
-    saved = {k: os.environ.get(k) for k in delta}
+    # Snapshot every PHARMACORE_* value on entry, not only the keys this module changed at import. A module that
+    # pops a flag at run time - the empty-database class pops PHARMACORE_DEMO_DATA in setUpClass - used to leave
+    # every module after it without the flag, and the damage surfaced in an unrelated file ("no accounts yet", a
+    # None user) where nothing pointed at the module that caused it. Restore the process as it was on entry.
+    entry = {k: v for k, v in os.environ.items() if k.startswith("PHARMACORE_")}
     for k, v in delta.items():
         if v is None:
             os.environ.pop(k, None)
         else:
             os.environ[k] = v
     yield
-    for k, v in saved.items():
-        if v is None:
-            os.environ.pop(k, None)
-        else:
-            os.environ[k] = v
+    for k in [k for k in os.environ if k.startswith("PHARMACORE_") and k not in entry]:
+        os.environ.pop(k, None)  # a flag the module invented at run time does not outlive it
+    os.environ.update(entry)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -246,11 +248,18 @@ def _dispose_engine():
 # environment is pointed at it by mistake; and never our own backend, never a session that is doing work -
 # only sessions that are idle, idle in transaction included.
 _TERMINATE_STALE = os.environ.get("PHARMACORE_TEST_TERMINATE_STALE_BACKENDS", "1") != "0"
-SUITE_DATABASE = _re.compile(r"^pharmacore_suite_[A-Za-z0-9_]+$")
+# `pharmacore_suite_*` is the sharded suite, `pharmacore_alone_*` is the tests-alone lane (one file per process,
+# one fresh database per file). Both are this repo's own throwaway databases and both need the cleanup below: the
+# pattern used to name only the suite, so on the alone lane the guard quietly did nothing, a leaked idle-in-transaction
+# session was never terminated, and the next schema reset waited on it with no bound (#2678).
+SUITE_DATABASE = _re.compile(r"^pharmacore_(?:suite|alone)_[A-Za-z0-9_]+$")
 
 
 def may_terminate_stale_backends(database) -> bool:
-    """Whether this database is one we are allowed to clean up. Pure, so it is provable without PostgreSQL."""
+    """Whether this database is one we are allowed to clean up. Pure, so it is provable without PostgreSQL.
+
+    Only this repo's own throwaway databases match: a bare `pharmacore`, `postgres`, `template1`, or anything with a
+    space or a semicolon in it is never touched."""
     return bool(database) and bool(SUITE_DATABASE.match(str(database)))
 
 
@@ -395,16 +404,66 @@ def pytest_sessionfinish(session, exitstatus):
 #
 # One dump, not a repeating one. A stall long enough to matter is caught by the first dump, and repeating
 # it multiplies the exposure for no extra information.
+#
+# The clock runs per test, not per session (#2529). `dump_traceback_later` counts from the moment it is
+# armed, so arming it once in `pytest_configure` measured the whole session: a shard that simply took
+# longer than the interval - six suites running at once, a slow runner - got a dump on a run that was
+# progressing the whole time, and the dump landed wherever a thread happened to be (inside bcrypt, inside
+# a SQLAlchemy event) rather than on a stall. Three PostgreSQL jobs died that way in one evening, two of
+# them with SIGSEGV, and a re-run went green: the alarm was measuring elapsed time, not a hang. Armed
+# around one test's setup, call and teardown, the same interval means what it says - this test has not
+# come back in N seconds.
 _STALL_DUMP_SECONDS = int(os.environ.get("PHARMACORE_TEST_STALL_DUMP_SECONDS", "0"))
 # The real stderr, never pytest's captured one: capture redirects descriptor 2 to a temp file that dies
 # with the test, and a process killed at its wall never flushes a captured stream.
 _STALL_STREAM = sys.__stderr__ or sys.stderr
 
 
+@pytest.fixture(autouse=True)
+def _returns_written_before_the_condition_field(monkeypatch, request):
+    """Every return a test posts without saying what condition the goods came back in is read as `sellable` (#2014).
+
+    The API refuses a return line that does not answer that question - that refusal is the point of the change, and
+    the POS screen always sends one. But hundreds of existing tests post the older payload, the shape a client wrote
+    before the field existed, and every return written before the field existed was restocked. The default belongs
+    there, in the tests, and never in the app: the gate itself is covered by tests/test_return_condition_2014.py,
+    which sets REAL_RETURN_CONDITION in its module so this fixture leaves it untouched.
+    """
+    if getattr(request.module, "REAL_RETURN_CONDITION", False):
+        return
+    from app.modules.pos import returns_service as _returns
+
+    real = _returns._conditions
+
+    def _with_the_old_default(payload, key):
+        for line in payload.items:
+            if not (getattr(line, "condition", "") or "").strip():
+                line.condition = "sellable"
+        return real(payload, key)
+
+    monkeypatch.setattr(_returns, "_conditions", _with_the_old_default)
+
+
 def pytest_configure(config):
     if _STALL_DUMP_SECONDS > 0:
         faulthandler.enable(file=_STALL_STREAM)
-        faulthandler.dump_traceback_later(_STALL_DUMP_SECONDS, file=_STALL_STREAM)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    """Arm the stall dump for this one test, and disarm it when the test is over.
+
+    The window covers setup, call and teardown, so a hang in a fixture is caught too. cancel first:
+    faulthandler keeps one timer per process, and re-arming without cancelling would leave the previous
+    test's deadline running."""
+    if _STALL_DUMP_SECONDS <= 0:
+        return (yield)
+    faulthandler.cancel_dump_traceback_later()
+    faulthandler.dump_traceback_later(_STALL_DUMP_SECONDS, repeat=False, file=_STALL_STREAM)
+    try:
+        return (yield)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
 
 
 def pytest_unconfigure(config):

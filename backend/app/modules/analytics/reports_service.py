@@ -1,11 +1,11 @@
 """Analytics reports: sales analytics, branch comparison, expiry by branch, employee sales and export."""
 
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 from fastapi import Response
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
+from decimal import Decimal
 from app.core import clock
 from app.modules.finance.accounting import cashier_effects, pct_change, sale_effects, totals as acct_totals
 from app.models import (Branch, Customer, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturn, SaleReturnItem,
@@ -25,6 +25,7 @@ from app.core.security import in_own_branch
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, unit_cost_share
 from app.core.errors import ApiError
 
+from app.modules.analytics.vat_book import month_bounds, period_totals, vat_book
 from app.modules.analytics.reports_schemas import _Scope
 from app.modules.analytics.reports_refunds import (  # noqa: F401  moved out; the names stay importable from here
     _refund_adjustments, _refund_window, _refunded_invoice_items, _returned_items,
@@ -48,6 +49,9 @@ from app.modules.analytics.reports_branch import (  # noqa: F401  moved out; the
 )
 from app.modules.analytics.reports_supplier_books import (  # noqa: F401  moved out; the names stay importable from here
     _supplier_book, _supplier_books, _supplier_rows, _supplier_totals,
+)
+from app.modules.analytics.reports_expiry import (  # noqa: F401  moved out; the names stay importable from here
+    _expiry_action_row, _expiry_action_totals, _near_expiry_days, expiry_action_report, expiry_by_branch,
 )
 
 
@@ -124,23 +128,32 @@ def reports_analytics(branch_id: Optional[int], date_from: Optional[date], date_
     # Only the columns the totals and the daily series need: loading whole Sale rows made
     # the all-time report hydrate every sale as an ORM object (seconds at 200k sales).
     # Net of refunds on the refund day (accounting.sale_effects); all-time uses an open window.
-    fig = net_figures(sale_effects(
-        db, period_start or datetime(1970, 1, 1), period_end or datetime(2100, 1, 1), branch_id))
+    effects = sale_effects(db, period_start or datetime(1970, 1, 1), period_end or datetime(2100, 1, 1), branch_id)
+    fig = net_figures(effects)
     total_sales, total_profit, n_sales = fig["sales"], fig["profit"], fig["count"]
+    # The tax the shop only collects, and the same sales without it. The summary's total is gross of tax on purpose
+    # (net_figures says so), while the per-medicine table, the category chart and the ledger are net of it: the page
+    # shows both figures, so it has to show this too or a reader comparing them has nothing to explain the gap.
+    tax_collected = acct_totals(effects)["tax"]
 
-    most_sold, least_sold, highest_profit = medicine_leaders(db, scope)
+    # one pass over the sold lines feeds both the leaders and the category chart: the all-time pass reads every
+    # sale line and it ran twice (0.89 s of the 5.4 s all-time report)
+    medicine_totals = _medicine_totals(db, scope)
+    most_sold, least_sold, highest_profit = medicine_leaders(db, scope, totals_by_med=medicine_totals)
     result = {
         "summary": {
             "total_sales": money_float(total_sales),
             "total_profit": money_float(total_profit),
             "total_transactions": n_sales,
             "avg_ticket": money_float(total_sales / D(n_sales)) if n_sales else 0.0,
+            "tax_collected": money_float(tax_collected),
+            "sales_excluding_tax": money_float(D(total_sales) - D(tax_collected)),
         },
         "most_sold": most_sold,
         "least_sold": least_sold,
         "highest_profit": highest_profit,
         "employee_performance": employee_performance(db, scope),
-        "category_breakdown": category_breakdown(db, scope),
+        "category_breakdown": category_breakdown(db, scope, medicine_totals),
     }
     if has_period:
         result.update(period_comparison(db, scope, n_sales, d_start, d_end, total_sales, total_profit))
@@ -185,6 +198,34 @@ def sales_by_medicine_report(branch_id: Optional[int], date_from: Optional[date]
         "rows": rows,
         "totals": totals,
     }
+def vat_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date],
+               db: Session, current_user: User):
+    """The shop's own VAT book for a period: turnover and output VAT per treatment, net of the returns.
+
+    Every figure comes from `vat_book`, the one function both VAT reports read - the monthly report
+    (/api/reports/vat) prints the same book for a month, so the two can no longer disagree (#1915, #1941). Turnover is
+    each line's net after its share of the invoice discount, the base its VAT was charged on (#1942), and a return
+    leaves the treatment it was sold under with its VAT. This is the shop's book, not an ETA return.
+    """
+    check_branch(db, branch_id)
+    d_start, d_end = report_period(ANALYTICS_DEFAULT_DAYS, date_from, date_to)
+    lo, hi = month_bounds(d_start, d_end)
+    raw = vat_book(db, lo, hi, branch_id)
+    book = period_totals(raw)
+    out = {"period": {"from": d_start.isoformat(), "to": d_end.isoformat(), "days": (d_end - d_start).days + 1},
+            "lines": book["lines"],
+            "taxable_turnover": float(book["turnover"]["shop"]),
+            "exempt_turnover": float(book["turnover"]["exempt"]),
+            "zero_rated_turnover": float(book["turnover"]["zero"]),
+            "output_vat": float(book["vat"]),
+            "owner_manual": {"lines": book["manual"]["lines"], "turnover": float(book["manual"]["turnover"])}}
+    # A refund with no REFUND stock movement is dated by the rule's fallback, not by the drawer. The count is printed
+    # only when there is one: zero is the healthy reading and the shop should not see a new field for it.
+    if raw.get("refunds_without_stock_movement"):
+        out["refunds_without_stock_movement"] = raw["refunds_without_stock_movement"]
+    return out
+
+
 def sales_by_customer_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date],
                              db: Session, current_user: User):
     """Every customer who bought in the period: invoices, revenue net of tax and of the refunds made in the period,
@@ -223,146 +264,6 @@ def purchases_by_supplier_report(date_from: Optional[date], date_to: Optional[da
     rows = _supplier_rows(db, _supplier_books(db, d_start, d_end, lo, hi))
     return {"period": {"from": d_start.isoformat(), "to": d_end.isoformat(), "days": (d_end - d_start).days + 1},
             "rows": rows, "totals": _supplier_totals(rows)}
-
-
-def expiry_by_branch(db: Session, current_user: User):
-    if not effective_roles(current_user) & {"admin", "inventory_manager"}:
-        raise ApiError(403, "report_forbidden", "Permission denied.")
-    today = clock.today()
-    near_days = _near_expiry_days(db)
-    zero = lambda: {"expired_value": Decimal("0"), "near_value": Decimal("0"), "expired_batches": 0, "near_batches": 0}  # noqa: E731
-    per: dict[int, dict] = {}
-    # loose tablets of an opened box are stock at risk too (same rule as _expiry_cost): pro-rata share of a box
-    batches = (
-        db.query(MedicineBatch.branch_id, MedicineBatch.quantity, MedicineBatch.loose_units,
-                 MedicineBatch.purchase_price, MedicineBatch.expiry_date,
-                 Medicine.strips_per_box, Medicine.tablets_per_strip)
-        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
-        .filter(or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
-                MedicineBatch.expiry_date <= today + timedelta(days=near_days))
-        .all()
-    )
-    for b in batches:
-        t = per.setdefault(b.branch_id, zero())
-        tpb = D(max(1, b.strips_per_box or 1) * max(1, b.tablets_per_strip or 1))
-        v = (D(b.quantity) + D(b.loose_units) / tpb) * D(b.purchase_price)
-        if b.expiry_date <= today:
-            t["expired_value"] += v
-            t["expired_batches"] += 1
-        else:
-            t["near_value"] += v
-            t["near_batches"] += 1
-    rows = []
-    for br in db.query(Branch).filter(~Branch.code.like("~deleted~%")).order_by(Branch.id).all():
-        if not in_own_branch(current_user, br.id):
-            continue  # an inventory manager sees his own branch only; the owner sees all
-        t = per.get(br.id, zero())
-        rows.append({
-            "branch_id": br.id, "name_en": br.name_en, "name_ar": br.name_ar,
-            "expired_value": money_float(t["expired_value"]), "near_value": money_float(t["near_value"]),
-            "total_at_risk": money_float(t["expired_value"] + t["near_value"]),
-            "expired_batches": t["expired_batches"], "near_batches": t["near_batches"],
-        })
-    rows.sort(key=lambda r: r["total_at_risk"], reverse=True)
-    return {
-        "near_expiry_days": near_days,
-        "branches": rows,
-        "totals": {
-            "expired_value": money_float(sum((D(r["expired_value"]) for r in rows), Decimal("0"))),
-            "near_value": money_float(sum((D(r["near_value"]) for r in rows), Decimal("0"))),
-            "total_at_risk": money_float(sum((D(r["total_at_risk"]) for r in rows), Decimal("0"))),
-        },
-    }
-
-
-def _near_expiry_days(db: Session) -> int:
-    """The owner's near_expiry_days setting (default 60): the window the alerts and both expiry reports use."""
-    row = db.query(SystemSetting).filter(SystemSetting.key == "near_expiry_days").first()
-    try:
-        return max(1, int(float(row.value))) if row and row.value not in (None, "") else 60
-    except (TypeError, ValueError):
-        return 60
-
-
-def _expiry_action_row(batch: MedicineBatch, medicine: Medicine, branch: Branch, today: date) -> dict:
-    """One batch as the pharmacist sees it: sellable units, what it would still bring in, and its bucket.
-    Cost and margin never appear here (they stay in expiry_by_branch, which keeps its own permissions)."""
-    tpb = max(1, medicine.strips_per_box or 1) * max(1, medicine.tablets_per_strip or 1)
-    loose = int(batch.loose_units or 0)
-    boxes = int(batch.quantity or 0)
-    # what the batch would still bring in: boxes at the shelf price, loose tablets as their share of a box
-    sell_price = D(medicine.selling_price or 0)
-    sale_value = D(boxes) * sell_price + (D(loose) / D(tpb)) * sell_price
-    days_left = (batch.expiry_date - today).days
-    bucket = "expired" if days_left <= 0 else ("within_30" if days_left <= 30 else "within_window")
-    return {
-        "batch_id": batch.id,
-        "medicine_id": medicine.id,
-        "name_en": medicine.name_en,
-        "name_ar": medicine.name_ar,
-        "branch_id": branch.id,
-        "branch_name_en": branch.name_en,
-        "branch_name_ar": branch.name_ar,
-        "batch_number": batch.batch_number,
-        "expiry_date": batch.expiry_date.isoformat(),
-        "days_left": days_left,
-        "quantity": boxes,
-        "loose_units": loose,
-        "tablets_per_box": tpb,
-        "sale_value": money_float(sale_value),
-        "supplier_name_en": batch.supplier.name_en if getattr(batch, "supplier", None) else None,
-        "supplier_name_ar": batch.supplier.name_ar if getattr(batch, "supplier", None) else None,
-        "purchase_order_id": batch.purchase_order_id,
-        "returnable": batch.purchase_order_id is not None,
-        "bucket": bucket,
-    }
-
-
-def _expiry_action_totals(rows: list[dict]) -> dict:
-    """Batch count and at-risk value, overall and per bucket."""
-    return {
-        "batches": len(rows),
-        "sale_value": money_float(sum((D(r["sale_value"]) for r in rows), Decimal("0"))),
-        "by_bucket": [
-            {
-                "bucket": key,
-                "batches": sum(1 for r in rows if r["bucket"] == key),
-                "sale_value": money_float(sum((D(r["sale_value"]) for r in rows if r["bucket"] == key), Decimal("0"))),
-            }
-            for key in ("expired", "within_30", "within_window")
-        ],
-    }
-
-
-def expiry_action_report(db: Session, current_user: User, branch_id: Optional[int] = None):
-    """Every batch a pharmacist has to do something about, in a branch he is allowed to see.
-
-    The per-branch expiry totals answer "how much is at risk"; this answers "which batch, on which shelf, and
-    what do I do with it": the quantity in sellable units (boxes plus the loose tablets of an opened box), what
-    it would still sell for, the supplier and whether the batch came in on a purchase order (so a return is
-    possible), and a bucket. Cost and margin never appear here - that stays with the owner and the stock
-    manager in expiry_by_branch, which keeps its own permissions.
-    """
-    if not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
-        raise ApiError(403, "report_forbidden", "Permission denied.")
-    check_branch(db, branch_id)
-    today = clock.today()
-    near_days = _near_expiry_days(db)
-    q = (
-        db.query(MedicineBatch, Medicine, Branch)
-        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
-        .join(Branch, Branch.id == MedicineBatch.branch_id)
-        .filter(or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
-                MedicineBatch.expiry_date <= today + timedelta(days=near_days))
-    )
-    if branch_id:
-        q = q.filter(MedicineBatch.branch_id == branch_id)
-    rows = []
-    for batch, medicine, branch in q.order_by(MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc()).all():
-        if not in_own_branch(current_user, branch.id):
-            continue  # a pharmacist sees his own branch only; the owner sees every branch
-        rows.append(_expiry_action_row(batch, medicine, branch, today))
-    return {"today": today.isoformat(), "near_expiry_days": near_days, "rows": rows, "totals": _expiry_action_totals(rows)}
 
 
 def export_report(report_type: str, fmt: str, branch_id: Optional[int], month: Optional[str], date_from: Optional[date], date_to: Optional[date], lang: str, db: Session, current_user: User, _guard: None):

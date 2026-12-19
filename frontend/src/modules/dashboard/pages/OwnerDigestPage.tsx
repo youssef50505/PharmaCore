@@ -97,7 +97,7 @@ export const OwnerDigestPage: React.FC = () => {
       )}
 
       {!loading && data && (
-        <div className="print-area space-y-4">
+        <div className="print-area document-sheet space-y-4">
           <div className="text-xs text-slate-500">
             {ar
               ? `ملخص ${period === 'daily' ? 'يوم' : 'أسبوع'} ${formatDate(data.date_from, lang)}${data.date_from !== data.date_to ? ` إلى ${formatDate(data.date_to, lang)}` : ''}`
