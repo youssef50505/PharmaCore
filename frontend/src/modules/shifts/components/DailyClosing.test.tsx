@@ -69,7 +69,8 @@ describe('DailyClosing', () => {
     const closing = urls.find((u) => u.includes('/api/finance/daily-closing'));
     expect(closing).toBeTruthy();
     expect(closing!).not.toMatch(/[?&]day=/);  // the server decides today, the browser does not
-    expect((screen.getByLabelText('اليوم') as HTMLInputElement).value).toBe('2026-11-27');
+    // The field speaks the product's one date format now, not the browser's: ٢٧/١١/٢٠٢٦, and the day sent is still ISO.
+    expect((screen.getByLabelText('اليوم') as HTMLInputElement).value).toBe('٢٧/١١/٢٠٢٦');
   });
 
   it('asks for the day the owner picks', async () => {

@@ -10,6 +10,7 @@ import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { PartyOpeningPanel } from '@/modules/finance/components/PartyOpeningPanel';
 import { StatutoryDuesPanel } from '@/modules/finance/components/StatutoryDuesPanel';
+import { DateField } from '@/shared/ui/DateField';
 
 type Tab = 'cash' | 'trial' | 'journal' | 'balance' | 'opening' | 'periods' | 'dues' | 'accounts';
 
@@ -232,16 +233,16 @@ export const LedgerPage: React.FC = () => {
         {tab === 'dues' && <StatutoryDuesPanel />}
         {tab === 'balance' && (
           <label className="text-xs text-slate-600">{pick('As of', 'حتى تاريخ')}
-            <input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" />
+            <DateField value={asOf} onChange={(v) => setAsOf(v)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" />
           </label>
         )}
         {(tab === 'trial' || tab === 'journal' || tab === 'cash') && (
           <div className="flex items-end gap-2">
             <label className="text-xs text-slate-600">{pick('From', 'من')}
-              <input type="date" value={dFrom} onChange={(e) => setDFrom(e.target.value)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" />
+              <DateField value={dFrom} onChange={(v) => setDFrom(v)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" />
             </label>
             <label className="text-xs text-slate-600">{pick('To', 'إلى')}
-              <input type="date" value={dTo} onChange={(e) => setDTo(e.target.value)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" />
+              <DateField value={dTo} onChange={(v) => setDTo(v)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" />
             </label>
           </div>
         )}
@@ -428,7 +429,7 @@ export const LedgerPage: React.FC = () => {
             <form onSubmit={saveOpening} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 max-w-xl">
               <p className="text-xs text-slate-600">{opening.recorded ? pick(`Version ${opening.version}, as of ${formatDate(opening.as_of, lang)}. Saving creates a new version; older ones are kept.`, `النسخة ${formatNum(opening.version, lang)} بتاريخ ${formatDate(opening.as_of, lang)}. الحفظ بيعمل نسخة جديدة والقديمة بتتحفظ.`) : pick('Not recorded yet. Enter what the shop had on the opening date.', 'لسه متسجلتش. اكتب اللي كان موجود في المحل يوم الافتتاح.')}</p>
               <label className="block text-xs text-slate-600">{pick('As of date', 'بتاريخ')}
-                <input type="date" required value={opForm.as_of} onChange={(e) => setOpForm({ ...opForm, as_of: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
+                <DateField required value={opForm.as_of} onChange={(v) => setOpForm({ ...opForm, as_of: v })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
               {([['cash', 'Cash in drawer and safe', 'النقدية'], ['bank', 'Bank and cards', 'البنك والبطاقات'], ['payables', 'Owed to suppliers', 'مستحق للموردين'], ['receivables', 'Owed by customers', 'مستحق على العملاء'], ['insurance_receivables', 'Owed by insurers and companies', 'مستحق على شركات التأمين']] as const).map(([k, en, ar]) => (
                 <label key={k} className="block text-xs text-slate-600">{pick(en, ar)}
                   <input type="text" inputMode="decimal" value={opForm[k]} onChange={(e) => setOpForm({ ...opForm, [k]: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
