@@ -6,7 +6,7 @@ Moved out of reports_service.py without a change of behaviour. The service impor
 anything that imported or patched them on the service still resolves.
 """
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -15,7 +15,22 @@ from app.models import Medicine
 from app.modules.analytics.reports_medicine import _medicine_totals
 from app.modules.analytics.reports_schemas import _Scope
 from app.modules.finance.accounting import pct_change, sale_effects, totals as acct_totals
+from app.shared.pack_cost import tablets_per_box
 from app.shared.services import D, money_float
+
+
+def margin_pct(profit, revenue) -> float:
+    """Profit as a share of the revenue it was made on - both sides net of VAT.
+
+    One definition, one base: a margin cannot move because the shop's tax rate moved, and every screen that prints
+    one prints this one (#2196). It was computed three ways - net profit over gross sales in the branch comparison
+    and the daily export (43.9% where the P&L said 50.0%), net over net in the P&L - so the same day carried two
+    margins. `share_pct` is not this: a share of sales is not a margin.
+    """
+    revenue = D(revenue)
+    if not revenue:
+        return 0.0
+    return float((D(profit) / revenue * D(100)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
 
 
 def net_figures(rows: list[dict]) -> dict:
@@ -24,19 +39,26 @@ def net_figures(rows: list[dict]) -> dict:
     t = acct_totals(rows)
     # invoices: sales made, minus invoices refunded in full (a partial return does not cancel the invoice)
     cancelled = sum(r["count"] for r in rows if r["sign"] < 0 and r.get("whole"))
-    return {"sales": t["sales_total"] - t["refund_total"], "profit": t["revenue"] - t["cogs"], "count": t["invoices"] - cancelled}
+    # `revenue` is the base every margin is taken on (net of VAT); `sales` is what the customer paid, tax included
+    revenue, cogs = t.get("revenue", Decimal("0")), t.get("cogs", Decimal("0"))
+    return {"sales": t.get("sales_total", Decimal("0")) - t.get("refund_total", Decimal("0")), "revenue": revenue,
+            "profit": revenue - cogs, "count": t.get("invoices", 0) - cancelled}
 
 def sales_totals(db: Session, start: datetime, end: datetime, branch_id: Optional[int]) -> dict:
     return net_figures(sale_effects(db, start, end, branch_id))
 
-def category_breakdown(db: Session, scope: _Scope) -> list[dict]:
-    """Revenue, units (tablets when the medicine splits) and profit per category, net of refunds."""
-    totals = _medicine_totals(db, scope)
+def category_breakdown(db: Session, scope: _Scope, totals: dict = None) -> list[dict]:
+    """Revenue, units (tablets when the medicine splits) and profit per category, net of refunds.
+
+    `totals` is the map the caller may already have built with `_medicine_totals` (the analytics page needs the same
+    rows for its leaders): the query behind it scans every sale line, so it is not run twice for one page."""
+    if totals is None:
+        totals = _medicine_totals(db, scope)
     cat: dict = {}
     ids = sorted(i for i in totals if i is not None)
     for i in range(0, len(ids), 500):  # only medicines sold in the window
         for m in db.query(Medicine.id, Medicine.category, Medicine.strips_per_box, Medicine.tablets_per_strip).filter(Medicine.id.in_(ids[i:i + 500])):
-            cat[m.id] = (m.category, max(1, m.strips_per_box or 1) * max(1, m.tablets_per_strip or 1))
+            cat[m.id] = (m.category, tablets_per_box(m))
     out: dict = {}
     for mid, t in totals.items():
         if mid not in cat:

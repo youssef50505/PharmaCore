@@ -52,5 +52,27 @@ class AnalyticsTaxTests(unittest.TestCase):
         self.assertAlmostEqual(sum(x["profit"] for x in after["daily"]), after["summary"]["total_profit"], places=2)
 
 
+    def test_the_two_sales_totals_are_labelled_and_tie_to_the_piaster(self):
+        """The summary is gross of tax and the medicine table is net of it, so the page shows both figures: the
+        difference between them has to be exactly the tax collected, and the net figure the page prints has to be the
+        one the medicine report totals to (issue #1445). Deltas, so the other test's edit to the newest sale cannot
+        move this one."""
+        today = clock.today()
+        window = f"date_from={today - timedelta(days=60)}&date_to={today}"
+        before = self.analytics()["summary"]
+        with SessionLocal() as db:
+            s = (db.query(Sale).filter(Sale.status == "completed", Sale.created_at >= clock.now() - timedelta(days=60))
+                 .order_by(Sale.created_at.asc()).first())
+            s.tax_amount = float(s.tax_amount or 0) + 10.0
+            s.total_amount = float(s.total_amount) + 10.0
+            db.commit()
+        after = self.analytics()["summary"]
+        # ten pounds of VAT on an invoice: the gross total moves, the tax moves, the net figure does not
+        self.assertAlmostEqual(after["tax_collected"] - before["tax_collected"], 10.0, places=2)
+        self.assertAlmostEqual(after["sales_excluding_tax"], before["sales_excluding_tax"], places=2)
+        self.assertAlmostEqual(after["total_sales"] - after["tax_collected"], after["sales_excluding_tax"], places=2)
+        med = self.client.get(f"/api/reports/sales-by-medicine?{window}", headers=self.h).json()
+        self.assertAlmostEqual(med["totals"]["revenue"], after["sales_excluding_tax"], places=2)
+
 if __name__ == "__main__":
     unittest.main()

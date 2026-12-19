@@ -34,7 +34,7 @@ describe('ExpirationsPage (Arabic)', () => {
   it('shows the Arabic bucket cards, search placeholder, report button and table headings', async () => {
     setup();
     expect(await screen.findByText('أسبرين')).toBeInTheDocument();
-    for (const l of ['منتهي الصلاحية (محظور)', 'حرج (خلال 30 يوم)', 'قرب الانتهاء (31–90 يوم)', 'آمن (> 90 يوم)']) expect(screen.getByText(l)).toBeInTheDocument();
+    for (const l of ['منتهي الصلاحية (محظور)', 'حرج (خلال ٣٠ يوم)', 'قرب الانتهاء (٣١–٩٠ يوم)', 'آمن (> ٩٠ يوم)']) expect(screen.getByText(l)).toBeInTheDocument();
     expect(screen.getByPlaceholderText('بحث في التشغيلات بالاسم أو رقم التشغيلة...')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'تقرير الصلاحيات PDF' })).toBeInTheDocument();
     for (const h of ['الدواء', 'الفرع', 'رقم التشغيلة', 'تاريخ الصلاحية', 'الكمية (علب + أقراص)', 'قيمة التكلفة', 'إجراءات']) expect(screen.getByText(h)).toBeInTheDocument();
@@ -43,7 +43,7 @@ describe('ExpirationsPage (Arabic)', () => {
   it('writes days left and days ago in Arabic and switches bucket', async () => {
     setup();
     expect(await screen.findByText(/منذ ٣٠ يوم/)).toBeInTheDocument();
-    await userEvent.click(screen.getByText('حرج (خلال 30 يوم)'));
+    await userEvent.click(screen.getByText('حرج (خلال ٣٠ يوم)'));
     expect(await screen.findByText('بنادول')).toBeInTheDocument();
     expect(screen.getByText(/باقي ١٢ يوم/)).toBeInTheDocument();
     expect(screen.queryByText('أسبرين')).not.toBeInTheDocument();

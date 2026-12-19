@@ -8,8 +8,8 @@ Both are promises about money, so they hold wherever a document is committed - o
 because the slip parked at the counter is the price the customer was given. A cart the person parking it could
 never ring must not become a slip in a customer's hand. Stock is deliberately not here: a pharmacy parks a cart for
 something arriving on the next delivery, so a short cart is a real order and the sale is where it is refused."""
-from decimal import Decimal
 
+from decimal import Decimal
 from app.core.errors import ApiError
 from app.core.permissions import effective_roles, has_role
 from app.shared.services import D, money_float

@@ -9,16 +9,20 @@ import { LoadError } from '@/shared/ui/LoadError';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { isOwnerRole } from '@/shared/lib/roles';
+import { EmptyState } from '@/shared/ui/EmptyState';
+import { noData } from '@/shared/ui/emptyStateText';
 
 interface Transfer {
   id: number; transfer_number: string; status: string; from_branch_id: number; from_branch_en: string; from_branch_ar: string;
   to_branch_id: number; to_branch_en: string; to_branch_ar: string; medicine_name_en: string; medicine_name_ar: string; quantity: number;
   unit?: string; notes: string; created_at: string | null; batches: { batch_number: string; expiry_date: string | null; quantity: number }[];
+  // what the goods on this transfer are worth: cost, so the server sends it only to a user who may see cost
+  quantity_boxes?: number; value?: number | null;
 }
 
 /** Transfers that travel: ship stock from one branch, see what is in transit, confirm receipt at the other end or cancel and return it. */
 export const TransfersPage: React.FC = () => {
-  const { pick, lang, branches, user, notify, refreshGlobal } = useApp();
+  const { pick, lang, branches, user, notify, refreshGlobal, money } = useApp();
   const guard = useSubmitGuard();
   const [rows, setRows] = useState<Transfer[]>([]);
   const [meds, setMeds] = useState<MedicineItem[]>([]);
@@ -114,12 +118,17 @@ export const TransfersPage: React.FC = () => {
         <div className="md:col-span-3"><button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{pick('Ship stock', 'شحن المخزون')}</button></div>
       </form>
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={4} label={pick('Loading transfers', 'جاري تحميل التحويلات')} /> : rows.length === 0 ? (
-        <p className="text-sm text-slate-500 p-6 text-center">{pick('Nothing in transit.', 'مفيش تحويلات في الطريق.')}</p>
+        <EmptyState
+          title={noData(lang, { ar: 'تحويلات في الطريق', en: 'transfers in transit' })}
+          hint={lang === 'ar' ? 'التحويل بيظهر هنا من لحظة الشحن لحد ما الفرع التاني يستلمه.' : 'A transfer shows here from the moment it ships until the other branch receives it.'}
+          data-testid="transfers-empty"
+        />
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <table className="w-full">
             <thead className="bg-slate-50"><tr>
               <th className={th}>{pick('Number', 'الرقم')}</th><th className={th}>{pick('Medicine', 'الدواء')}</th><th className={th}>{pick('Qty', 'الكمية')}</th>
+              <th className={th}>{pick('Value (EGP)', 'القيمة (ج.م)')}</th>
               <th className={th}>{pick('From', 'من')}</th><th className={th}>{pick('To', 'إلى')}</th><th className={th}>{pick('Shipped', 'تاريخ الشحن')}</th><th className={th}></th>
             </tr></thead>
             <tbody className="divide-y divide-slate-100">
@@ -127,9 +136,16 @@ export const TransfersPage: React.FC = () => {
                 <tr key={t.id}>
                   <td className={`${td} font-mono font-bold text-teal-700`}>{t.transfer_number}</td>
                   <td className={`${td} font-medium`}>{pick(t.medicine_name_en, t.medicine_name_ar)}</td>
-                  <td className={`${td} tabular-nums`}>{formatNum(t.quantity, lang)} {t.unit === 'tablet' ? pick('tablets', 'أقراص') : pick('boxes', 'علب')}</td>
-                  <td className={td}>{pick(t.from_branch_en, t.from_branch_ar)}</td>
-                  <td className={td}>{pick(t.to_branch_en, t.to_branch_ar)}</td>
+                  <td className={`${td} tabular-nums whitespace-nowrap`}>
+                    {formatNum(t.quantity, lang)} {t.unit === 'tablet'
+                      ? (t.quantity === 1 ? pick('tablet', 'قرص') : pick('tablets', 'أقراص'))
+                      : (t.quantity === 1 ? pick('box', 'علبة') : pick('boxes', 'علب'))}
+                  </td>
+                  <td className={`${td} tabular-nums whitespace-nowrap`} title={pick('What the goods on the road cost', 'تكلفة البضاعة اللي في الطريق')}>
+                    {t.value == null ? '—' : money(t.value)}
+                  </td>
+                  <td className={`${td} whitespace-nowrap`}>{pick(t.from_branch_en, t.from_branch_ar)}</td>
+                  <td className={`${td} whitespace-nowrap`}>{pick(t.to_branch_en, t.to_branch_ar)}</td>
                   <td className={`${td} tabular-nums whitespace-nowrap`}>{formatDate(t.created_at, lang, true)}</td>
                   <td className="px-3 py-2.5 whitespace-nowrap space-x-2 rtl:space-x-reverse">
                     {canReceive(t) && (

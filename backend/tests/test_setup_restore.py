@@ -10,7 +10,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_setuprestore_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'setuprestore.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi.testclient import TestClient
+from app.modules.auth.setup_token import TOKEN_HEADER, ensure_setup_token  # the one-time setup code (#1975)  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 
 import app.core.database as _dbm  # noqa: E402
@@ -56,18 +57,18 @@ class FirstRunRestoreTests(unittest.TestCase):
         self.assertTrue(r.json()["needs_setup"])
 
     def test_02_backups_listed_only_during_setup(self):
-        r = self.c.get("/api/setup/backups")
+        r = self.c.get("/api/setup/backups", headers={TOKEN_HEADER: ensure_setup_token() or ""})
         self.assertEqual(r.status_code, 200)
         self.assertIsInstance(r.json(), list)
 
     def test_03_upload_rejects_bad_extension(self):
-        r = self.c.post("/api/setup/restore-upload", files={"file": ("notes.txt", b"hello", "text/plain")})
+        r = self.c.post("/api/setup/restore-upload", files={"file": ("notes.txt", b"hello", "text/plain")}, headers={TOKEN_HEADER: ensure_setup_token() or ""})
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.json()["code"], "unsupported_backup")
 
     def test_04_upload_rejects_a_corrupt_db_and_keeps_nothing(self):
         before = {f.name for f in _dbm.BACKUP_DIR.glob("first_run_upload_*")}
-        r = self.c.post("/api/setup/restore-upload", files={"file": ("broken.db", b"not a sqlite file at all", "application/octet-stream")})
+        r = self.c.post("/api/setup/restore-upload", files={"file": ("broken.db", b"not a sqlite file at all", "application/octet-stream")}, headers={TOKEN_HEADER: ensure_setup_token() or ""})
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.json()["code"], "backup_invalid")
         after = {f.name for f in _dbm.BACKUP_DIR.glob("first_run_upload_*")}
@@ -75,7 +76,7 @@ class FirstRunRestoreTests(unittest.TestCase):
 
     def test_05_upload_valid_backup_is_inspected(self):
         src = make_old_machine_backup(TMP / "old_machine.db")
-        r = self.c.post("/api/setup/restore-upload", files={"file": ("old_machine.db", src.read_bytes(), "application/octet-stream")})
+        r = self.c.post("/api/setup/restore-upload", files={"file": ("old_machine.db", src.read_bytes(), "application/octet-stream")}, headers={TOKEN_HEADER: ensure_setup_token() or ""})
         self.assertEqual(r.status_code, 200, r.text)
         rep = r.json()
         self.assertIn("first_run_upload_", rep["filename"])
@@ -83,24 +84,24 @@ class FirstRunRestoreTests(unittest.TestCase):
         type(self).uploaded = rep["filename"]
 
     def test_06_restore_needs_the_exact_filename_back(self):
-        r = self.c.post(f"/api/setup/restore/{self.uploaded}", json={"confirm": "wrong"})
+        r = self.c.post(f"/api/setup/restore/{self.uploaded}", json={"confirm": "wrong"}, headers={TOKEN_HEADER: ensure_setup_token() or ""})
         self.assertEqual(r.status_code, 409)
         self.assertEqual(r.json()["code"], "confirmation_required")
 
     def test_07_restore_unknown_file_404(self):
-        r = self.c.post("/api/setup/restore/nope.db", json={"confirm": "nope.db"})
+        r = self.c.post("/api/setup/restore/nope.db", json={"confirm": "nope.db"}, headers={TOKEN_HEADER: ensure_setup_token() or ""})
         self.assertEqual(r.status_code, 404)
 
     @unittest.skipIf(_dbm.engine.dialect.name != "sqlite",
                      "the fixture is a SQLite backup; the engine-mismatch refusal and the pg restore path are covered elsewhere")
     def test_08_restore_replaces_the_empty_database_and_closes_setup(self):
-        r = self.c.post(f"/api/setup/restore/{self.uploaded}", json={"confirm": self.uploaded})
+        r = self.c.post(f"/api/setup/restore/{self.uploaded}", json={"confirm": self.uploaded}, headers={TOKEN_HEADER: ensure_setup_token() or ""})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["status"], "restored")
         self.assertTrue((_dbm.BACKUP_DIR / r.json()["safety_backup"]).exists())
         # setup is closed now: the restored database has a user
         self.assertFalse(self.c.get("/api/setup/state").json()["needs_setup"])
-        r = self.c.get("/api/setup/backups")
+        r = self.c.get("/api/setup/backups", headers={TOKEN_HEADER: ensure_setup_token() or ""})
         self.assertEqual(r.status_code, 409)
         # and the restored owner can sign in
         r = self.c.post("/api/auth/login", json={"username": "oldowner", "password": "oldowner123"})
@@ -108,7 +109,7 @@ class FirstRunRestoreTests(unittest.TestCase):
 
     @unittest.skipIf(_dbm.engine.dialect.name != "sqlite", "depends on test_08's restored database")
     def test_09_bootstrap_is_locked_after_restore(self):
-        r = self.c.post("/api/setup/bootstrap", json={
+        r = self.c.post("/api/setup/bootstrap", headers={TOKEN_HEADER: ensure_setup_token() or ""}, json={
             "pharmacy_name_ar": "ص", "pharmacy_name_en": "P", "branch_name_ar": "ف", "branch_name_en": "B",
             "owner_username": "someone", "owner_full_name_ar": "س", "owner_full_name_en": "S", "owner_password": "password1"})
         self.assertEqual(r.status_code, 409)

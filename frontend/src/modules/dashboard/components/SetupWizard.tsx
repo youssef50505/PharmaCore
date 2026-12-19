@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Pill, Store, UserCog, Coins, ArrowRight, ArrowLeft, Loader2, Eye, EyeOff, DatabaseBackup } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
+import { getSetupCode, setSetupCode, setupHeaders } from '@/modules/dashboard/components/setupCode';
 import { useApp } from '@/shared/state/AppContext';
 import { AuthUser } from '@/shared/types';
 import { FirstRunRestore } from '@/modules/dashboard/components/FirstRunRestore';
@@ -26,6 +27,8 @@ export const SetupWizard: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showPw, setShowPw] = useState(false);
+  // The code the server printed in its console (#1975): without it the first write is refused.
+  const [setupCode, setSetupCodeState] = useState(getSetupCode());
   const [f, setF] = useState({
     pharmacy_name_ar: '', pharmacy_name_en: '',
     branch_name_ar: 'الفرع الرئيسي', branch_name_en: 'Main Branch',
@@ -52,7 +55,7 @@ export const SetupWizard: React.FC = () => {
     setError('');
     setLoading(true);
     try {
-      await apiRequest('/api/setup/bootstrap', { method: 'POST', body: JSON.stringify({ ...trimmedForm(f), tax_rate: taxRateForServer(f.tax_rate) }) });
+      await apiRequest('/api/setup/bootstrap', { method: 'POST', headers: setupHeaders(), body: JSON.stringify({ ...trimmedForm(f), tax_rate: taxRateForServer(f.tax_rate) }) });
       const res = await apiRequest<{ access_token: string; user: AuthUser }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ username: f.owner_username.trim(), password: f.owner_password }),
@@ -111,6 +114,24 @@ export const SetupWizard: React.FC = () => {
         </div>
         <h2 className="font-bold text-teal-400 mb-4">{ar ? steps[step].titleAr : steps[step].titleEn}</h2>
 
+        <label className="block mb-3">
+          <span className="block text-sm font-semibold text-slate-300 mb-1">
+            {ar ? 'كود الإعداد (من كونسول السيرفر)' : 'Setup code (from the server console)'}
+          </span>
+          <input
+            value={setupCode}
+            onChange={(e) => { setSetupCodeState(e.target.value); setSetupCode(e.target.value); }}
+            dir="ltr"
+            autoComplete="off"
+            spellCheck={false}
+            className="w-full rounded-xl bg-slate-800 border border-slate-700 text-white px-4 py-2.5 font-mono focus:outline-none focus:border-teal-500"
+          />
+          <span className="block text-xs text-slate-400 mt-1">
+            {ar
+              ? 'الكود بيظهر مرة واحدة في الشاشة السوداء (كونسول السيرفر) أول ما السيرفر يقوم، ومحتاج مرة واحدة بس. لو مش لاقيه، اسأل اللي ركّب السيرفر.'
+              : 'The code is printed once in the server console when the server starts, and it is needed once. If you cannot find it, ask whoever installed the server.'}
+          </span>
+        </label>
         <div className="space-y-3">
           {step === 0 && (<>
             {field('اسم الصيدلية بالعربي', 'Pharmacy name (Arabic)', 'pharmacy_name_ar')}

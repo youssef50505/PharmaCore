@@ -1,0 +1,52 @@
+name: covmap
+
+# Throwaway measurement lane: how many backend functions does the suite actually execute?
+# Reports, never enforces, and is not part of the required checks. Shards the files the same
+# way ci.yml does (cksum of the file name % 4) and keeps one coverage JSON per shard.
+
+on:
+  push:
+    branches: ['covmap/**']
+
+permissions:
+  contents: read
+
+jobs:
+  covmap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - name: Read the text back out of the PDF (poppler)
+        # The install does not trust the runner image's apt index. Image build 20261207.23.1 shipped an index
+        # without poppler-utils: apt-get update reported success in 1.6s instead of the usual 6.2s, every
+        # apt-get install answered "Unable to locate package", and no number of retries could help (#2645, #2668).
+        # The script reads the release indexes off the mirrors, fetches the .deb set and its dependencies, installs
+        # them with dpkg, and falls back to apt only if that path fails. When the package is on no mirror it stops
+        # with an error naming the codename and the mirrors it asked, instead of a fourth identical retry.
+        run: bash scripts/ci/install-poppler.sh
+      - run: pip install -r backend/requirements-dev.txt
+      - name: shard ${{ matrix.shard }} of 4
+        working-directory: backend
+        run: |
+          files=$(for f in tests/test_*.py; do h=$(printf '%s' "$f" | cksum | cut -d' ' -f1); if [ $((h % 4)) -eq $(( ${{ matrix.shard }} % 4 )) ]; then echo "$f"; fi; done | sort | tr '\n' ' ')
+          echo "files in this shard: $(echo "$files" | wc -w)"
+          python -m pytest $files -q --timeout=600 --cov=app --cov-report=json:cov-${{ matrix.shard }}.json > shard.log 2>&1 || true
+          tail -5 shard.log | tee summary-${{ matrix.shard }}.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: covmap-${{ matrix.shard }}
+          path: |
+            backend/cov-${{ matrix.shard }}.json
+            backend/summary-${{ matrix.shard }}.txt

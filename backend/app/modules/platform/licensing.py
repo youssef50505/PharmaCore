@@ -27,10 +27,17 @@ from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from app.modules.platform.machine_identity import (  # noqa: F401  (moved out; these names stay importable here)
+    LicenseError,
+    FINGERPRINT_SALT,
+    _FINGERPRINT_RE,
+    normalize_machine_id,
+    _raw_machine_identity,
+    machine_fingerprint
+)
 
 PRODUCT = "pharmacore"
 FORMAT_VERSION = 1
-FINGERPRINT_SALT = b"pharmacore-license-v1"
 EXPIRY_WARNING_DAYS = 30
 DEFAULT_GRACE_DAYS = 14
 
@@ -48,21 +55,12 @@ WRITABLE_STATES = frozenset({STATE_OFF, STATE_VALID, STATE_EXPIRING, STATE_GRACE
 MODE_OFF = "off"
 MODE_ENFORCE = "enforce"
 
-
-class LicenseError(ValueError):
-    """The license file cannot be used. The message is safe to show to the owner."""
-
-
-# ---------------------------------------------------------------- canonical encoding and signatures
-
 def canonical_bytes(payload: dict[str, Any]) -> bytes:
     """Stable bytes for signing: sorted keys, no spaces, ASCII escapes. Signer and verifier share this."""
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
-
 def _b64e(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-
 
 def _b64d(text: str) -> bytes:
     try:
@@ -70,18 +68,15 @@ def _b64d(text: str) -> bytes:
     except Exception as exc:
         raise LicenseError("The license file is damaged (bad encoding).") from exc
 
-
 def public_key_from_b64(text: str) -> Ed25519PublicKey:
     raw = _b64d(text.strip())
     if len(raw) != 32:
         raise LicenseError("The public key must be 32 bytes (base64url).")
     return Ed25519PublicKey.from_public_bytes(raw)
 
-
 def sign_license(payload: dict[str, Any], private_key: Ed25519PrivateKey) -> dict[str, Any]:
     """Returns the license document {"payload": ..., "signature": ...}. Used by the owner's tool and tests."""
     return {"payload": payload, "signature": _b64e(private_key.sign(canonical_bytes(payload)))}
-
 
 def build_payload(*, license_id: str, customer: str, machine_id: str | None, expires_at: date | None,
                   issued_at: date, notes: str = "") -> dict[str, Any]:
@@ -96,54 +91,6 @@ def build_payload(*, license_id: str, customer: str, machine_id: str | None, exp
         "expires_at": expires_at.isoformat() if expires_at else None,
         "notes": notes,
     }
-
-
-# ---------------------------------------------------------------- machine fingerprint
-
-_FINGERPRINT_RE = re.compile(r"^[0-9A-F]{16}$")
-
-
-def normalize_machine_id(text: str) -> str:
-    """Accepts 'ABCD-EFGH-...' in any case, with or without dashes/spaces. Raises on garbage."""
-    cleaned = re.sub(r"[\s-]", "", text or "").upper()
-    if not _FINGERPRINT_RE.match(cleaned):
-        raise LicenseError("The machine code must be 16 letters/digits (0-9, A-F), like 1A2B-3C4D-5E6F-7A8B.")
-    return "-".join(cleaned[i:i + 4] for i in range(0, 16, 4))
-
-
-def _raw_machine_identity() -> str:
-    """The most stable id the OS offers. Falls back to the network card address (less stable, still local)."""
-    try:
-        if sys.platform.startswith("win"):
-            import winreg  # type: ignore[import-not-found]
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography",
-                                0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
-                return str(winreg.QueryValueEx(key, "MachineGuid")[0])
-        if sys.platform == "darwin":
-            out = subprocess.run(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"], capture_output=True,
-                                 text=True, timeout=5).stdout
-            m = re.search(r'"IOPlatformUUID"\s*=\s*"([^"]+)"', out)
-            if m:
-                return m.group(1)
-        else:
-            for p in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
-                try:
-                    text = Path(p).read_text(encoding="ascii").strip()
-                except OSError:
-                    continue
-                if text:
-                    return text
-    except Exception:  # an unreadable registry or missing tool must never crash the app
-        pass
-    return f"mac:{uuid.getnode():012x}:{platform.system()}"
-
-
-def machine_fingerprint(raw_identity: str | None = None) -> str:
-    """16 hex characters (grouped by 4) derived from the machine identity. One-way: the raw id is not exposed."""
-    raw = raw_identity if raw_identity is not None else os.getenv("PHARMACORE_LICENSE_MACHINE_ID_OVERRIDE") or _raw_machine_identity()
-    digest = hashlib.sha256(FINGERPRINT_SALT + raw.strip().lower().encode("utf-8")).hexdigest().upper()
-    return normalize_machine_id(digest[:16])
-
 
 # ---------------------------------------------------------------- evaluation
 
@@ -173,7 +120,6 @@ class LicenseStatus:
             "message": self.message,
         }
 
-
 def verify_document(doc: Any, public_key: Ed25519PublicKey) -> dict[str, Any]:
     """Checks structure, product and signature. Returns the payload or raises LicenseError."""
     if not isinstance(doc, dict) or not isinstance(doc.get("payload"), dict) or not isinstance(doc.get("signature"), str):
@@ -195,7 +141,6 @@ def verify_document(doc: Any, public_key: Ed25519PublicKey) -> dict[str, Any]:
         except (TypeError, ValueError):
             raise LicenseError("The license expiry date is not valid.") from None
     return payload
-
 
 def evaluate(doc: Any, public_key: Ed25519PublicKey | None, today: date, machine_id: str,
              grace_days: int = DEFAULT_GRACE_DAYS) -> LicenseStatus:
@@ -233,7 +178,6 @@ def evaluate(doc: Any, public_key: Ed25519PublicKey | None, today: date, machine
         f"The license expired on {exp}. The app is read-only: you can view data, print, back up and export, "
         "but not record changes. Install a renewed license to continue."), **common)
 
-
 # ---------------------------------------------------------------- clock rollback guard
 
 def effective_today(real_today: date, high_water_file: Path) -> date:
@@ -253,7 +197,6 @@ def effective_today(real_today: date, high_water_file: Path) -> date:
             pass
     return latest
 
-
 # ---------------------------------------------------------------- files
 
 def parse_license_text(text: str) -> dict[str, Any]:
@@ -265,7 +208,6 @@ def parse_license_text(text: str) -> dict[str, Any]:
         raise LicenseError("This is not a PharmaCore license file.")
     return doc
 
-
 def read_license_file(path: Path) -> dict[str, Any] | None:
     """None when there is no file. A damaged file raises LicenseError so the app can say so."""
     try:
@@ -274,10 +216,8 @@ def read_license_file(path: Path) -> dict[str, Any] | None:
         return None
     return parse_license_text(text)
 
-
 def write_license_file(path: Path, doc: dict[str, Any]) -> None:
     """Atomic: a power cut mid-write never leaves a half license that would lock the pharmacy out."""
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=True), encoding="utf-8")
     os.replace(tmp, path)
-

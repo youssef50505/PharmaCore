@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest, clearEtags, getStoredToken, setActiveUserId, setStoredToken } from '@/shared/api/api';
 import { formatEGP, Lang, pickLang, translate } from '@/shared/i18n/i18n';
 import { AuthUser, BranchItem, PageId } from '@/shared/types';
@@ -20,6 +20,9 @@ export type AccentPalette = 'teal' | 'emerald' | 'sapphire';
 interface AppContextValue {
   user: AuthUser | null;
   authLoading: boolean;
+  /** The server could not be reached on the last boot. The session is kept; the screen offers a retry. */
+  serverUnreachable: boolean;
+  retryBoot: () => void;
   lang: Lang;
   setLang: (l: Lang) => void;
   toggleLang: () => void;
@@ -41,7 +44,9 @@ interface AppContextValue {
   loginSuccess: (token: string, user: AuthUser) => void;
   logout: () => void;
   switchUser: (userId: number, cred: { pin?: string; password?: string }) => Promise<void>;
-  notify: (message: string, type?: 'success' | 'error' | 'info') => void;
+  /** `ttl` is how long the toast stays up, in milliseconds: a refusal the cashier has to read and act on asks for
+   *  longer than the default, a confirmation does not. */
+  notify: (message: string, type?: 'success' | 'error' | 'info', ttl?: number) => void;
   posQuickBarcode: string | null;
   setPosQuickBarcode: (code: string | null) => void;
 }
@@ -67,6 +72,8 @@ const AppContext = createContext<AppContextValue | null>(null);
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [serverUnreachable, setServerUnreachable] = useState(false);
+  const [bootNonce, setBootNonce] = useState(0);
   // Arabic-first product: a brand-new browser starts in Arabic; the toggle persists per browser.
   const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar'));
   // Light-first default for visual baseline compatibility; persists per browser.
@@ -88,12 +95,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const dialogBox = useDialogBox(toasts.length > 0);
   const [posQuickBarcode, setPosQuickBarcode] = useState<string | null>(null);
 
-  const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success') => {
+  // One dismiss timer per message, so a repeat can restart the toast's life instead of leaving it on the first
+  // attempt's clock (#1852).
+  const toastTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  useEffect(() => () => { toastTimers.current.forEach((t) => clearTimeout(t)); }, []);
+
+  const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success', ttl = 3800) => {
     const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev, { id, message, type }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((x) => x.id !== id));
-    }, 3800);
+    // One refusal is one toast (#1852): a validator that runs twice for the same event - a state updater React
+    // invokes more than once, a field and the cart both rejecting the same value - used to stack the same sentence
+    // twice, doubling the area the stack covers and reading as two separate problems. The same message already on
+    // screen is the same problem still being reported, so it is not added again.
+    setToasts((prev) => (prev.some((t) => t.message === message) ? prev : [...prev, { id, message, type }]));
+    // ...but its life starts from the last attempt (#1852): a cashier scanning the same wrong strip again must not
+    // watch the sentence vanish while they are still trying, which is what a timer still bound to the first attempt
+    // did (measured: gone 3194ms after the repeat).
+    const timers = toastTimers.current;
+    const pending = timers.get(message);
+    if (pending) clearTimeout(pending);
+    timers.set(message, setTimeout(() => {
+      timers.delete(message);
+      setToasts((prev) => prev.filter((x) => x.message !== message));
+    }, ttl));
   }, []);
 
   const setLang = useCallback((next: Lang) => {
@@ -186,13 +209,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const me = await apiRequest<AuthUser>('/api/auth/me');
         setUser(me);
+        setServerUnreachable(false);
         const landing = landingPage(me);
         setPageState(landing);
         writePageHash(landing, 'replace');
         await refreshGlobal();
-      } catch {
-        setStoredToken(null);
-        setUser(null);
+      } catch (err: any) {
+        // "Your session ended" and "the server is not there" are different events. Only the first signs the person
+        // out; a network drop keeps the session and says so, because signing a cashier out mid-shift for a lost
+        // connection reads as "you were removed from the system" and leaves them nothing to do but guess.
+        if (err?.status === 401 || err?.status === 403) {
+          setStoredToken(null);
+          setUser(null);
+        } else {
+          setServerUnreachable(true);
+        }
       } finally {
         setAuthLoading(false);
       }
@@ -225,7 +256,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.removeEventListener('pharmacore:unauthorized', onUnauthorized);
       window.removeEventListener('pharmacore:user-mismatch', onMismatch);
     };
-  }, [refreshGlobal, notify]);
+  }, [refreshGlobal, notify, bootNonce]);
 
   useEffect(() => {
     setActiveUserId(user ? user.id : null);
@@ -316,13 +347,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // when one of these values actually changes.
   const value = useMemo(
     () => ({
-      user, authLoading, lang, setLang, toggleLang, theme, setTheme, toggleTheme, accent, setAccent,
+      user, authLoading, serverUnreachable, retryBoot: () => { setAuthLoading(true); setServerUnreachable(false); setBootNonce((n) => n + 1); },
+      lang, setLang, toggleLang, theme, setTheme, toggleTheme, accent, setAccent,
       t, pick, money, page, setPage, branches, selectedBranchId, setSelectedBranchId,
       unreadNotifications, refreshGlobal, loginSuccess, logout, switchUser, notify,
       posQuickBarcode, setPosQuickBarcode,
     }),
     [
-      user, authLoading, lang, setLang, toggleLang, theme, setTheme, toggleTheme, accent, setAccent,
+      user, authLoading, serverUnreachable, lang, setLang, toggleLang, theme, setTheme, toggleTheme, accent, setAccent,
       t, pick, money, page, setPage, branches, selectedBranchId, setSelectedBranchId,
       unreadNotifications, refreshGlobal, loginSuccess, logout, switchUser, notify,
       posQuickBarcode, setPosQuickBarcode,
@@ -363,7 +395,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           role="status"
           aria-live="polite"
           data-toast-layer="corner"
-          className={`fixed bottom-4 end-4 ${TOAST_LAYER} flex flex-col gap-2 max-w-sm`}
+          className={`fixed end-4 ${TOAST_LAYER} flex flex-col gap-2 max-w-sm`}
+          /* Clear of the till's tender bar, whose height it publishes as --tender-bar-h (#1851): the change due is the
+             figure the cashier reads while taking money, and a toast must never sit on it. Outside the till the
+             variable is unset and the stack keeps its usual corner. */
+          style={{ bottom: 'calc(var(--tender-bar-h, 0px) + 1rem)' }}
         >
           {toastItems}
         </div>

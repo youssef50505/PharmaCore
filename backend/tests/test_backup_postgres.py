@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.modules.platform import backups  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
+import app.models  # noqa: E402,F401  registers every table before create_all
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 TOC = """;
@@ -26,6 +27,12 @@ TOC = """;
 
 
 class PgBackupUnitTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # create_backup_file() reads the backup settings row, so the schema has to exist even though
+        # pg_dump itself is mocked here. Without it the first read dies on "no such table: system_settings".
+        Base.metadata.create_all(bind=engine)
+
     def setUp(self):
         # these tests assert plain .dump snapshots: never inherit a backup key from another module in the same process
         patcher = mock.patch.dict(os.environ)
@@ -37,6 +44,8 @@ class PgBackupUnitTests(unittest.TestCase):
         dest_holder = {}
 
         def fake_run(cmd, **kwargs):
+            if cmd[1:] == ["--version"]:  # the version probe before the dump (#2314)
+                return subprocess.CompletedProcess(cmd, 0, f"{cmd[0]} (PostgreSQL) 14.24 (Ubuntu)", "")
             self.assertEqual(cmd[0], "pg_dump")
             self.assertIn("--format=custom", cmd)
             dest = Path(cmd[cmd.index("--file") + 1])
@@ -123,6 +132,8 @@ class PgBackupUnitTests(unittest.TestCase):
         dest = TMP / "dump_perm.dump"
 
         def fake_run(cmd, **kw):
+            if cmd[1:] == ["--version"]:  # the version probe before the dump (#2314)
+                return subprocess.CompletedProcess(cmd, 0, f"{cmd[0]} (PostgreSQL) 14.24 (Ubuntu)", "")
             side = Path(cmd[cmd.index("--file") + 1])
             side.write_bytes(b"PGDMP")
             side.chmod(0o644)  # what pg_dump leaves under a normal umask

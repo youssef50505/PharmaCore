@@ -49,6 +49,23 @@ describe('ReturnApprovals', () => {
     expect(screen.getByText(/Waiting for the owner|مستني المالك/)).toBeTruthy();
   });
 
+
+  it('shows the owner the value, the cash and the debt he is signing', async () => {
+    setup('admin', [{ ...PENDING, total: 68, refund_value: 268, cash_out: 68, debt_cancelled: 200 }]);
+    expect(await screen.findByText(/268/)).toBeTruthy();
+    expect(screen.getByText(/cash out|كاش من الدرج/)).toBeTruthy();
+    expect(screen.getByText(/debt cancelled|دين بيتلغي/)).toBeTruthy();
+  });
+
+  it('a row written before the change has no value or cash figure, and still prints its own amount', async () => {
+    // Rows that were requested under the old rule keep NULL in both columns (migration 0100). The panel must read
+    // them with the figure they were signed with, and must not claim a debt that nobody recorded.
+    setup('admin', [{ ...PENDING }]);
+    const amounts = await screen.findAllByText(/204/);
+    expect(amounts.length).toBeGreaterThan(0);
+    expect(screen.queryByText(/debt cancelled|دين بيتلغي/)).toBeNull();
+  });
+
   it('renders nothing when there is nothing waiting', async () => {
     setup('admin', []);
     await waitFor(() => expect(screen.queryByTestId('return-approvals')).toBeNull());

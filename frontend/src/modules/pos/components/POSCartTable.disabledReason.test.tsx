@@ -52,7 +52,7 @@ describe('POSCartTable closed unit fields', () => {
 
   it('says it in Arabic on the Arabic till', () => {
     mount(1, 1, 'ar');
-    expect(screen.getByText('مفيش شرائط')).toBeTruthy();
+    expect(screen.getByText('لا توجد شرائط')).toBeTruthy();
     expect(screen.getByText('قرص واحد')).toBeTruthy();
   });
 });

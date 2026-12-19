@@ -8,6 +8,7 @@ from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_alerts_big_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'alerts_big.db').as_posix()}"
+os.environ["PHARMACORE_DEMO_DATA"] = "1"  # the seed only runs with demo data on; conftest sets it for pytest, not for unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlalchemy import insert  # noqa: E402

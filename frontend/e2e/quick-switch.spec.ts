@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // Shared computer: owner is on, the cashier switches in with a PIN, the owner cart stays parked.
 test('quick user switch with PIN keeps carts per user', async ({ page, request }) => {

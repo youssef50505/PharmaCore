@@ -59,6 +59,7 @@ describe('POSReturnModal (POS-UI-09)', () => {
     const q = screen.getByDisplayValue('0');
     await user.clear(q);
     await user.type(q, '1');
+    await user.selectOptions(screen.getByRole('combobox', { name: /Condition|حالة/ }), 'sellable');
     const confirm = screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ });
     // the counter may only confirm once the server has answered with its split for these lines
     await screen.findByTestId('preview-refund');

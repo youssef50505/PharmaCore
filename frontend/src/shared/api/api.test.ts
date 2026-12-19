@@ -21,6 +21,44 @@ describe('token storage', () => {
   });
 });
 
+describe('apiRequest refusals', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  it('carries the status and the code on the error, and says the refusal in Arabic', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(422, {
+      detail: 'Changing the selling price from 100.00 to 320.00 is +220.0%, above the 25% limit. Confirm the new price to save it.',
+      code: 'price_change_needs_approval',
+    }));
+
+    const err: any = await apiRequest('/api/medicines/1', { method: 'PUT', body: '{}' }).catch((e) => e);
+
+    expect(err.status).toBe(422);
+    expect(err.code).toBe('price_change_needs_approval');
+    // before: the server's English sentence reached an Arabic screen word for word. Now the code has its own Arabic
+    // line (#1969 follow-up), and the numbers are the dialog's job, not this layer's.
+    expect(err.message).toContain('الموافقة');
+  });
+
+  it('keeps the server message when the code has no Arabic line', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(400, { detail: 'Some refusal nobody has translated yet.', code: 'not_a_mapped_code' }));
+
+    const err: any = await apiRequest('/api/things').catch((e) => e);
+
+    expect(err.message).toBe('Some refusal nobody has translated yet.');
+  });
+
+  it('leaves the code undefined when the answer carries none', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(500, { detail: 'boom' }));
+
+    const err: any = await apiRequest('/api/things').catch((e) => e);
+
+    expect(err.status).toBe(500);
+    expect(err.code).toBeUndefined();
+  });
+});
+
 describe('apiRequest', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());
@@ -128,7 +166,7 @@ describe('stale 401 after a user switch', () => {
     await expect(apiRequest('/api/x')).rejects.toThrow('الكمية غير كافية');
   });
 
-  it('adds one Idempotency-Key to money-moving POSTs only, and keeps a caller-supplied key', async () => {
+  it('gives every POST a fresh Idempotency-Key, and keeps a caller-supplied key as it is', async () => {
     (fetch as any).mockImplementation(async () => jsonResponse(200, { ok: true }));
     await apiRequest('/api/finance/expenses', { method: 'POST', body: '{}' });
     await apiRequest('/api/finance/expenses', { method: 'POST', body: '{}' });
@@ -141,8 +179,8 @@ describe('stale 401 after a user switch', () => {
     expect(keys[1]).toBeTruthy();
     expect(keys[0]).not.toBe(keys[1]);
     expect(keys[2]).toBe('mine');
-    expect(keys[3]).toBeUndefined();
-    expect(keys[4]).toBeUndefined();
+    expect(keys[3]).toBeTruthy(); // the server ignores it where it does not use one: one list, not two
+    expect(keys[4]).toBeUndefined(); // reads are never keyed
     expect(keys[5]).toBeTruthy(); // returns to a supplier carry a key too
   });
 });

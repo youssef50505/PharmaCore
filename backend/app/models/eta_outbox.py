@@ -1,5 +1,5 @@
 """Tables for the ETA submission queue (outbox) and the per-POS receipt chain."""
-from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Text
 
 from app.core.database import Base
 from app.models.base import Money, local_now
@@ -24,6 +24,9 @@ class EtaOutbox(Base):
     issued_at = Column(DateTime, nullable=True)
     total_amount = Column(Money, default=0.0)
     payload = Column(Text, nullable=False, default="")
+    # was this document built from the identity frozen when it was issued (#2593)? False means no frozen row
+    # existed and it was built from live settings, which the queue shows rather than let pass as issued under.
+    identity_frozen = Column(Boolean, nullable=False, default=True)
     # blocked: cannot be built yet | queued | submitted: accepted by ETA, final check pending
     # valid | invalid: ETA verdict, needs a re-issue | superseded: replaced by a re-issued receipt
     status = Column(String(20), nullable=False, default="queued", index=True)

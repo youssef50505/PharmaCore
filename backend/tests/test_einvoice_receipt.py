@@ -96,7 +96,9 @@ def test_wire_json_round_trip_keeps_hash():
 
 
 def test_sale_receipt_passes_local_validation_and_totals_match():
-    s = sale([item(1, 2, 50.0, 100.0), item(2, 1, 20.0, 18.0, discount=2.0)], 118.0, 11.8, 14.87, 121.07)
+    # `Sale.subtotal` is the gross of the lines, so the line's own 2.00 is in it and is not in `Sale.discount_amount`,
+    # which carries the invoice's 11.80 only - the shape the sale is written in since #2088. Same document as before.
+    s = sale([item(1, 2, 50.0, 100.0), item(2, 1, 20.0, 18.0, discount=2.0)], 120.0, 11.8, 14.87, 121.07)
     doc = build_sale_receipt(s, CFG, SETTINGS, previous_uuid="")
     assert validate_receipt(doc, now_utc=datetime(2027, 1, 1)) == []
     assert doc["documentType"] == {"receiptType": "SR", "typeVersion": "1.2"}
