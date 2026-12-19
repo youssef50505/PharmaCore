@@ -15,7 +15,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import case, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from app.core.database import DATA_DIR, SessionLocal, get_db
+from app.core import database as database_state
+# the session factory is read from app.core.database where it is used, never bound here by name: a test that
+# points the app at its own database rebinds that module (tests/test_concurrency_races.py), and a by-name
+# import kept this file reading the database it was imported with
+from app.core.database import DATA_DIR, get_db
 from app.models import AuditLog, LoginThrottle, RevokedToken, User
 from app.core.permissions import effective_roles, is_owner, permissions_for
 
@@ -156,7 +160,7 @@ def create_access_token(user: User, sid: Optional[int] = None) -> str:
 
 def purge_expired_revocations(now: float | None = None) -> int:
     now = time.time() if now is None else now
-    with SessionLocal() as db:
+    with database_state.SessionLocal() as db:
         n = db.query(RevokedToken).filter(RevokedToken.expires_at < now).delete(synchronize_session=False)
         db.commit()
         return n
@@ -170,7 +174,7 @@ def revoke_token(payload: dict) -> None:
         return
     purge_expired_revocations()
     exp = float(payload.get("exp") or (time.time() + ACCESS_TOKEN_EXPIRE_HOURS * 3600))
-    with SessionLocal() as db:
+    with database_state.SessionLocal() as db:
         db.merge(RevokedToken(jti=str(jti)[:64], expires_at=exp))
         db.commit()
 
@@ -181,7 +185,7 @@ def is_token_revoked(payload: dict, db: Optional[Session] = None) -> bool:
         return False
     if db is not None:
         return db.get(RevokedToken, str(jti)[:64]) is not None
-    with SessionLocal() as own:
+    with database_state.SessionLocal() as own:
         return own.get(RevokedToken, str(jti)[:64]) is not None
 
 
@@ -291,7 +295,7 @@ def log_denied(user: User, request: Optional[Request], need: str) -> None:
             _DENIED_SEEN.clear()
         _DENIED_SEEN[key] = now
         _DENIED_HOUR[1] += 1
-        db = SessionLocal()
+        db = database_state.SessionLocal()
         try:
             log_audit(db, "ACCESS_DENIED", "endpoint", path[:60],
                       f"{user.username} ({user.role}) was refused {request.method if request else ''} {path}: needs {need}"[:480],
