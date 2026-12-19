@@ -66,7 +66,6 @@ KNOWN_MISSING = frozenset({
     "leave_range_too_long",
     "limit_out_of_range",
     "login_throttled",
-    "medicine_inactive",
     "muted_invalid",
     "opening_already_recorded",
     "opening_as_of_mismatch",
