@@ -18,6 +18,8 @@ from app.modules.platform.alerts import visible_notifications
 from app.models import (Expense, Medicine, MedicineBatch, Notification, PurchaseOrder, Sale, SaleReturn, Supplier, User)
 from app.core.permissions import can_see_profit
 from app.modules.finance.accounting import return_profit_effects, returned_profit_by_sale, sale_effects, totals as acct_totals
+from app.modules.analytics.reports_figures import margin_pct
+from app.modules.inventory.transit_value import in_transit_lines
 from app.shared.print_format import (
     document_date,
     document_datetime,
@@ -233,6 +235,7 @@ def pct_of(part: Decimal, whole: Decimal) -> Decimal:
 
 
 _pct = pct_of
+_margin = margin_pct
 
 
 def _rota_cells(e: dict) -> list[str]:
@@ -242,50 +245,73 @@ def _rota_cells(e: dict) -> list[str]:
     return [f"{e['rota_scheduled_hours']:.2f}", f"{e['rota_difference']:+.2f}", str(e["rota_late_count"]), str(e["rota_absent_count"])]
 
 
+_ATTENDANCE_HEADERS = ("Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)",
+                       "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout", "Session Hours",
+                       "Manual Hours", "Forgotten Logouts")
+_ROTA_HEADERS = ("Rota Scheduled (h)", "Rota Diff (h)", "Rota Late (days)", "Rota Absent (days)")
+
+
+def _attendance_headers(with_rota: bool) -> list[str]:
+    """The export's columns: the figures every reader sees, plus the rota columns that are owner only."""
+    return list(_ATTENDANCE_HEADERS) + (list(_ROTA_HEADERS) if with_rota else [])
+
+
+def _attendance_row(e: dict, req: ExportRequest, with_rota: bool) -> list:
+    """One employee as a row: name and schedule in the export's language, every figure as text, "-" where a figure
+    does not apply to him."""
+    row = [
+        (e["name_ar"] or e["name_en"]) if req.ar else e["name_en"],
+        (ar_shift_schedule(e["schedule"]) if req.ar else e["schedule"]) if e["schedule_known"] else req.pick("not set", "غير محدد"),
+        ar_weekdays(e["weekly_off"]) if req.ar else e["weekly_off"],
+        str(e["days_worked"]),
+        f"{e['hours']:.2f}",
+        str(e["late_minutes"]),
+        str(e["early_leave_minutes"]),
+        str(e["overtime_minutes"]),
+        str(e["leave_count"]),
+        str(e["absent_count"]) if e["schedule_known"] else "-",
+        ",".join(e["unclosed_days"]) if e["unclosed_days"] else "-",
+        f"{e['session_hours']:.2f}",
+        f"{e['manual_hours']:.2f}",
+        str(e["needs_review_count"]),
+    ]
+    return row + (_rota_cells(e) if with_rota else [])
+
+
+def _attendance_totals(emps: list, req: ExportRequest, with_rota: bool) -> list:
+    """The closing row: every figure summed over the employees, labelled in the export's language. The day off and
+    the missing-checkout list have no total, so they stay empty."""
+    row = [
+        req.total_label(), "", "",
+        str(sum(e["days_worked"] for e in emps)),
+        f"{sum(e['hours'] for e in emps):.2f}",
+        str(sum(e["late_minutes"] for e in emps)),
+        str(sum(e["early_leave_minutes"] for e in emps)),
+        str(sum(e["overtime_minutes"] for e in emps)),
+        str(sum(e["leave_count"] for e in emps)),
+        str(sum(e["absent_count"] for e in emps)),
+        "",
+        f"{sum(e['session_hours'] for e in emps):.2f}",
+        f"{sum(e['manual_hours'] for e in emps):.2f}",
+        str(sum(e["needs_review_count"] for e in emps)),
+    ]
+    if with_rota:
+        row += [f"{sum(e['rota_scheduled_hours'] or 0 for e in emps):.2f}",
+                f"{sum(e['rota_difference'] or 0 for e in emps):+.2f}",
+                str(sum(e['rota_late_count'] or 0 for e in emps)),
+                str(sum(e['rota_absent_count'] or 0 for e in emps))]
+    return row
+
+
 def _attendance_sheet(req: ExportRequest) -> Sheet:
     from app.modules.hr.attendance_report_service import build_report
     rep = build_report(req.db, req.user, req.month, req.branch_id, grace=10)
     emps = rep["employees"]
     with_rota = bool(emps) and "rota_difference" in emps[0]  # owner only
-    headers = ["Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)", "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout", "Session Hours", "Manual Hours", "Forgotten Logouts"]
-    if with_rota:
-        headers += ["Rota Scheduled (h)", "Rota Diff (h)", "Rota Late (days)", "Rota Absent (days)"]
-    rows = [
-        [
-            (e["name_ar"] or e["name_en"]) if req.ar else e["name_en"],
-            (ar_shift_schedule(e["schedule"]) if req.ar else e["schedule"]) if e["schedule_known"] else req.pick("not set", "غير محدد"),
-            ar_weekdays(e["weekly_off"]) if req.ar else e["weekly_off"],
-            str(e["days_worked"]),
-            f"{e['hours']:.2f}",
-            str(e["late_minutes"]),
-            str(e["early_leave_minutes"]),
-            str(e["overtime_minutes"]),
-            str(e["leave_count"]),
-            str(e["absent_count"]) if e["schedule_known"] else "-",
-            ",".join(e["unclosed_days"]) if e["unclosed_days"] else "-",
-            f"{e['session_hours']:.2f}",
-            f"{e['manual_hours']:.2f}",
-            str(e["needs_review_count"]),
-        ] + (_rota_cells(e) if with_rota else [])
-        for e in emps
-    ]
+    rows = [_attendance_row(e, req, with_rota) for e in emps]
     if emps:
-        rows.append([
-            req.total_label(), "", "",
-            str(sum(e["days_worked"] for e in emps)),
-            f"{sum(e['hours'] for e in emps):.2f}",
-            str(sum(e["late_minutes"] for e in emps)),
-            str(sum(e["early_leave_minutes"] for e in emps)),
-            str(sum(e["overtime_minutes"] for e in emps)),
-            str(sum(e["leave_count"] for e in emps)),
-            str(sum(e["absent_count"] for e in emps)),
-            "",
-            f"{sum(e['session_hours'] for e in emps):.2f}",
-            f"{sum(e['manual_hours'] for e in emps):.2f}",
-            str(sum(e["needs_review_count"] for e in emps)),
-        ] + ([f"{sum(e['rota_scheduled_hours'] or 0 for e in emps):.2f}", f"{sum(e['rota_difference'] or 0 for e in emps):+.2f}",
-              str(sum(e['rota_late_count'] or 0 for e in emps)), str(sum(e['rota_absent_count'] or 0 for e in emps))] if with_rota else []))
-    return Sheet(headers, rows, text_cols=[1, 2, 10], period=rep["month"])
+        rows.append(_attendance_totals(emps, req, with_rota))
+    return Sheet(_attendance_headers(with_rota), rows, text_cols=[1, 2, 10], period=rep["month"])
 
 
 def _notifications_sheet(req: ExportRequest) -> Sheet:
@@ -320,7 +346,8 @@ def _daily_profit_sheet(req: ExportRequest) -> Sheet:
     # Same ledger rows as the analytics daily series and the finance page (accounting.sale_effects): a refund
     # counts negative on the day it was made and takes its tax and cost back; the sale keeps its sale day.
     per_day: dict[date, dict] = {
-        start + timedelta(days=i): {"sales": Decimal("0"), "profit": Decimal("0"), "n": 0} for i in range((end - start).days + 1)
+        start + timedelta(days=i): {"sales": Decimal("0"), "revenue": Decimal("0"), "profit": Decimal("0"), "n": 0}
+        for i in range((end - start).days + 1)
     }
     by_day: dict[date, list] = {}
     for r in sale_effects(req.db, lo, hi, req.branch_id or None, by_day=True):
@@ -329,13 +356,16 @@ def _daily_profit_sheet(req: ExportRequest) -> Sheet:
         t = acct_totals(day_rows)
         if d in per_day:
             per_day[d]["sales"] = t["sales_total"] - t["refund_total"]
+            per_day[d]["revenue"] = t["revenue"]   # the margin's base, net of VAT, like every other screen (#2196)
             per_day[d]["profit"] = t["revenue"] - t["cogs"]
             per_day[d]["n"] = t["invoices"] - sum(r["count"] for r in day_rows if r["sign"] < 0 and r.get("whole"))
-    rows = [[d.isoformat(), str(v["n"]), _money(v["sales"]), _money(v["profit"]), f"{_pct(v['profit'], v['sales'])}"]
+    rows = [[d.isoformat(), str(v["n"]), _money(v["sales"]), _money(v["profit"]), f"{_margin(v['profit'], v['revenue'])}"]
             for d, v in per_day.items()]
     tot_s = _sum(v["sales"] for v in per_day.values())
     tot_p = _sum(v["profit"] for v in per_day.values())
-    rows.append([req.total_label(), str(sum(v["n"] for v in per_day.values())), _money(tot_s), _money(tot_p), f"{_pct(tot_p, tot_s)}"])
+    tot_r = _sum(v["revenue"] for v in per_day.values())
+    rows.append([req.total_label(), str(sum(v["n"] for v in per_day.values())), _money(tot_s), _money(tot_p),
+                 f"{_margin(tot_p, tot_r)}"])
     return Sheet(["Date", "Invoices", "Sales (EGP)", "Profit (EGP)", "Margin %"], rows, money_cols=[2, 3], text_cols=[0],
                  period=req.range_title(start, end))
 
@@ -539,6 +569,20 @@ def _inventory_sheet(req: ExportRequest) -> Sheet:
         ]
 
     rows = [row(b) for b in query.all() if b.quantity > 0 or (b.loose_units or 0) > 0]
+    # Stock on a transfer that is still on the road is in no batch row, so the report read low by its value while
+    # 1200 carried it (#2516). Each line gets a row of its own, marked in the batch column, so the report's total
+    # ties to the ledger mid-transfer instead of quietly losing the goods until someone at the other branch
+    # confirms receipt.
+    for item in in_transit_lines(req.db, req.branch_id):
+        t, ln = item["transfer"], item["line"]
+        rows.append([
+            req.name(t.medicine),
+            f"{req.name(t.from_branch)} → {req.name(t.to_branch)}",
+            f"{ln.batch_number} ({req.pick('in transit', 'في الطريق')})",
+            ln.expiry_date.isoformat() if ln.expiry_date else "",
+            str(int(item["boxes"])),
+            "", f"{D(ln.purchase_price or 0):.2f}", _money(item["cost_value"]),
+        ])
     if not can_see_profit(req.user):
         return Sheet(headers[:6], [r[:6] for r in rows], text_cols=[2, 3])
     return Sheet(headers, rows, money_cols=[6, 7], text_cols=[2, 3])
@@ -701,20 +745,21 @@ def _purchases_sheet(req: ExportRequest) -> Sheet:
             req.name(p.supplier),
             req.name(p.branch),
             req.value(p.status),
-            f"{p.total_amount:.2f}",
+            f"{D(p.total_amount) + D(p.tax_amount or 0):.2f}",
             f"{p.paid_amount:.2f}",
             _money(_po_remaining(p)),
         ]
         for p in query.limit(SALES_EXPORT_CAP).all()
     ]
-    count, total, paid = query.order_by(None).with_entities(
+    count, total, tax_total, paid = query.order_by(None).with_entities(
         func.count(PurchaseOrder.id), func.coalesce(func.sum(PurchaseOrder.total_amount), 0.0),
+        func.coalesce(func.sum(func.coalesce(PurchaseOrder.tax_amount, 0)), 0.0),
         func.coalesce(func.sum(PurchaseOrder.paid_amount), 0.0)).one()
     if count:
         owing = query.order_by(None).filter(PurchaseOrder.status.in_(["received", "partial"])).all()
         remaining = _sum(_po_remaining(p) for p in owing)
         rows.append([req.total_label(), f"{count} " + req.pick("orders", "أمر"), "", "", "",
-                     _money(total), _money(paid), _money(remaining)])
+                     _money(D(total) + D(tax_total)), _money(paid), _money(remaining)])
         if count > SALES_EXPORT_CAP:
             rows.append([req.limited_note(count, "orders", "أمر")] + [""] * 7)
     headers = ["PO Number", "Order Date", "Supplier", "Branch", "Status", "Total (EGP)", "Paid (EGP)", "Remaining (EGP)"]

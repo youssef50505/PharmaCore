@@ -10,17 +10,45 @@ upgrade in one transaction, so a stop leaves the database untouched. On SQLite e
 stop leaves the database at the last step that applied and the message names that revision; every step is guarded,
 so fixing the rows it lists and running it again carries on from there. The backup is the way back either way. A database the app created itself and that was never stamped is stamped at the baseline first:
 the revisions after the baseline only add things that are checked for, so this is safe on an existing install."""
+import logging
 import sys
+import time
 from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import inspect
+from sqlalchemy.exc import OperationalError
 
 from app.core import database as _dbm
-from app.modules.platform.backups import create_backup_file
+from app.modules.platform.backups import create_backup_file, restorability
 from app.modules.platform.system_status import migration_state
+
+logger = logging.getLogger("pharmacore")
+
+
+def _record_unrestorable_backup(path: Path, verdict: dict) -> None:
+    """Put the pre-upgrade snapshot on the trail when this server cannot restore it.
+
+    Same action as the owner's own override in the backups screen, because it is the same fact: a snapshot was
+    taken that this machine could not load, and whoever reads the trail later has to see why it was taken anyway."""
+    from app.core.security import log_audit
+
+    db = _dbm.SessionLocal()
+    try:
+        log_audit(
+            db, "DATABASE_BACKUP_UNRESTORABLE", "system", Path(path).name,
+            f"Pre-upgrade backup {Path(path).name} written by pg_dump {verdict['dump_version']}; this server has "
+            f"pg_restore {verdict['restore_version']}, so it cannot be restored here. The upgrade continued: a "
+            "pharmacy left on an old build is the worse trade.",
+            username="system", severity="warning")
+        db.commit()
+    except Exception:  # noqa: BLE001 - the upgrade must not stop because the trail could not be written
+        logger.warning("could not record the unrestorable pre-upgrade backup", exc_info=True)
+    finally:
+        db.close()
+
 
 def _resolve_root() -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -30,6 +58,60 @@ def _resolve_root() -> Path:
 
 ROOT = _resolve_root()
 BASELINE = "0001_baseline"
+
+# How long one migration statement may wait for a writer before it gives up, how many times the whole upgrade is
+# tried, and how long to let the shop breathe between tries. Measured on a 285 MB pharmacy (200k invoices, 400k
+# lines): the money conversion 0012_money_numeric_rest takes 73s, and a sale landing during it deadlocked the run
+# (AccessExclusiveLock on sale_items against the sale's own row lock and foreign-key share lock). The whole upgrade
+# is one transaction, so a failed try leaves nothing behind and re-running it is safe.
+PG_LOCK_TIMEOUT = "10s"
+PG_ATTEMPTS = 3
+PG_RETRY_SLEEP = 5
+# lock_not_available, deadlock_detected
+_LOCK_SQLSTATES = ("55P03", "40P01")
+
+
+def _is_lock_conflict(exc: BaseException) -> bool:
+    """True when the upgrade stopped because a sale or a report held a table it has to change."""
+    orig = getattr(exc, "orig", None)
+    state = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    if state in _LOCK_SQLSTATES:
+        return True
+    text = str(orig or exc).lower()
+    return "lock timeout" in text or "deadlock detected" in text
+
+
+def _upgrade_postgres(cfg: Config, out=print) -> None:
+    """The whole PostgreSQL upgrade in one transaction, without waiting forever for a pharmacy that is selling.
+
+    The migration connection carries a lock_timeout: instead of blocking behind a live sale (and deadlocking with
+    it) the run stops, rolls back cleanly and tries again a few times. If the shop never goes quiet the caller
+    tells the owner to stop the app for two minutes, which is the honest answer rather than a raw deadlock.
+    """
+    last: BaseException | None = None
+    for attempt in range(1, PG_ATTEMPTS + 1):
+        conn = _dbm.engine.connect()
+        try:
+            conn.exec_driver_sql(f"SET lock_timeout = '{PG_LOCK_TIMEOUT}'")
+            # migrations/env.py runs the revision on a connection handed in here and leaves the commit to us
+            cfg.attributes["connection"] = conn
+            command.upgrade(cfg, "head")
+            conn.commit()
+            return
+        except OperationalError as exc:
+            conn.rollback()
+            if not _is_lock_conflict(exc):
+                raise
+            last = exc
+            if attempt < PG_ATTEMPTS:
+                out(f"Attempt {attempt} of {PG_ATTEMPTS}: a sale or a report held a table the upgrade changes "
+                    f"(lock timeout {PG_LOCK_TIMEOUT}). Trying again in {PG_RETRY_SLEEP}s.")
+                time.sleep(PG_RETRY_SLEEP)
+        finally:
+            cfg.attributes.pop("connection", None)
+            conn.close()
+    assert last is not None
+    raise last
 
 
 def _cfg() -> Config:
@@ -69,11 +151,23 @@ def run(check_only: bool = False, out=print) -> int:
         return 0
     if existing:
         try:
-            path = create_backup_file()
+            # allow_unrestorable: an upgrade is not a destructive act, and leaving the pharmacy on an old build
+            # because this server's pg_restore is older than its pg_dump is the worse of the two problems. The
+            # snapshot is taken, said out loud, and recorded on the trail instead (#2314).
+            path = create_backup_file(allow_unrestorable=True)
         except Exception as e:  # no backup, no migration
             out(f"STOP: the backup failed ({e}). Nothing was changed. Fix the backup first, then run this again.")
             return 1
         out(f"Backup written: {path}")
+        verdict = restorability(path)
+        if verdict["restorable"] is False:
+            _record_unrestorable_backup(path, verdict)
+            out("WARNING: this backup cannot be restored on this server: it was written by pg_dump "
+                f"{verdict['dump_version']} and the pg_restore here is {verdict['restore_version']}. "
+                "The upgrade goes ahead. Fix the PostgreSQL client versions on this server, then take a fresh backup.")
+            out("تحذير: النسخة دي مش هترجع على السيرفر ده — مكتوبة بـpg_dump "
+                f"{verdict['dump_version']} والموجود هنا {verdict['restore_version']}. الترقية هتكمّل. "
+                "ظبّط إصدارات عميل PostgreSQL على السيرفر، وبعدها خُد نسخة جديدة.")
     else:
         out("Empty database: no backup needed.")
     cfg = _cfg()
@@ -89,7 +183,7 @@ def run(check_only: bool = False, out=print) -> int:
             for revision in _revisions_after(cfg, migration_state()["current"]):
                 command.upgrade(cfg, revision)
         else:
-            command.upgrade(cfg, "head")  # PostgreSQL: the whole upgrade in one transaction
+            _upgrade_postgres(cfg, out)  # PostgreSQL: the whole upgrade in one transaction
     except Exception as e:
         after = migration_state()
         # The revision is read again after the stop, not reused from before it: the steps that ran before the
@@ -97,6 +191,11 @@ def run(check_only: bool = False, out=print) -> int:
         # tell an owner their database is older than it is and send them to a backup they do not need.
         stopped_at = after["current"] or "not tracked"
         out(f"STOP: the upgrade did not finish. Nothing was deleted. Database revision is now: {stopped_at}.")
+        if _is_lock_conflict(e):
+            out("الترقية محتاجة التطبيق يقف دقيقتين: فيه بيع أو تقرير ماسك الجدول اللي الترقية بتغيّره. "
+                "اقفل التطبيق (docker compose stop api)، شغّل الترقية، وبعدها docker compose up -d.")
+            out("The upgrade needs the app stopped for about two minutes: a sale or a report kept holding the "
+                "tables it changes. Stop the API, run this again, then start it. The backup above is the way back.")
         out("توقفت ترقية قاعدة البيانات ولم يُحذف أي شيء. أصلح الصف أو الإعداد المذكور بالأعلى، ثم شغّل الترقية مرة أخرى.")
         out(str(e))
         if existing:

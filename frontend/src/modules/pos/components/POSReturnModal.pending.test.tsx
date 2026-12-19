@@ -33,6 +33,7 @@ describe('POSReturnModal above the owner\'s approval limit', () => {
     const q = screen.getByRole('textbox', { name: /Return quantity|كمية المرتجع/ });
     await user.clear(q);
     await user.type(q, '1');
+    await user.selectOptions(screen.getByRole('combobox', { name: /Condition|حالة/ }), 'sellable');
     expect(await screen.findByTestId('preview-refund')).toHaveTextContent('500.00');
     await user.click(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ }));
     await waitFor(() => expect(screen.getByText(/sent to the owner for approval|اتبعت للمالك للموافقة/)).toBeTruthy());

@@ -34,15 +34,17 @@ def diagnostics_bundle(request: Request, db: Session = Depends(get_db), current_
 
 
 @router.post("/api/diagnostics/inbox")
-async def diagnostics_inbox(request: Request):
+async def diagnostics_inbox(request: Request, current_user: User = Depends(require_roles(["admin"]))):
     """Receiver for a diagnostics bundle upload. OFF unless PHARMACORE_DIAGNOSTICS_INBOX_DIR is set.
 
     Pharmacies never send anything on their own; this endpoint exists so a future support
     deployment (or a troubleshooting laptop on the LAN) can receive the exact bundle the
-    owner saved with 'share diagnostics'. No account, no auth: it only accepts the strict
-    bundle shape (a JSON object with the fixed sections, <= 5 MB), stores it in the inbox
-    directory and returns ok. When the env var is unset it answers 404 like any unknown
-    route, so a normal pharmacy install exposes nothing new.
+    owner saved with 'share diagnostics'. Owner-only when on (#1977): the env var enables the
+    receiver, it is not the gate, so anonymous and non-admin uploads are refused before
+    anything is written. A signed-in admin gets 404 like any unknown route while the env var
+    is unset. It accepts only the strict bundle shape (a JSON object with the fixed sections,
+    <= 5 MB), stores the file under a unique name and returns ok. The inbox keeps at most 100
+    files / 100 MB, deleting the oldest bundles first.
     """
     return await diagnostics_inbox_receiver(request)
 

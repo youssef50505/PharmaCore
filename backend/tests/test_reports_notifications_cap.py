@@ -4,7 +4,6 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -21,7 +20,7 @@ from app.main import app  # noqa: E402
 from app.models import Notification  # noqa: E402
 from app.modules.analytics import report_export  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
-from support import login_headers  # noqa: E402
+from support import app_now, login_headers  # noqa: E402
 
 
 class NotificationsExportCapTests(unittest.TestCase):
@@ -33,7 +32,9 @@ class NotificationsExportCapTests(unittest.TestCase):
         try:
             seed_database(db)
             db.query(Notification).delete()
-            now = datetime.now()
+            # The export window ends at clock.today(), and the suite freezes that clock (tests/conftest.py). A host
+            # datetime.now() lands after the frozen window on CI and the export answers "No records found" (#2764).
+            now = app_now()
             for i in range(5):
                 db.add(Notification(title_en=f"N{i}", title_ar=f"إشعار {i}", message_en="m", message_ar="م", category="system", severity="info", created_at=now))
             db.commit()

@@ -32,6 +32,8 @@ export interface HealthVerdict {
   isPharmaCore: boolean;
   healthy: boolean;
   system?: string;
+  /** The version the server declares as its own field (`version`), never parsed out of the `system` sentence. */
+  version?: string;
 }
 
 /** Strict reading of the /api/health answer: a PharmaCore server says `system: "PharmaCore ..."`. */
@@ -47,7 +49,13 @@ export function readHealth(status: number, body: string): HealthVerdict {
   const obj = parsed as Record<string, unknown>;
   const system = typeof obj.system === 'string' ? obj.system.slice(0, 80) : undefined;
   if (!system || !/^pharmacore\b/i.test(system)) return { isPharmaCore: false, healthy: false };
-  return { isPharmaCore: true, healthy: status === 200 && obj.status === 'ok', system };
+  const declared = typeof obj.version === 'string' ? obj.version.trim().slice(0, 40) : '';
+  return {
+    isPharmaCore: true,
+    healthy: status === 200 && obj.status === 'ok',
+    system,
+    ...(declared ? { version: declared } : {}),
+  };
 }
 
 /** One bounded GET /api/health: no redirects, body capped, hard timeout. Never throws. */

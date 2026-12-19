@@ -44,6 +44,7 @@ from app.models.sales_pos import (
     Customer,
     HeldInvoice,
     CustomerPayment,
+    CustomerPaymentAllocation,
     CustomerWriteOff,
     DeliveryEvent,
     DeliveryRemittance,
@@ -61,6 +62,8 @@ from app.models.finance_shifts import (
     Expense,
     OpeningBalance,
     PartyOpeningBalance,
+    PeriodJournalBackfillLog,
+    PeriodJournalEntry,
     Register,
     Shift,
     ShiftCorrection,
@@ -83,6 +86,7 @@ from app.models.hr_payroll import (
     _rota_constraint_ddl,
 )
 from app.models.eta_outbox import EtaOutbox, EtaPosChain
+from app.models.document_identity import DocumentIdentity
 from app.models.eptts import EpttsEvent, SaleItemSerial
 from app.models.system_audit import (
     AuditChainState,
@@ -125,6 +129,7 @@ __all__ = [
     "SupplierPayment",
     "SupplierPrice",
     "SupplierCreditNote",
+    "DocumentIdentity",
     "Driver",
     "InsuranceCompany",
     "CustomerPolicy",
@@ -133,6 +138,7 @@ __all__ = [
     "ClaimSettlementAllocation",
     "Customer",
     "CustomerPayment",
+    "CustomerPaymentAllocation",
     "HeldInvoice",
     "DeliveryEvent",
     "DeliveryRemittance",
@@ -144,6 +150,8 @@ __all__ = [
     "ReturnApprovalRequest",
     "Expense",
     "AccountingPeriodClose",
+    "PeriodJournalEntry",
+    "PeriodJournalBackfillLog",
     "StatutorySettlement",
     "OpeningBalance",
     "PartyOpeningBalance",

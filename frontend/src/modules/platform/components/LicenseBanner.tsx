@@ -38,7 +38,7 @@ export function licenseText(s: LicenseStatus, ar: boolean): string {
     case 'invalid':
       return ar ? 'ملف الترخيص مش صالح. البرنامج للقراءة فقط.' : 'The license file is not valid. The app is read-only.';
     default:
-      return ar ? 'مفيش ترخيص مفعّل. البرنامج للقراءة فقط لحد ما تفعّل ترخيص.' : 'No license is active. The app is read-only until you activate one.';
+      return ar ? 'لا يوجد ترخيص مفعّل. البرنامج للقراءة فقط لحد ما تفعّل ترخيص.' : 'No license is active. The app is read-only until you activate one.';
   }
 }
 

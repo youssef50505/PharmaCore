@@ -11,9 +11,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from decimal import Decimal
 from typing import Any, Iterable, Optional
 
+from decimal import Decimal
 from app.core import clock
 from app.modules.finance import einvoice_codes as codes
 from app.modules.finance.einvoice_config import EtaConfig
@@ -50,6 +50,7 @@ class LineBase:
     # per-line VAT: the document then falls back to the invoice's effective rate, as it always did.
     rate: Optional[Decimal] = None
     treatment: Optional[str] = None
+    reason: Optional[str] = None  # why the line had that treatment; a zero rate needs it to be declarable
 
 
 def utc_iso(local_naive: datetime) -> str:
@@ -68,23 +69,36 @@ def qr_content(cfg: EtaConfig, uuid: str, issued_iso_utc: str, total: Decimal) -
     return f"{cfg.urls['portal']}/receipts/search/{uuid}/share/{stamp}#Total:{money_round(total):.3f},IssuerRIN:{cfg.rin}"
 
 
+# What identifies a line to ETA, in the order the tax authority reads it: the EGS tax code is the item's tax
+# identifier, the GTIN is a commercial barcode. The order is this tuple, not the order two `if`s happen to be written
+# in (#1846): the first identifier the item has wins, and an item that carries both is an EGS item.
+ITEM_IDENTITIES = (
+    ("EGS", "egs_tax_code"),
+    ("GS1", "barcode"),
+)
+
+
+def _looks_like_gtin(value: str) -> bool:
+    """A GTIN is digits, in one of the four published lengths. Anything else in `barcode` is not one."""
+    return value.isdigit() and len(value) in (8, 12, 13, 14)
+
+
 def _item_identity(med: Any, medicine_id: Any, rin: str) -> tuple[str, str, Optional[str]]:
-    """(item_type, item_code, problem). EGS needs the code registered with ETA, GS1 needs the GTIN."""
-    egs = (getattr(med, "egs_tax_code", "") or "").strip()
-    barcode = (getattr(med, "barcode", "") or "").strip()
-    if egs.upper().startswith("EG-"):
-        return "EGS", egs, None
-    if barcode.isdigit() and len(barcode) in (8, 12, 13, 14):
-        return "GS1", barcode, None
+    """(item_type, item_code, problem).
+
+    An EGS code is taken as it is stored. Its shape is ETA's business, not this builder's: an item that carries one is
+    a complete item, and refusing it here refused a legitimate sale's paper because the code did not start with the
+    prefix this function used to require (#1846). A GTIN is used only when the item has no EGS code at all.
+    """
+    for item_type, attr in ITEM_IDENTITIES:
+        value = (getattr(med, attr, "") or "").strip()
+        if not value:
+            continue
+        if item_type == "GS1" and not _looks_like_gtin(value):
+            continue
+        return item_type, value, None
     name = getattr(med, "name_en", "") or str(medicine_id)
     return "", "", f"medicine '{name}' has no ETA item code (EGS code or GTIN barcode)"
-
-
-def _allocate(total: Decimal, weights: list[Decimal]) -> list[Decimal]:
-    """Split `total` (2 decimals) in proportion to weights; the last line takes the rounding remainder.
-    The rule itself lives with the other money helpers (shared.values.allocate_money) because the reports spread
-    an invoice-wide discount over the same lines."""
-    return allocate_money(total, weights)
 
 
 def _line_to_item(line: LineBase, rate: Decimal) -> dict[str, Any]:
@@ -118,9 +132,19 @@ def _line_to_item(line: LineBase, rate: Decimal) -> dict[str, Any]:
     # An exempt or zero-rated line declares itself too: ETA wants the tax block with its own rate, and a line that is
     # silently absent from it is a line the authority cannot see was exempt on purpose (#1683).
     if line.tax > ZERO or line.treatment in ("exempt", "zero"):
+        subtype = codes.vat_subtype(line.treatment, line.reason)
+        if subtype is None:
+            # ETA's table has no code for this line's treatment and reason. Sending it as general item sales would
+            # declare the opposite of what the shop did; a refused receipt is the honest answer (#2188).
+            raise ReceiptBuildError([
+                f"line '{line.description}' has a VAT treatment ETA has no code for: "
+                f"treatment={line.treatment!r}, reason={line.reason!r}. Set the item's VAT treatment on the catalogue "
+                f"item (exempt for an exempt good, or a reason ETA names - zero_rated_export for an export), then "
+                f"print the receipt again."
+            ])
         use_rate = line.rate if line.rate is not None else rate
         item["taxableItems"] = [
-            {"taxType": codes.TAX_TYPE_VAT, "amount": line.tax, "subType": codes.TAX_SUBTYPE_GENERAL, "rate": use_rate}
+            {"taxType": codes.TAX_TYPE_VAT, "amount": line.tax, "subType": subtype, "rate": use_rate}
         ]
     return item
 
@@ -269,15 +293,18 @@ def build_sale_receipt(
                 # the treatment this line was sold under; None on a line sold before per-line VAT
                 "rate": D(it.tax_rate_pct) if getattr(it, "tax_rate_pct", None) is not None else None,
                 "treatment": getattr(it, "tax_treatment", None),
+                "reason": getattr(it, "tax_reason_code", None),
                 "stored_tax": D(it.tax_amount) if getattr(it, "tax_amount", None) is not None else None,
             }
         )
     if problems:
         raise ReceiptBuildError(problems)
 
+    # `Sale.discount_amount` is the invoice-level discount only: each line's own discount is already off its
+    # `line_total`, so this is exactly the figure left to spread (#2088)
     invoice_discount = money_round(D(sale.discount_amount))
     tax_amount = money_round(D(sale.tax_amount))
-    discount_parts = _allocate(invoice_discount, pre_nets)
+    discount_parts = allocate_money(invoice_discount, pre_nets)
     nets = [p["pre_net"] - d for p, d in zip(partial, discount_parts)]
     if partial and all(p["stored_tax"] is not None for p in partial):
         # every line carries the tax it was charged: use them, and refuse to issue a document whose lines do not add
@@ -286,14 +313,14 @@ def build_sale_receipt(
         if sum(tax_parts, ZERO) != tax_amount:
             raise ReceiptBuildError([f"line VAT adds up to {sum(tax_parts, ZERO)} but the sale's tax is {tax_amount}"])
     else:
-        tax_parts = _allocate(tax_amount, nets)
+        tax_parts = allocate_money(tax_amount, nets)
     taxable = sum(nets, ZERO)
     rate = (tax_amount * Decimal(100) / taxable).quantize(Decimal("0.01")) if tax_amount > ZERO and taxable > ZERO else ZERO
 
     lines = []
     for p, n, t in zip(partial, nets, tax_parts):
-        extra = {k: p[k] for k in ("rate", "treatment")}
-        body = {k: v for k, v in p.items() if k not in ("rate", "treatment", "stored_tax")}
+        extra = {k: p[k] for k in ("rate", "treatment", "reason")}
+        body = {k: v for k, v in p.items() if k not in ("rate", "treatment", "reason", "stored_tax")}
         lines.append(LineBase(net=n, tax=t, **body, **extra))
     total_dec = money_round(D(sale.total_amount))
     computed_total = sum((n + t for n, t in zip(nets, tax_parts)), ZERO)
@@ -349,7 +376,9 @@ def build_return_receipt(
     if not rows:
         problems.append("return has no items")
 
-    taxable = money_round(D(sale.subtotal) - D(sale.discount_amount))
+    # the subtotal is the gross of the lines: take the invoice discount and the lines' own discounts off it
+    line_discounts = sum((D(getattr(it, "discount_amount", 0) or 0) for it in (sale.items or [])), ZERO)
+    taxable = money_round(D(sale.subtotal) - D(sale.discount_amount) - line_discounts)
     tax_amount = money_round(D(sale.tax_amount))
     rate = (tax_amount * Decimal(100) / taxable).quantize(Decimal("0.01")) if tax_amount > ZERO and taxable > ZERO else ZERO
 

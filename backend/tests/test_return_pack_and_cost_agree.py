@@ -82,6 +82,7 @@ class ReturnPackAndCostAgree(unittest.TestCase):
         return r.json()
 
     def _edit(self, med_id, **fields):
+        # no approval is added here: a test that moves the price past the limit says so at its own call site
         r = self.c.put(f"/api/medicines/{med_id}", headers=self.h, json=fields)
         self.assertEqual(r.status_code, 200, r.text)
 
@@ -126,7 +127,8 @@ class ReturnPackAndCostAgree(unittest.TestCase):
         med_id = self._med("AGREE-PRICE")
         sale = self._sell_one_box(med_id)
         line_id = sale["items"][0]["id"]
-        self._edit(med_id, selling_price=6.00, purchase_price=6.00)
+        # 10.00 -> 6.00 is -40%, past the limit: the approval is declared here, by this test
+        self._edit(med_id, selling_price=6.00, purchase_price=6.00, allow_large_price_change=True)
         sold_before = self._units_sold(med_id)
         ledger_before = self._ledger_return_cost()
 

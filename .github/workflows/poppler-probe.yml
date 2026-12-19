@@ -1,0 +1,70 @@
+name: poppler probe
+
+# Proves the poppler install path in scripts/ci/install-poppler.sh works when the runner image's apt index
+# is broken, without waiting for a bad image build to land on a runner.
+#
+# Manual only, one job at a time by design: it is not a merge gate, and it must never be wired into a
+# required check. Run it once per image (`os` input) before the step goes anywhere near ci.yml.
+
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: "Runner image to probe"
+        type: choice
+        options:
+          - ubuntu-24.04
+          - ubuntu-latest
+        default: ubuntu-24.04
+
+permissions:
+  contents: read
+
+jobs:
+  install-without-apt-index:
+    name: install poppler with the apt index broken (${{ inputs.os }})
+    runs-on: ${{ inputs.os || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Print the image
+        run: . /etc/os-release && echo "image=$PRETTY_NAME codename=$VERSION_CODENAME"
+      - name: Break the apt index the way image build 20261207.23.1 did
+        # The failure on 2026-12-10 was `apt-get update` returning success with an index that did not contain
+        # poppler-utils, so apt answered "E: Unable to locate package" and the job died before pytest. Point apt
+        # at a dead mirror to reproduce exactly that, and prove the reproduction before testing the fix.
+        run: |
+          set -euo pipefail
+          codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+          sudo rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources
+          printf 'deb http://127.0.0.1:9/ubuntu %s main\n' "$codename" | sudo tee /etc/apt/sources.list >/dev/null
+          out=$(sudo apt-get install -y -qq poppler-utils 2>&1) || true
+          echo "$out"
+          case "$out" in
+            *"Unable to locate package"*) echo "apt index is broken on purpose: poppler-utils is not locatable" ;;
+            *) echo "::error::could not reproduce a broken apt index, so this probe would prove nothing"; exit 1 ;;
+          esac
+      - name: Install poppler without the apt index
+        run: bash scripts/ci/install-poppler.sh
+      - name: Prove pdftotext runs
+        run: |
+          set -euo pipefail
+          pdftotext -v
+          printf '%%PDF-1.4\n' > /tmp/empty.pdf
+          pdftotext /tmp/empty.pdf - >/dev/null || true
+          echo "pdftotext answered on a file with no text, which is the behaviour the receipt tests need"
+
+      - name: A package that is not in any index fails with the reason, not three retries
+        run: |
+          set -uo pipefail
+          rc=0
+          out=$(python3 scripts/ci/poppler_debs.py --package poppler-utils-does-not-exist 2>&1) || rc=$?
+          echo "$out"
+          if [ "$rc" -ne 3 ]; then
+            echo "::error::expected exit 3 for a package missing from the index, got $rc"
+            exit 1
+          fi
+          case "$out" in
+            *"is not in the Packages index"*) echo "the message names the cause" ;;
+            *) echo "::error::the message does not say the package is missing from the index"; exit 1 ;;
+          esac

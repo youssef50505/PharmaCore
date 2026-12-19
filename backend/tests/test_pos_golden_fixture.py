@@ -13,6 +13,7 @@ The frontend half (frontend/src/modules/pos/lib/posGolden.test.ts) reads the sam
 that computeTotals reproduces every number in it, so a change to one side without the other fails.
 """
 import json
+from decimal import Decimal
 import os
 import sys
 import tempfile
@@ -25,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts.pos_golden import FIXTURE_PATH, build_fixture, dump_fixture  # noqa: E402
 
-SERVER_KEYS = ("subtotal", "discount_amount", "tax_amount", "total_amount", "wallet_fee",
+SERVER_KEYS = ("subtotal", "gross_subtotal", "discount_amount", "tax_amount", "total_amount", "wallet_fee",
                "company_share", "customer_due")
 INPUT_KEYS = ("invoiceDiscount", "redeemPoints", "paymentMethod", "cap", "taxRatePct", "walletFeePct")
 
@@ -38,11 +39,30 @@ class PosGoldenFixtureTests(unittest.TestCase):
             "pos_golden.json is stale: run `python scripts/generate_pos_golden.py` and commit the diff",
         )
 
+    def test_the_subtotal_is_the_net_and_the_gross_has_its_own_field(self):
+        """#2088: the server's `subtotal` is the gross of the lines, and the till's computeTotals answers `netLines`.
+
+        One field cannot carry both meanings. When `subtotal` was moved to the gross, the till's golden test kept
+        comparing `netLines` with it and three cases went red by exactly their line discount (6.67 against 10.00,
+        154.67 against 168.00, 350.50 against 352.25). The split is explicit now, and this test keeps it that way.
+        """
+        fixture = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+        for case in fixture["cases"]:
+            with self.subTest(case=case["name"]):
+                line_discounts = sum((Decimal(str(line.get("discount") or 0)) for line in case["cart"]), Decimal("0"))
+                net = Decimal(case["server"]["subtotal"])
+                gross = Decimal(case["server"]["gross_subtotal"])
+                self.assertEqual(
+                    gross - net, line_discounts,
+                    "gross_subtotal - subtotal must be exactly the discounts the cashier put on the lines",
+                )
+
     def test_every_money_value_is_a_fixed_two_decimal_string(self):
         # SQLite answers 68.0 where Postgres answers 68: the fixture is written and compared as fixed decimal
         # text so both engines produce the same bytes (the postgres suite failed on a float/int split once)
         fixture = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
-        money = ("subtotal", "discount_amount", "tax_amount", "total_amount", "wallet_fee", "customer_due")
+        money = ("subtotal", "gross_subtotal", "discount_amount", "tax_amount", "total_amount", "wallet_fee",
+                 "customer_due")
         for case in fixture["cases"]:
             with self.subTest(case=case["name"]):
                 for key in money:
