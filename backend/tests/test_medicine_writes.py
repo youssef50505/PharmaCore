@@ -93,10 +93,10 @@ class MedicineWrites(unittest.TestCase):
             self.assertEqual(r.status_code, 200, r.text)
             self.assertNotIn("warning", r.json(), bc)
         # update crossing the line warns; coming back above clears it
-        r = self.c.put(f"/api/medicines/{mid}", headers=self.h, json={"selling_price": 9})
+        r = self.c.put(f"/api/medicines/{mid}", headers=self.h, json={"selling_price": 9, "allow_large_price_change": True})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["warning"], "selling_below_cost")
-        r = self.c.put(f"/api/medicines/{mid}", headers=self.h, json={"selling_price": 15})
+        r = self.c.put(f"/api/medicines/{mid}", headers=self.h, json={"selling_price": 15, "allow_large_price_change": True})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertNotIn("warning", r.json())
 
@@ -111,7 +111,7 @@ class MedicineWrites(unittest.TestCase):
         self.assertEqual(r.json()["barcode"], "9990001112223")
 
     def test_update_rounds_prices_to_piastres(self):
-        r = self.put(purchase_price=10.005, selling_price=12.345)
+        r = self.put(purchase_price=10.005, selling_price=12.345, allow_large_price_change=True)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["purchase_price"], 10.01)
         self.assertEqual(r.json()["selling_price"], 12.35)
@@ -178,7 +178,7 @@ class MedicineWrites(unittest.TestCase):
     def test_manual_selling_price_edit_shows_in_price_history(self):
         """A pharmacist who changes a selling price on the medicine form sees that change in the price history,
         not only imports (the list stayed empty and read 'No price changes recorded yet')."""
-        r = self.put(selling_price=41.5)
+        r = self.put(selling_price=41.5, allow_large_price_change=True)  # +69% on the seeded price: approved
         self.assertEqual(r.status_code, 200, r.text)
         r = self.put(selling_price=41.5)  # same value: nothing new to record
         self.assertEqual(r.status_code, 200, r.text)

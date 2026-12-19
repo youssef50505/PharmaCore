@@ -9,21 +9,11 @@
 | `pharmacore-web` | الـ Frontend | `frontend/` (فيه `vercel.json` بيحول `/api/*` لـ `https://pharmacore-api-self.vercel.app`) |
 | `pharmacore-api` | الـ Backend | `backend/` (`index.py` مدخل serverless، region `fra1`) |
 
-## ملاحظة مهمة: النشر محظور حاليا (Blocked deploys)
+## حالة النشر
 
-الـ commits اللي كاتبها "Instinct Agent" (`agent@instinct.com`) Vercel بيرفض ينشرها برسالة "Deployment was blocked"، لأن الكاتب ده مش عضو في فريق Vercel. عشان كده كل الـ commits على main باين عليها علامة X حمراء في GitHub، مع إن الـ CI نفسه (اختبارات backend وfrontend) أخضر.
+السبب اللي كان بيوقف النشر اتصلح: Vercel كان بيرفض ينشر commits كاتبها بريد مش تابع لفريق Vercel ("Deployment was blocked")، وكانت الـ commits بتتكتب باسم `agent@instinct.com`. من 2026-11-28 كل commit على الريبو بيتكتب باسم المالك `Youssef Hassan <yhsn50505@gmail.com>`، و`main-validation.yml` بيفشل أي push فيه كاتب تاني (شوف AGENTS.md، "Commit identity"). يعني شرط عضوية الفريق بقى متحقق من ناحية الكاتب.
 
-آخر نشر ناجح كان على commit من كاتب هو صاحب الريبو (PR رقم 14).
-
-### الحل (من حساب المالك في Vercel)
-
-أي واحد من دول:
-
-1. في إعدادات الفريق أو المشروع في Vercel (Git settings)، اسمح بالنشر من كاتب الـ commits ده أو ضيف حساب GitHub المرتبط بيه للفريق.
-2. أو اقفل شرط عضوية الفريق للنشر من إعدادات المشروع.
-3. بديل مؤقت: المالك يعمل الـ merge بنفسه من زرار Merge في GitHub؛ الدمجات باسمه بتتنشر عادي، بس الـ commits الداخلية بتفضل باسم الكاتب الأصلي.
-
-لحد ما ده يتظبط، النشر التلقائي لـ main **مش شغال** والموقع المنشور قديم عن الكود.
+اللي لسه محتاج تأكيد من حساب Vercel نفسه (مش من الريبو): إن المشروعين لسه مربوطين بالريبو، وإن آخر نشر على main نجح. لو ظهرت رسالة blocked تاني، الحل في إعدادات الفريق/المشروع: اسمح بالنشر لكاتب الـ commits، أو اقفل شرط عضوية الفريق للنشر.
 
 ## ملاحظة قاعدة البيانات على serverless
 

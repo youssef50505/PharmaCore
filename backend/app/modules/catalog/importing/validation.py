@@ -44,9 +44,13 @@ class Issue:
     field: str
     message: str
     level: str = "error"  # error rejects the row, warning is reported and the row goes on
+    value: str = ""  # the offending value, so a screen in either language can name it
 
     def as_dict(self) -> dict:
-        return {"code": self.code, "field": self.field, "message": self.message, "level": self.level}
+        d = {"code": self.code, "field": self.field, "message": self.message, "level": self.level}
+        if self.value:
+            d["value"] = self.value
+        return d
 
 
 @dataclass
@@ -74,31 +78,31 @@ class CleanRow:
         return d.get("name_en") or d.get("name_ar") or d.get("gtin") or d.get("barcode") or f"row {self.line}"
 
 
-def _err(row: CleanRow, code: str, fld: str, msg: str):
-    row.issues.append(Issue(code, fld, msg, "error"))
+def _err(row: CleanRow, code: str, fld: str, msg: str, value: str = ""):
+    row.issues.append(Issue(code, fld, msg, "error", value))
 
 
-def _warn(row: CleanRow, code: str, fld: str, msg: str):
-    row.issues.append(Issue(code, fld, msg, "warning"))
+def _warn(row: CleanRow, code: str, fld: str, msg: str, value: str = ""):
+    row.issues.append(Issue(code, fld, msg, "warning", value))
 
 
 def _money(row: CleanRow, raw, fld: str, allow_zero: bool) -> Optional[Decimal]:
     try:
         d = N.parse_decimal(raw)
     except ValueError:
-        _err(row, "bad_number", fld, f"{fld}: '{N.clean_text(raw)}' is not a number.")
+        _err(row, "bad_number", fld, f"{fld}: '{N.clean_text(raw)}' is not a number.", N.clean_text(raw))
         return None
     if d is None:
         return None
     if d < 0 or (d == 0 and not allow_zero):
-        _err(row, "bad_price", fld, f"{fld}: must be {'zero or more' if allow_zero else 'more than zero'}.")
+        _err(row, "bad_price", fld, f"{fld}: must be {'zero or more' if allow_zero else 'more than zero'}.", str(d))
         return None
     if d > MAX_MONEY:
-        _err(row, "price_too_large", fld, f"{fld}: {d} is above the allowed maximum.")
+        _err(row, "price_too_large", fld, f"{fld}: {d} is above the allowed maximum.", str(d))
         return None
     q = d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     if q != d:
-        _warn(row, "price_rounded", fld, f"{fld}: {d} rounded to {q}.")
+        _warn(row, "price_rounded", fld, f"{fld}: {d} rounded to {q}.", str(d))
     return q
 
 
@@ -279,9 +283,19 @@ def _validate_lot(row: CleanRow, v: dict) -> None:
         if expiry or batch:
             _warn(row, "stock_ignored", "quantity", "No quantity on this row: the expiry date and batch number are ignored and no stock is added.")
         return
+    # A quantity is stock under a lot, and the lot number is the one printed on the pack: a recall looks stock
+    # up by that number, so a row without one would put units on the shelf that a recall of the printed lot
+    # cannot find. The row is refused, the same way a row with no expiry date is (#1462).
+    missing = False
     if expiry is None:
         _err(row, "missing_expiry", "expiry_date",
              "quantity needs an expiry date (expiry_date). Stock cannot be added without it.")
+        missing = True
+    if not batch:
+        _err(row, "missing_batch", "batch_number",
+             "quantity needs a batch number (batch_number): the lot printed on the pack is what a recall looks up.")
+        missing = True
+    if missing:
         return
     if expiry <= clock.today():
         _warn(row, "expiry_in_past", "expiry_date", f"expiry_date {expiry} has already passed: the stock is stored as expired and cannot be sold.")

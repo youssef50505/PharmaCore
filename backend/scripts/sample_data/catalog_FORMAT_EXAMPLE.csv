@@ -1,4 +1,4 @@
-﻿Trade name,Arabic name,Scientific name,Dosage form,Concentration,Unit,Price,Barcode
-EXAMPLE Trade Name A,اسم تجاري مثال أ,EXAMPLE Scientific Name A,Tablet,500 mg,Box of 20 tablets,10.00,2000000000015
-EXAMPLE Trade Name B,اسم تجاري مثال ب,EXAMPLE Scientific Name B,Syrup,125 mg/5 ml,Bottle 100 ml,20.00,2000000000022
-EXAMPLE Trade Name C,,EXAMPLE Scientific Name C,Injection,1 g,Vial,30.00,
+﻿Trade name,Arabic name,Scientific name,Dosage form,Concentration,Unit,Price,Barcode,Quantity,Expiry date,Batch number
+EXAMPLE Trade Name A,اسم تجاري مثال أ,EXAMPLE Scientific Name A,Tablet,500 mg,Box of 20 tablets,10.00,2000000000015,12,2027-06-30,EX-A-001
+EXAMPLE Trade Name B,اسم تجاري مثال ب,EXAMPLE Scientific Name B,Syrup,125 mg/5 ml,Bottle 100 ml,20.00,2000000000022,6,2027-09-30,EX-B-001
+EXAMPLE Trade Name C,,EXAMPLE Scientific Name C,Injection,1 g,Vial,30.00,,4,2028-01-31,EX-C-001

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
@@ -97,8 +98,18 @@ class ClosedMonthLedgerWrites(unittest.TestCase):
             "item_id": item, "quantity_received": qty, "batch_number": batch, "expiry_date": cls.expiry}]})
 
     @classmethod
+    def journal(cls):
+        return json.dumps(cls.ok(cls.c.get(f"/api/ledger/journal?date_from={cls.first}&date_to={cls.last}", headers=cls.h)), sort_keys=True)
+
+    @classmethod
     def tb(cls):
         return json.dumps(cls.ok(cls.c.get(f"/api/ledger/trial-balance?date_from={cls.first}&date_to={cls.last}", headers=cls.h)), sort_keys=True)
+
+    def goods_entries(self, po_number, date_from, date_to):
+        """The goods entries this order booked in a range: (day, value debited to 1200)."""
+        j = self.ok(self.c.get(f"/api/ledger/journal?date_from={date_from}&date_to={date_to}", headers=self.h))
+        return [(e["date"], sum((Decimal(str(l["debit"])) for l in e["lines"] if l["account"] == "1200"), Decimal("0")))
+                for e in j["entries"] if e["source"] == "purchases" and po_number in e["memo"]]
 
     def refused(self, r, words):
         self.assertEqual(r.status_code, 409, r.text)
@@ -106,9 +117,52 @@ class ClosedMonthLedgerWrites(unittest.TestCase):
         self.assertIn(words, r.json()["detail"])
         self.assertEqual(self.tb(), self.before, "the closed month moved")
 
-    def test_the_rest_of_a_part_received_order_cannot_be_recorded_into_a_closed_first_receipt(self):
+    def test_a_receipt_dated_inside_a_closed_month_is_refused_and_writes_nothing(self):
+        """The first receipt on an order has no `received_date` yet, so the guard was handed `None` and skipped it: a
+        receipt dated inside a closed month was accepted, added one journal entry, and moved the closed month (#2145).
+        The guard now sees the day the receipt happens on."""
+        pid = self.ok(self.c.post("/api/purchases", headers=self.h, json={
+            "supplier_id": self.sup, "branch_id": 1,
+            "items": [{"medicine_id": self.med, "quantity_ordered": 5, "unit_cost": 10}]}))["id"]
+        item = next(p for p in self.c.get("/api/purchases", headers=self.h).json() if p["id"] == pid)["items"][0]["id"]
+        journal_before = self.journal()
+        with mock.patch("app.core.clock.now", return_value=datetime(int(self.month[:4]), int(self.month[5:7]), 25, 12, 0)):
+            r = self.receive(pid, item, 5, "CL-C")
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["code"], "period_closed")
+        self.assertIn("The owner can reopen it to record this receipt", r.json()["detail"])
+        self.assertEqual(self.journal(), journal_before, "a refused receipt wrote a journal entry into a closed month")
+        self.assertEqual(self.tb(), self.before, "the closed month moved")
+
+    def test_the_rest_of_a_part_received_order_can_be_recorded_in_an_open_month(self):
+        """The order's first receipt was in the closed month, but this receipt is booked today, in an open one. The
+        guard checks the day the movement is booked on, so a pharmacy can still receive its goods (#2145); what it must
+        not do is move the closed month."""
         r = self.receive(self.partial, self.partial_item, 5, "CL-A2")
-        self.refused(r, "The owner can reopen it to record this receipt")
+        self.assertEqual(r.status_code, 200, r.text)
+        # And the closed month's book stays exactly where it was: this receipt's goods entry is dated on the day the
+        # receipt happened, not on the order's first receipt day in the closed month (#2150).
+        self.assertEqual(self.tb(), self.before, "the goods entry for a December receipt was booked into the closed month")
+
+    def test_a_second_receipt_books_on_its_own_day_and_the_year_still_adds_up(self):
+        """#2150: 300.00 ordered and delivered in two parts books 200.00 on the first delivery's day and 100.00 on
+        the second's - the order's date is not the event's date, and no value is lost or counted twice."""
+        created = self.ok(self.c.post("/api/purchases", headers=self.h, json={
+            "supplier_id": self.sup, "branch_id": 1,
+            "items": [{"medicine_id": self.med, "quantity_ordered": 30, "unit_cost": 10}]}))
+        pid, number = created["id"], created["po_number"]
+        item = next(p for p in self.c.get("/api/purchases", headers=self.h).json() if p["id"] == pid)["items"][0]["id"]
+        today = clock.today()
+        next_month = (today.replace(day=1) + timedelta(days=32)).replace(day=1)
+        self.ok(self.receive(pid, item, 20, "CL-S1"))
+        later = next_month + timedelta(days=4)
+        with mock.patch("app.core.clock.now", return_value=datetime(later.year, later.month, later.day, 12, 0)):
+            self.ok(self.receive(pid, item, 10, "CL-S2"))
+        this_month = self.goods_entries(number, today.replace(day=1).isoformat(), today.isoformat())
+        next_one = self.goods_entries(number, next_month.isoformat(), (next_month + timedelta(days=27)).isoformat())
+        self.assertEqual(this_month, [(today.isoformat(), Decimal("200.00"))], this_month)
+        self.assertEqual(next_one, [(later.isoformat(), Decimal("100.00"))], next_one)
+        self.assertEqual(sum(v for _, v in this_month + next_one), Decimal("300.00"), "the year lost or doubled value")
 
     def test_an_order_received_in_a_closed_month_cannot_be_cancelled(self):
         r = self.c.post(f"/api/purchases/{self.full}/cancel", headers=self.h)
@@ -128,6 +182,21 @@ class ClosedMonthLedgerWrites(unittest.TestCase):
         r = self.c.post("/api/ledger/opening-balances/parties/correct", headers=self.h,
                         json={"kind": "supplier", "party_id": self.sup, "amount": 70, "reason": "typed wrong"})
         self.refused(r, "accounting month is closed")
+
+    def test_a_stock_adjustment_cannot_be_booked_into_a_closed_month(self):
+        """A shelf correction books its own ledger entry, so a closed month must refuse it before anything moves (#2145 G7)."""
+        db = SessionLocal()
+        try:
+            batch = db.query(MedicineBatch).filter(MedicineBatch.medicine_id == self.med,
+                                                   MedicineBatch.status == "active").first().id
+        finally:
+            db.close()
+        worked = datetime(int(self.month[:4]), int(self.month[5:7]), 20, 12, 0)
+        with mock.patch("app.core.clock.now", return_value=worked):
+            r = self.c.post("/api/inventory/adjust", headers=self.h, json={
+                "medicine_id": self.med, "batch_id": batch, "branch_id": 1, "movement_type": "damage",
+                "quantity": 2, "reason": "broken in transit"})
+        self.refused(r, "The owner can reopen it to record it")
 
     def test_writes_dated_today_leave_a_closed_month_alone(self):
         c, h = self.c, self.h

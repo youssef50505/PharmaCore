@@ -1,6 +1,7 @@
 """Request bodies for customers and drivers."""
 from typing import Optional
 
+from decimal import Decimal
 from pydantic import BaseModel, Field
 
 
@@ -12,7 +13,7 @@ class DriverIn(BaseModel):
 
 class CustomerPaymentIn(BaseModel):
     """A customer paying down their credit debt at the counter."""
-    amount: float = Field(gt=0, le=1_000_000, allow_inf_nan=False)
+    amount: Decimal = Field(gt=0, le=1_000_000, allow_inf_nan=False)
     method: str = "cash"  # cash | card | instapay | wallet
     branch_id: int
     note: str = Field(default="", max_length=255)
@@ -22,7 +23,7 @@ class CustomerPaymentIn(BaseModel):
 class CustomerWriteOffIn(BaseModel):
     """The owner giving up on part or all of a customer's debt. The reason is required: a written-off debt with no
     reason is a number nobody can defend a year later."""
-    amount: float = Field(gt=0, le=1_000_000, allow_inf_nan=False)
+    amount: Decimal = Field(gt=0, le=1_000_000, allow_inf_nan=False)
     reason: str = Field(min_length=3, max_length=255)
 
 

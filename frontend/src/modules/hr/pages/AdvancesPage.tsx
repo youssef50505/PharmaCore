@@ -131,7 +131,7 @@ export const AdvancesPage: React.FC = () => {
           <div className="font-bold text-sm">{ar ? 'المتبقي على كل موظف' : 'Outstanding per employee'}</div>
           <div className="text-xs text-slate-500">{ar ? 'الإجمالي' : 'Total'}: <b className="text-slate-900">{formatEGP(total, lang)}</b></div>
         </div>
-        {balances.length === 0 ? <div className="text-xs text-slate-500">{ar ? 'مفيش سلف جارية' : 'No active advances'}</div> : (
+        {balances.length === 0 ? <div className="text-xs text-slate-500">{ar ? 'لا توجد سلف جارية' : 'No active advances'}</div> : (
           <table className="w-full text-sm"><tbody>
             {balances.map((b) => (
               <tr key={b.user_id} className="border-t border-slate-100"><td className="py-2">{ar ? b.name_ar : b.name_en}</td><td className="text-slate-500 text-xs">{formatNum(b.advances, lang)} {ar ? 'سلفة' : 'advance(s)'}</td><td className="font-bold text-end">{formatEGP(b.outstanding, lang)}</td></tr>

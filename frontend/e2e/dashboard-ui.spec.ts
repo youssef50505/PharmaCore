@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 // TC-DASH-UI-01..05: dashboard click-through matrix (language x theme x viewport) as the owner.
 const VIEWPORTS = [

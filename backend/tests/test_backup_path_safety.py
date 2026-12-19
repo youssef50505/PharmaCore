@@ -11,6 +11,7 @@ from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_bakpath_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'bakpath.db').as_posix()}"
+TEST_BACKUP_DIR = TMP / "backups"  # conftest points BACKUP_DIR here for this module, not the shared session dir
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -98,6 +99,29 @@ class BackupPathSafetyTests(unittest.TestCase):
             self.skipTest("symlinks unsupported here")
         r = self.client.get("/api/security/backup/download/link_escape2.db", headers=self.admin)
         self.assertEqual(r.status_code, 404, r.text)
+
+    def test_list_backup_files_does_not_list_a_symlink(self):
+        from app.modules.platform import backups as backups_mod
+        outside = TMP / "outside_listed.db"
+        outside.write_bytes(b"SQLite format 3\x00" + b"\x00" * 2048)
+        link = Path(_dbm.BACKUP_DIR) / "pharmacore_backup_20261215_120000_000000.db"
+        Path(_dbm.BACKUP_DIR).mkdir(parents=True, exist_ok=True)
+        self.addCleanup(lambda: link.is_symlink() and link.unlink())
+        try:
+            link.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unsupported here")
+        listed = [p.name for p in backups_mod.list_backup_files()]
+        self.assertNotIn(link.name, listed)
+
+    def test_list_backup_files_still_lists_a_real_backup(self):
+        from app.modules.platform import backups as backups_mod
+        real = Path(_dbm.BACKUP_DIR) / "pharmacore_backup_20261215_120000_000001.db"
+        Path(_dbm.BACKUP_DIR).mkdir(parents=True, exist_ok=True)
+        real.write_bytes(b"SQLite format 3\x00" + b"\x00" * 2048)
+        self.addCleanup(lambda: real.exists() and real.unlink())
+        listed = [p.name for p in backups_mod.list_backup_files()]
+        self.assertIn(real.name, listed)
 
     def test_valid_name_still_works(self):
         r = self.client.post("/api/security/backup", headers=self.admin)

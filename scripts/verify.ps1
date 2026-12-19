@@ -327,13 +327,13 @@ if ($SkipBackend) {
 }
 
 # ==============================================================================
-# Gate 3: Frontend (tsc, vitest, vite build, 455 KB bundle budget)
+# Gate 3: Frontend (tsc, vitest, vite build, 415 KB bundle budget)
 # ==============================================================================
 if ($SkipFrontend) {
     Skip-Gate -Name "3a. Frontend: tsc --noEmit" -Reason "-SkipFrontend specified"
     Skip-Gate -Name "3b. Frontend: vitest run" -Reason "-SkipFrontend specified"
     Skip-Gate -Name "3c. Frontend: vite build" -Reason "-SkipFrontend specified"
-    Skip-Gate -Name "3d. Frontend: bundle budget (<= 455 KB)" -Reason "-SkipFrontend specified"
+    Skip-Gate -Name "3d. Frontend: bundle budget (<= 415 KB)" -Reason "-SkipFrontend specified"
 } else {
     Run-Gate -Name "3a. Frontend: tsc --noEmit" -LogName "frontend-tsc.log" -Action {
         param($log)
@@ -353,7 +353,7 @@ if ($SkipFrontend) {
         return @{ ExitCode = $rc; Detail = "" }
     }
 
-    Run-Gate -Name "3d. Frontend: bundle budget (<= 455 KB)" -LogName "frontend-budget.log" -Action {
+    Run-Gate -Name "3d. Frontend: bundle budget (<= 415 KB)" -LogName "frontend-budget.log" -Action {
         param($log)
         $rc = Invoke-LoggedProcess `
             -FilePath "node" `

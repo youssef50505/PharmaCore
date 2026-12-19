@@ -13,6 +13,8 @@ from app.core.database import IS_SQLITE
 from app.models import Medicine, MedicineBatch, SequenceCounter, SystemSetting
 
 from app.shared.pdf import (  # noqa: F401  re-exported: existing imports keep using app.shared.services
+    seller_block,
+    seller_identity_rows,
     _resolve_font_dir,
     _register_fonts,
     shape_ar,
@@ -26,7 +28,13 @@ from app.shared.pdf import (  # noqa: F401  re-exported: existing imports keep u
     _return_receipt_rows,
     build_return_receipt_pdf,
     payment_label,
+    receipt_copy_line,
+    receipt_refund_line,
     build_sale_receipt_pdf,
+    receipt_identity_rows,
+    receipt_qr_drawing,
+    shop_tax_number,
+    shop_identity_extra,
     _FONT_DIR,
     _UNIT_WORDS,
 )
@@ -36,9 +44,13 @@ from app.shared.values import (  # noqa: F401  re-exported: every module imports
     TWOPLACES,
     D,
     allocate_money,
+    digits_ar,
+    money_ar,
     money_float,
+    money_for_column,
     money_round,
     payment_terms_days,
+    refund_tax_share_amount,
     sanitize_csv_cell,
 )
 
@@ -73,7 +85,13 @@ def next_sequence_number(db: Session, name: str, start_at: int = 1000) -> int:
 
 def get_settings_dict(db: Session) -> dict[str, str]:
     rows = db.query(SystemSetting).all()
-    return {r.key: r.value for r in rows}
+    settings = {r.key: r.value for r in rows}
+    # `batch_price` is no longer a policy the shop can choose (#2347). A database that still carries it is read as
+    # the medicine's own price here, at the one place every reader goes through, so no screen can offer the choice
+    # while the till keeps charging a lot price behind it.
+    if settings.get("pricing_policy") == "batch_price":
+        settings["pricing_policy"] = "default_price"
+    return settings
 
 
 MEDICINE_EDITABLE = ("name_en", "name_ar", "brand_name", "active_ingredient", "barcode", "category", "manufacturer", "dosage_form",
@@ -192,6 +210,7 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
         "brand_name": med.brand_name,
         "active_ingredient": med.active_ingredient,
         "barcode": med.barcode,
+        "barcode_kind": getattr(med, "barcode_kind", "printed"),
         "category": med.category,
         "manufacturer": med.manufacturer,
         "dosage_form": med.dosage_form,
@@ -199,6 +218,10 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
         "package_size": med.package_size,
         "purchase_price": med.purchase_price,
         "selling_price": med.selling_price,
+        # the till prices a cart line by line, so the treatment has to travel with the medicine: an exempt line
+        # carries none of the shop rate, and the till cannot know that from the price alone (#2163)
+        "tax_treatment": med.tax_treatment or "shop",
+        "tax_reason_code": med.tax_reason_code or "shop_default",
         # official public price from the price list; None until a list was loaded (the screen shows a dash)
         "official_price": med.official_price,
         "margin_percent": _margin_percent(med),
@@ -285,6 +308,20 @@ def tablets_per_box_expr():
     """tablets_per_box() in SQL: the pack size of a box, 1 when it is unknown, never 0."""
     return case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
         (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
+
+
+def inventory_cost_on_hand(db: Session) -> Decimal:
+    """What the stock still on the shelves cost: every box at its purchase price, plus the loose tablets of an
+    opened box pro rata. The books only let go of 1200 when goods are sold, returned or written off, so every unit
+    still on hand is still in 1200 - this is the number account 1200 has to equal. The sum comes back as a float from
+    the database, so it is rounded to the piastre: three boxes at 0.10 is 0.30 in the books, not 0.30000000000000004."""
+    loose_boxes = MedicineBatch.loose_units * 1.0 / tablets_per_box_expr()
+    total = (db.query(func.coalesce(func.sum((MedicineBatch.quantity + loose_boxes) * MedicineBatch.purchase_price), 0))
+             .select_from(MedicineBatch)
+             .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+             .filter(or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0))
+             .scalar())
+    return D(str(total or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def sellable_tablets(db: Session, branch_id: Optional[int] = None, today=None):

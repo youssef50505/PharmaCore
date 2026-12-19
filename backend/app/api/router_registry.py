@@ -17,6 +17,7 @@ from app.modules.catalog.api import catalog_import_api
 from app.modules.contacts.api import contacts_import_api
 from app.modules.catalog.api import clinical_api
 from app.modules.catalog.api import controlled_api
+from app.modules.catalog.api import vat_treatment_api
 from app.modules.inventory.api import transit_api
 from app.modules.eptts.api import eptts_api
 from app.modules.finance.api import einvoice_api
@@ -76,6 +77,7 @@ ROUTERS = [
     (catalog_import_api.router, True, True),
     (contacts_import_api.router, True, True),
     (controlled_api.router, True, True),
+    (vat_treatment_api.router, True, True),
     (transit_api.router, True, True),
     (shortages.router, True, True),
     (einvoice_api.router, True, True),

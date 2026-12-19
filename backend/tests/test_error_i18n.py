@@ -44,7 +44,7 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    "notifications.py", "attendance.py", "reports.py",
                    # the rules of those routers moved into services; the English details moved with them
                    "branch_service.py", "finance_service.py", "shift_lifecycle.py", "cash_out.py", "shift_read_model.py", "attendance_service.py", "reports_service.py",
-                   "advance_service.py", "rota_service.py", "session_hours_router.py", "audit_service.py", "leave_service.py", "clinical_service.py", "report_extras_service.py", "owner_kpi_service.py", "einvoice_service.py",
+                   "advance_service.py", "rota_service.py", "session_hours_router.py", "audit_service.py", "leave_service.py", "clinical_service.py", "clinical_alternatives.py", "report_extras_service.py", "owner_kpi_service.py", "owner_periods.py", "einvoice_service.py",
                    # customers and patients: list, debt account, insurance policies, drivers
                    "customers_service.py", "account_service.py", "customers_api.py",
                    # stock transfers that travel: ship / receive / cancel
@@ -52,7 +52,7 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    # lot recalls: open / close quarantine
                    "recall_service.py",
                    # controlled-drug register and dispensing
-                   "controlled_service.py",
+                   "controlled_service.py", "controlled_register.py",
                    # suppliers and purchase orders
                    "purchases_service.py", "suppliers_service.py", "supplier_prices_service.py", "purchases_api.py",
                    "settings_service.py",
@@ -143,7 +143,12 @@ class ErrorI18nTests(unittest.TestCase):
         self.assertEqual(translate_detail("Permission denied. This belongs to another branch."), "مش مسموح. ده تابع لفرع تاني.")
         out = translate_detail("This transfer is 'completed', not in transit.")
         self.assertTrue(_has_arabic(out), out)
-        self.assertIn("completed", out)
+        # #1791: the status is one of our own words, so it is named in Arabic too - leaving "completed" in an Arabic
+        # sentence was the last English word on the transfers screen
+        self.assertIn("مكتمل", out)
+        self.assertNotIn("completed", out)
+        # a status we have no word for still shows as the code rather than vanishing
+        self.assertIn("weird_status", translate_detail("This transfer is 'weird_status', not in transit."))
         out = translate_detail("Insufficient non-expired stock (requested 10, available 4). Expired batches are blocked.")
         self.assertTrue(_has_arabic(out), out)
         self.assertIn("10", out)
@@ -219,3 +224,92 @@ class ErrorI18nTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TransferAndRecallRefusalsTests(unittest.TestCase):
+    """#1791: the transfers screen answered in English on an Arabic screen, in the refusal a pharmacist reads most."""
+
+    def test_insufficient_stock_on_a_transfer_is_arabic_with_its_numbers(self):
+        out = translate_detail(
+            "Insufficient non-expired stock (requested 9999 tablets, available 1610). Expired batches are blocked.")
+        self.assertIn("9999", out)
+        self.assertIn("1610", out)
+        self.assertTrue(_has_arabic(out), out)
+        self.assertNotIn("Insufficient", out)
+
+    def test_the_same_refusal_without_the_unit_still_translates(self):
+        out = translate_detail(
+            "Insufficient non-expired stock (requested 9999, available 1610). Expired batches are blocked.")
+        self.assertTrue(_has_arabic(out), out)
+
+    def test_every_refusal_the_recall_screen_can_show_is_arabic(self):
+        for en in ("Medicine not found.", "Batch number cannot be empty.", "This lot already has an open recall.",
+                   "Recall not found.", "This recall is already closed.", "No medicine found matching this barcode."):
+            out = translate_detail(en)
+            self.assertTrue(_has_arabic(out), f"{en} -> {out}")
+
+
+class ValidationAndStatusDefaultsTests(unittest.TestCase):
+    """#2326: the 422 was built in Arabic without reading the request, and the framework's own sentences (a path
+    that does not exist, a method that is not allowed) were never in the catalog at all. Both are the same bug in
+    two places: a path that skipped the translation the rest of the envelope goes through."""
+
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.create_all(engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def test_422_is_english_when_nothing_asked_for_arabic(self):
+        body = self.c.post("/api/auth/login", json={"username": "admin"}).json()
+        self.assertNotIn("بيانات", body["detail"])
+        self.assertEqual(body["errors"][0]["message"], "This field is required")
+
+    def test_422_is_arabic_when_arabic_was_asked_for(self):
+        r = self.c.post("/api/auth/login", json={"username": "admin"}, headers=AR)
+        body = r.json()
+        self.assertIn("بيانات غير صالحة", body["detail"])
+        self.assertEqual(body["errors"][0]["message"], "هذا الحقل مطلوب")
+
+    def test_a_path_that_does_not_exist_is_arabic_on_an_arabic_screen(self):
+        r = self.c.get("/api/definitely-not-a-route", headers=AR)
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(r.json()["detail"], "الصفحة أو الطلب ده مش موجود.")
+
+    def test_a_path_that_does_not_exist_stays_english_otherwise(self):
+        r = self.c.get("/api/definitely-not-a-route")
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(r.json()["detail"], "Not Found")
+
+    def test_a_method_that_is_not_allowed_is_arabic_on_an_arabic_screen(self):
+        r = self.c.request("DELETE", "/api/health", headers=AR)
+        self.assertEqual(r.status_code, 405)
+        self.assertEqual(r.json()["detail"], "الطلب ده مش مسموح بالطريقة دي.")
+
+    def test_every_status_default_the_framework_can_raise_answers_in_arabic(self):
+        """The question is not whether a particular English sentence has a line next to it - that list is the
+        library's, and it moves with the Python version (413 is "Request Entity Too Large" on one and "Content Too
+        Large" on the next). The question is whether the pharmacist sees Arabic. Keyed by status, it always will."""
+        from http import HTTPStatus
+
+        from app.core.i18n import translate_status_default
+
+        for code in (400, 401, 403, 404, 405, 406, 409, 410, 412, 413, 415, 422, 423, 428, 429, 500, 501, 502,
+                     503, 504):
+            english = HTTPStatus(code).phrase
+            out = translate_status_default(code, english)
+            self.assertTrue(_has_arabic(out), f"{code} {english} -> {out}")
+
+    def test_a_sentence_a_router_wrote_is_not_treated_as_a_status_default(self):
+        from app.core.i18n import translate_status_default
+
+        self.assertEqual(translate_status_default(409, "Only the owner can do this."),
+                         "Only the owner can do this.")

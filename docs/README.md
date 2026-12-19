@@ -6,6 +6,7 @@ so they stay at the `docs/` root until those references are updated.
 - [How the factory works](FACTORY.md): issue to release, lanes, checks, releases (plain words)
 
 ## architecture/
+- **Start here:** [Architecture in one page](architecture/README.md): the layers, what belongs in each, and where every kind of code lives
 - [System architecture diagram](../ARCHITECTURE.md) & [Overview](architecture/overview.md): modular monolith, frontend layout, layering rules, add-a-module checklists
 - [Backend architecture map](../backend/app/ARCHITECTURE_MAP.md), [Frontend architecture map](../frontend/src/ARCHITECTURE_MAP.md), & [Desktop architecture map](../desktop/src/ARCHITECTURE_MAP.md)
 - [Original architecture notes](architecture/architecture.md), [API overview](architecture/api-overview.md)

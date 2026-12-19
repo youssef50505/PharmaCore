@@ -66,12 +66,12 @@ describe('TransfersPage', () => {
 
   it('shows an empty state', async () => {
     setup([]);
-    expect(await screen.findByText('Nothing in transit.')).toBeInTheDocument();
+    expect(await screen.findByText('No transfers in transit')).toBeInTheDocument();
   });
 
   it('refuses to ship without a medicine and ships a valid one', async () => {
     const calls = setup([]);
-    await screen.findByText('Nothing in transit.');
+    await screen.findByText('No transfers in transit');
     fireEvent.submit(screen.getByRole('button', { name: 'Ship stock' }).closest('form')!);
     await waitFor(() => expect(calls.some((c) => c.url.includes('/transfers/ship'))).toBe(false));
     await screen.findByRole('option', { name: 'Panadol' });
@@ -85,7 +85,7 @@ describe('TransfersPage', () => {
 
   it('accepts Arabic-Indic digits in the quantity field', async () => {
     const calls = setup([]);
-    await screen.findByText('Nothing in transit.');
+    await screen.findByText('No transfers in transit');
     await screen.findByRole('option', { name: 'Panadol' });
     await userEvent.selectOptions(screen.getByLabelText('Medicine'), '3');
     fireEvent.change(screen.getByLabelText('Quantity (boxes)'), { target: { value: '٤' } });
@@ -97,7 +97,7 @@ describe('TransfersPage', () => {
 
   it('rejects a decimal or negative quantity with a validation message', async () => {
     const calls = setup([]);
-    await screen.findByText('Nothing in transit.');
+    await screen.findByText('No transfers in transit');
     await screen.findByRole('option', { name: 'Panadol' });
     await userEvent.selectOptions(screen.getByLabelText('Medicine'), '3');
     fireEvent.change(screen.getByLabelText('Quantity (boxes)'), { target: { value: '2.5' } });

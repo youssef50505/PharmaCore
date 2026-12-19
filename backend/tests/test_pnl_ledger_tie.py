@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
-from app.models import AccountingPeriodClose, Branch, Sale, Shift, ShiftHandover, User  # noqa: E402
+from app.models import AccountingPeriodClose, Branch, Expense, Sale, Shift, ShiftHandover, User  # noqa: E402
 from app.modules.analytics.report_extras_service import profit_loss  # noqa: E402
 from app.modules.finance import ledger  # noqa: E402
 from app.modules.finance.period_close import list_closes  # noqa: E402
@@ -107,6 +107,43 @@ class PnlLedgerTieTests(unittest.TestCase):
         finally:
             with SessionLocal() as db:
                 db.query(Shift).filter(Shift.id == self.shift_id).update({"difference": -3.0})
+                db.commit()
+
+    def test_an_expense_row_nets_the_same_way_in_the_pnl_and_in_the_ledger(self):
+        """A month with an Expense row: 40.00 of rent out of the drawer. 100 - 25 - 3 - 40 = 32.00 both ways.
+
+        The tie above was proven on a drawer variance, which is not an Expense row. Rent is: the P&L reads the
+        Expense table and the ledger books each row to its category account against the money it left, so the two
+        have to reach the same net (#1463)."""
+        try:
+            with SessionLocal() as db:
+                db.add(Expense(branch_id=self.branch_id, category="rent", description="PNL rent",
+                               amount=40.0, payment_method="cash", expense_date=self.day, recorded_by=self.user_id))
+                db.commit()
+            tb, pl = self._tie()
+            self.assertEqual(pl["total_expenses"], 43.0, "the 3.00 drawer shortage and the 40.00 of rent")
+            self.assertEqual(tb["net_income"], 32.00)
+            self.assertEqual(pl["info"]["net_profit_before_estimated_payroll"], tb["net_income"],
+                             "the P&L and the ledger must net an Expense row the same way")
+        finally:
+            with SessionLocal() as db:
+                db.query(Expense).filter(Expense.description == "PNL rent").delete()
+                db.commit()
+
+    def test_an_expense_paid_from_the_bank_nets_the_same_way_too(self):
+        """The money account is not the point of the tie, but it is where a second mistake would hide: 1010, not 1000."""
+        try:
+            with SessionLocal() as db:
+                db.add(Expense(branch_id=self.branch_id, category="utilities", description="PNL utilities",
+                               amount=15.5, payment_method="bank", expense_date=self.day, recorded_by=self.user_id))
+                db.commit()
+            tb, pl = self._tie()
+            self.assertEqual(pl["total_expenses"], 18.5)  # 3.00 shortage + 15.50 utilities
+            self.assertEqual(tb["net_income"], 56.5)      # 100 - 25 - 3 - 15.50
+            self.assertEqual(pl["info"]["net_profit_before_estimated_payroll"], tb["net_income"])
+        finally:
+            with SessionLocal() as db:
+                db.query(Expense).filter(Expense.description == "PNL utilities").delete()
                 db.commit()
 
     # --- a month already closed with the old figures: flagged, never rewritten -----------------------------

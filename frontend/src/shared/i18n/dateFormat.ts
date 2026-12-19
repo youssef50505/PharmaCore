@@ -26,6 +26,16 @@ export function formatDate(v: string | number | Date | null | undefined, lang: L
   return withTime ? `${day} ${formatTime(d, lang)}` : day;
 }
 
+/** A date with its month spelled out ("7 ديسمبر 2026" / "7 Dec 2026"), for paper the customer keeps.
+    A slash-separated number run is read from the right in Arabic: the printed slip showed the same sale as
+    ٢٠٧/١٢/٢٠٢٦ on the Arabic copy and 07/12/2026 on the English one, and the owner read the Arabic one back as
+    year-month-day. A month name cannot be read the other way, and both languages then print day, month, year. */
+export function formatDateLong(v: string | number | Date | null | undefined, lang: Lang = 'en'): string {
+  const d = toDate(v);
+  if (!d) return '-';
+  return d.toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 /** Clock times stored as bare "HH:MM" strings (rota slots). Same locales as formatTime; unparseable input passes through. */
 export function formatHM(v: string, lang: Lang = 'en'): string {
   const m = /^(\d{1,2}):(\d{2})/.exec(v || '');

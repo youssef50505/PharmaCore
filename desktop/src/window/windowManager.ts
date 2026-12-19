@@ -242,6 +242,7 @@ export class WindowManager {
     return win ? win.webContents.getURL() : '';
   }
 
+
   async loadApp(loopbackPort: number): Promise<void> {
     const win = this.createWindow();
     this.showingSplash = false;

@@ -103,6 +103,9 @@ class ExpirationsApiContractTests(unittest.TestCase):
         row_keys = {
             "id", "medicine_id", "medicine_name_en", "medicine_name_ar", "barcode",
             "branch_name_en", "branch_name_ar", "supplier_name", "batch_number",
+            # the supplier's id, not only its name: a lot with none cannot go back to a supplier, and the page leaves
+            # the return button off on that (#1787)
+            "supplier_id",
             "expiry_date", "days_left", "quantity", "unit", "loose_units", "loose_unit",
             "units_per_box", "cost_value", "status",
         }
@@ -237,7 +240,7 @@ class ExpirationsApiContractTests(unittest.TestCase):
         r = self.c.post(f"/api/expirations/{bid}/action?action=dispose&reason=expired", headers=self.h["admin"])
         self.assertEqual(r.status_code, 200)
         body = r.json()
-        self.assertEqual(set(body), {"status", "cleared_quantity"})
+        self.assertEqual(set(body), {"status", "cleared_quantity", "cleared_boxes", "cleared_loose_tablets", "cleared_tablets"})
         self.assertEqual(body["status"], "disposed")
         self.assertGreater(body["cleared_quantity"], 0)
         db = SessionLocal()
@@ -280,6 +283,12 @@ class ExpirationsApiContractTests(unittest.TestCase):
         bid, cost, tpb = self._loose_batch(qty=2, loose=7)
         r = self.c.post(f"/api/expirations/{bid}/action?action=dispose&reason=expired", headers=self.h["admin"])
         self.assertEqual(r.status_code, 200, r.text)
+        # the answer names its units: the boxes it cleared, the loose tablets, and the tablets the ledger moved
+        # (#1631 - before this it answered 2 while the ledger moved 2*tpb+7 and nothing said which was which)
+        body = r.json()
+        self.assertEqual(body["cleared_boxes"], 2)
+        self.assertEqual(body["cleared_loose_tablets"], 7)
+        self.assertEqual(body["cleared_tablets"], 2 * tpb + 7)
         db = SessionLocal()
         try:
             b = db.query(MedicineBatch).get(bid)
@@ -290,7 +299,7 @@ class ExpirationsApiContractTests(unittest.TestCase):
             self.assertEqual(mvs[0].quantity_change, -2 * tpb, "two boxes leave as the tablets they hold")
             self.assertEqual(mvs[0].unit_cost, cost)
             self.assertEqual(mvs[1].quantity_change, -7)
-            self.assertAlmostEqual(mvs[1].unit_cost_per_tablet, round(cost / tpb, 4), places=4,
+            self.assertAlmostEqual(float(mvs[1].unit_cost_per_tablet), float(cost) / tpb, places=4,
                                    msg="the tablet row carries the box price over the pack, not the box price")
             self.assertIn("loose", mvs[1].reason)
         finally:
