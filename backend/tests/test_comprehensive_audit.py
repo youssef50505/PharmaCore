@@ -781,7 +781,8 @@ class ComprehensivePharmacyAuditTests(unittest.TestCase):
         )
 
     def test_18_admin_accept_and_reject_selling_price_update_preserves_old_batch_price(self):
-        """Verify admin accepting new default selling price leaves old batch historical price untouched, and batch_price policy works."""
+        """Verify admin accepting a new default selling price leaves the old lot's historical price untouched, and
+        that the retired batch-price policy cannot be chosen any more (#2347): the till charges the shelf price."""
         st, b = SERVER.req(
             "/api/medicines",
             "POST",
@@ -841,20 +842,24 @@ class ComprehensivePharmacyAuditTests(unittest.TestCase):
         self.assertEqual(b_new["purchase_price"], 55.0)
         self.assertEqual(b_new["selling_price"], 68.0)
 
-        # Switch pricing_policy to batch_price and sell 12 units (10 @ 60 + 2 @ 68 = 736 EGP, COGS = 10*50 + 2*55 = 610 EGP)
-        SERVER.req("/api/settings", "PUT", {"settings": {"pricing_policy": "batch_price"}}, token=self.admin_tok)
+        # The batch-price policy is retired (#2347): the settings API refuses the value instead of storing a choice
+        # three of its four readers ignored. The till therefore charges the shelf price - 12 @ 68 = 816.00 - while
+        # the lots keep their own historical prices (60 and 68) and COGS still comes off those lots: 10 @ 50 +
+        # 2 @ 55 = 610.00.
+        st_put, b_put = SERVER.req("/api/settings", "PUT", {"settings": {"pricing_policy": "batch_price"}},
+                                   token=self.admin_tok)
+        self.assertEqual(st_put, 422, b_put)
         st_s, sb = SERVER.req(
             "/api/sales",
             "POST",
-            {"branch_id": 1, "items": [{"medicine_id": med_id, "quantity": 12}], "payment_method": "cash", "amount_paid": 736.0},
+            {"branch_id": 1, "items": [{"medicine_id": med_id, "quantity": 12}], "payment_method": "cash", "amount_paid": 816.0},
             token=self.admin_tok,
         )
-        SERVER.req("/api/settings", "PUT", {"settings": {"pricing_policy": "default_price"}}, token=self.admin_tok)
         self.assertEqual(st_s, 200, sb)
         sale = json.loads(sb)
-        self.assertEqual(sale["total_amount"], 736.0)
+        self.assertEqual(sale["total_amount"], 816.0, "the till charges the shelf price, not the lot's own")
         self.assertEqual(sale["total_cost"], 610.0)
-        self.assertEqual(sale["profit"], 126.0)
+        self.assertEqual(sale["profit"], 206.0)
 
     def test_19_po_cancel_blocked_after_stock_sold_and_decimal_precision(self):
         """PO cannot be cancelled after any stock from its batch is sold; Decimal arithmetic has zero float drift."""

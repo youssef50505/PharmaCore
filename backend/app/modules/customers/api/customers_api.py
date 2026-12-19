@@ -98,8 +98,14 @@ def customer_purchases(
 
 
 @router.post("/api/customers/{customer_id}/payments")
-def customer_pay_debt(customer_id: int, payload: CustomerPaymentIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return account_service.record_payment(db, customer_id, payload, current_user)
+def customer_pay_debt(
+    customer_id: int,
+    payload: CustomerPaymentIn,
+    idempotency_key_header: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return account_service.record_payment(db, customer_id, payload, current_user, idempotency_key_header)
 
 
 @router.get("/api/customers/{customer_id}/payments")
@@ -116,6 +122,20 @@ def customer_write_off(customer_id: int, payload: CustomerWriteOffIn, db: Sessio
 @router.get("/api/customers/{customer_id}/write-offs")
 def customer_write_offs(customer_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return account_service.list_write_offs(db, customer_id, current_user)
+
+
+@router.get("/api/customers/aging")
+def customers_aging(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Receivables by age, in the same shape and buckets as the supplier payables aging: `customers`,
+    `total_outstanding`, and per row `debt_balance` (stored) with `net_balance` derived beside it. A customer who owes with
+    no open invoice behind the balance appears with that balance in the current bucket rather than disappearing."""
+    return account_service.customer_aging(db, current_user)
+
+
+@router.get("/api/customers/{customer_id}/open-invoices")
+def customer_open_invoices(customer_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """What is still open on each invoice, and how many days late it is - the number a payment is applied to."""
+    return account_service.open_invoices(db, customer_id, current_user)
 
 
 @router.get("/api/customers/{customer_id}/statement")

@@ -5,13 +5,13 @@ Moved out of pos/api/daily_closing.py unchanged (a pure move): the router file k
 All money is Decimal; floats appear only in the JSON output."""
 
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 
 from fastapi.responses import Response
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from decimal import Decimal
 from app.models import AuditLog, Branch, ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleReturn, Shift, ShiftCorrection, StatutorySettlement, SupplierPayment, User
 from app.core.errors import ApiError
 from app.core.permissions import can_see_expected_cash, has_role, is_owner

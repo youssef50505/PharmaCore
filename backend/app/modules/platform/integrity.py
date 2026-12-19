@@ -111,10 +111,33 @@ def run_checks(db: Session) -> list[dict]:
     ]
     return [{"key": k, "severity": sev, "label_en": en, "label_ar": ar, "count": len(ids), "sample_ids": ids[:SAMPLE]} for k, sev, en, ar, ids in checks]
 
+def stock_reconciliation(db: Session) -> dict:
+    """The stock line against the stock records: two figures with one meaning, and the difference (#2078).
+
+    Every check in `run_checks` names rows that look wrong. This one compares two totals, so it states figures rather
+    than ids: the balance `1200` carries on today's sheet, what the stock records say the shelf is worth, and the gap
+    between them. `shelf_cost_value` counts the batch rows at cost, so a gap means one of the two is
+    wrong, and an owner reading a balance sheet needs both numbers to see which way it went. Nothing here changes a
+    row."""
+    from app.modules.finance import ledger as fin
+    from app.shared.services import D, money_float, money_round
+
+    day = clock.today()
+    sheet = fin.balance_sheet(db, day)
+    ledger_value = next((D(str(r["amount"])) for r in sheet.get("assets") or [] if r.get("code") == "1200"), D("0"))
+    shelf = fin.shelf_cost_value(db)
+    gap = money_round(shelf - ledger_value)
+    return {"as_of": day.isoformat(), "account": "1200", "ledger_value": money_float(ledger_value),
+            "shelf_value": money_float(shelf), "difference": money_float(gap),
+            "tolerance": money_float(fin.STOCK_GAP_TOLERANCE),
+            "agrees": abs(gap) <= fin.STOCK_GAP_TOLERANCE}
+
+
 def build_report(db: Session) -> dict:
     results = run_checks(db)
     problems = [r for r in results if r["count"]]
     return {
+        "reconciliation": {"inventory": stock_reconciliation(db)},
         "checked_at": clock.now().isoformat(timespec="seconds"),
         "read_only": True,
         "checks_run": len(results),

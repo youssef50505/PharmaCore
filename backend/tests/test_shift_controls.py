@@ -85,7 +85,10 @@ class ShiftControlTests(unittest.TestCase):
         for role in ("shift_manager", "pharmacist", "cashier"):
             self.assertEqual(self.call(role, "POST", f"/api/shifts/{sid}/reopen", {"reason": "need to fix"}).status_code, 403, role)
         self.assertEqual(self.call("admin", "POST", f"/api/shifts/{sid}/reopen", {"reason": "x"}).status_code, 422)
-        self.assertEqual(self.call("admin", "POST", f"/api/shifts/{sid}/reopen", {"reason": "Counted wrong, recount"}).status_code, 200)
+        # the person reopening stands at the drawer and says what is left in it: that count is the new baseline, so the
+        # same exact count closes it again below (#2028)
+        self.assertEqual(self.call("admin", "POST", f"/api/shifts/{sid}/reopen",
+                                   {"reason": "Counted wrong, recount", "counted_cash": 100}).status_code, 200)
         self.assertEqual(self.call("admin", "POST", f"/api/shifts/{sid}/reopen", {"reason": "Counted wrong again"}).status_code, 400)
         db = SessionLocal()
         try:

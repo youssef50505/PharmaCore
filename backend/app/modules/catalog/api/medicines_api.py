@@ -28,20 +28,31 @@ def list_medicines(
     low_stock_only: bool = Query(default=False),
     limit: int = Query(default=medicines_service.MEDICINES_DEFAULT_LIMIT, ge=1, le=medicines_service.MEDICINES_MAX_LIMIT),
     offset: int = Query(default=0, ge=0),
+    # "pos" drops the per-batch list the selling screen never reads; every other value keeps the full row.
+    view: str = Query(default="full"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(_READ_ROLES)),
 ):
     items, total = medicines_service.list_medicines(
         db, current_user, search, category, dosage_form, branch_id, include_inactive, low_stock_only, limit, offset,
+        view=view,
     )
     response.headers["X-Total-Count"] = str(total)
     return items
 
 
 @router.get("/api/medicines/{medicine_id}/image")
-def get_medicine_image(medicine_id: int, db: Session = Depends(get_db)):
+def get_medicine_image(medicine_id: int, db: Session = Depends(get_db),
+                       current_user: User = Depends(get_current_user)):
+    """A box photo. Signed in, like every other read of the catalogue: without the token an anonymous
+    walk of /api/medicines/1..N/image tells anyone on the network which medicines this shop stocks.
+    The screen fetches it with the bearer token and shows the bytes from an object URL (MedImage).
+
+    `private`: the answer is the same for everyone, but a shared proxy or a shared pharmacy PC must not
+    keep a copy keyed only by the URL. The URL carries ?v=<stamp>, so a replaced photo is a new URL and
+    the browser cache cannot serve the old picture."""
     content, mime = medicines_service.get_medicine_image(db, medicine_id)
-    return Response(content=content, media_type=mime, headers={"Cache-Control": "public, max-age=86400"})
+    return Response(content=content, media_type=mime, headers={"Cache-Control": "private, max-age=86400"})
 
 
 @router.put("/api/medicines/{medicine_id}/image")
@@ -61,6 +72,19 @@ def delete_medicine_image(
     current_user: User = Depends(require_roles(_MANAGE_ROLES)),
 ):
     return medicines_service.delete_medicine_image(db, current_user, medicine_id)
+
+
+@router.get("/api/medicines/barcode-review")
+def barcode_review(db: Session = Depends(get_db), current_user: User = Depends(require_page_roles("medicines", _READ_ROLES))):
+    """Barcodes that fail the GS1 check digit: a review list for the owner, never an automatic rewrite (#1737)."""
+    return medicines_service.barcodes_failing_check_digit(db)
+
+
+@router.post("/api/medicines/{medicine_id}/barcode-review")
+def resolve_barcode_review(medicine_id: int, body: dict, db: Session = Depends(get_db),
+                           current_user: User = Depends(require_page_roles("medicines", _MANAGE_ROLES))):
+    """Keep a flagged barcode or replace it with a generated in-store one - never a silent rewrite (#1737)."""
+    return medicines_service.resolve_barcode_review(db, current_user, medicine_id, str(body.get("action", "")))
 
 
 @router.get("/api/medicines/barcode/{barcode}")

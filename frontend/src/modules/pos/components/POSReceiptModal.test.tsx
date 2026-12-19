@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
-import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
+import { POSReceiptModal, resetReceiptDrawerGuard } from '@/modules/pos/components/POSReceiptModal';
 import { DesktopBridge } from '@/shared/lib/desktop';
 import { SaleRecord } from '@/shared/types';
 
@@ -106,6 +106,7 @@ function makeBridge(overrides: Partial<DesktopBridge> = {}): DesktopBridge {
 
 describe('POSReceiptModal desktop thermal print & cash drawer', () => {
   beforeEach(() => {
+    resetReceiptDrawerGuard();
     localStorage.clear();
     localStorage.setItem('pharmacore_lang', 'en');
     delete window.pharmacoreDesktop;
@@ -180,6 +181,43 @@ describe('POSReceiptModal desktop thermal print & cash drawer', () => {
     // Secondary Open Drawer button calls openCashDrawer
     await user.click(screen.getByRole('button', { name: /Open Drawer/i }));
     await waitFor(() => expect(bridge.openCashDrawer).toHaveBeenCalledWith('XP-80C'));
+  });
+
+  it('says the drawer did not open when the receipt printed and the kick failed', async () => {
+    const bridge = makeBridge({
+      printReceiptHtml: vi.fn(async () => ({ ok: true, drawer: { ok: false, error: 'OpenPrinter failed (1801)' } })),
+    });
+    window.pharmacoreDesktop = bridge;
+    const user = userEvent.setup();
+
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={SAMPLE_SALE} shop={{ pharmacy_name_en: 'PharmaCore' }} onClose={() => {}} />
+      </AppProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: /^Print$/i }));
+
+    // the paper is done, so no print dialog is opened - but a cash sale with a shut drawer is said out loud
+    expect(await screen.findByText(/الدرج ما اتفتحش|drawer did not open/i)).toBeInTheDocument();
+    expect(bridge.printSilent).not.toHaveBeenCalled();
+  });
+
+  it('words a failed manual drawer kick in Arabic instead of showing the spooler text', async () => {
+    const bridge = makeBridge({ openCashDrawer: vi.fn(async () => ({ ok: false, error: 'OpenPrinter failed (1801) for XP-80C' })) });
+    window.pharmacoreDesktop = bridge;
+    const user = userEvent.setup();
+
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={SAMPLE_SALE} shop={{ pharmacy_name_en: 'PharmaCore' }} onClose={() => {}} />
+      </AppProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: /Open Drawer/i }));
+
+    expect(await screen.findByText(/\u0627\u0644\u062f\u0631\u062c \u0645\u0627 \u0627\u062a\u0641\u062a\u062d\u0634|drawer did not open/i)).toBeInTheDocument();
+    expect(screen.queryByText(/OpenPrinter failed/)).not.toBeInTheDocument();
   });
 
   it('passes openDrawer=false for card sales even when autoOpenCashDrawer is enabled', async () => {
@@ -428,5 +466,24 @@ describe('a failed silent print on an Arabic till', () => {
       </AppProvider>
     );
     expect(screen.queryByTestId('receipt-discount-line')).toBeNull();
+  });
+  it('prints the tax number the sale carries, not the settings snapshot the till opened with (#2429)', async () => {
+    // The owner changes the tax number while a terminal is open. The snapshot the page took at load is older than the
+    // sale, and the paper is the ETA document: it prints what the server wrote with the sale.
+    render(
+      <AppProvider>
+        <POSReceiptModal
+          sale={{ ...SAMPLE_SALE, shop: { tax_number: '999-888-777', pharmacy_name_en: 'Pharmacy Now' } }}
+          shop={{ tax_number: '111-222-333', pharmacy_name_en: 'Pharmacy Then' }}
+          onClose={() => {}}
+          onPrint={() => {}}
+        />
+      </AppProvider>
+    );
+    const text = document.body.textContent || '';
+    expect(text).toContain('999-888-777');
+    expect(text).not.toContain('111-222-333');
+    expect(text).toContain('Pharmacy Now');
+    expect(text).not.toContain('Pharmacy Then');
   });
 });

@@ -8,7 +8,8 @@
         {
           "selling_price": "68.00",
           "strips_per_box": 10,
-          "tablets_per_strip": 10
+          "tablets_per_strip": 10,
+          "tax_treatment": "shop"
         }
       ],
       "cart": [
@@ -46,7 +47,8 @@
         {
           "selling_price": "68.00",
           "strips_per_box": 10,
-          "tablets_per_strip": 10
+          "tablets_per_strip": 10,
+          "tax_treatment": "shop"
         }
       ],
       "cart": [
@@ -84,7 +86,8 @@
         {
           "selling_price": "10.05",
           "strips_per_box": 1,
-          "tablets_per_strip": 1
+          "tablets_per_strip": 1,
+          "tax_treatment": "shop"
         }
       ],
       "cart": [
@@ -122,7 +125,8 @@
         {
           "selling_price": "10.00",
           "strips_per_box": 3,
-          "tablets_per_strip": 1
+          "tablets_per_strip": 1,
+          "tax_treatment": "shop"
         }
       ],
       "cart": [
@@ -160,7 +164,8 @@
         {
           "selling_price": "100.00",
           "strips_per_box": 10,
-          "tablets_per_strip": 10
+          "tablets_per_strip": 10,
+          "tax_treatment": "shop"
         }
       ],
       "cart": [
@@ -198,7 +203,8 @@
         {
           "selling_price": "10.00",
           "strips_per_box": 1,
-          "tablets_per_strip": 1
+          "tablets_per_strip": 1,
+          "tax_treatment": "shop"
         }
       ],
       "cart": [
@@ -236,12 +242,14 @@
         {
           "selling_price": "100.00",
           "strips_per_box": 10,
-          "tablets_per_strip": 10
+          "tablets_per_strip": 10,
+          "tax_treatment": "shop"
         },
         {
           "selling_price": "68.00",
           "strips_per_box": 10,
-          "tablets_per_strip": 10
+          "tablets_per_strip": 10,
+          "tax_treatment": "shop"
         }
       ],
       "cart": [
@@ -286,7 +294,8 @@
         {
           "selling_price": "68.00",
           "strips_per_box": 10,
-          "tablets_per_strip": 10
+          "tablets_per_strip": 10,
+          "tax_treatment": "shop"
         }
       ],
       "cart": [
@@ -324,7 +333,8 @@
         {
           "selling_price": "68.00",
           "strips_per_box": 10,
-          "tablets_per_strip": 10
+          "tablets_per_strip": 10,
+          "tax_treatment": "shop"
         }
       ],
       "cart": [
@@ -362,7 +372,8 @@
         {
           "selling_price": "68.00",
           "strips_per_box": 10,
-          "tablets_per_strip": 10
+          "tablets_per_strip": 10,
+          "tax_treatment": "shop"
         }
       ],
       "cart": [
@@ -402,7 +413,8 @@
         {
           "selling_price": "68.00",
           "strips_per_box": 10,
-          "tablets_per_strip": 10
+          "tablets_per_strip": 10,
+          "tax_treatment": "shop"
         }
       ],
       "cart": [
@@ -441,7 +453,8 @@
         {
           "selling_price": "68.00",
           "strips_per_box": 10,
-          "tablets_per_strip": 10
+          "tablets_per_strip": 10,
+          "tax_treatment": "shop"
         }
       ],
       "cart": [
@@ -480,27 +493,32 @@
         {
           "selling_price": "12.35",
           "strips_per_box": 10,
-          "tablets_per_strip": 10
+          "tablets_per_strip": 10,
+          "tax_treatment": "shop"
         },
         {
           "selling_price": "7.77",
           "strips_per_box": 5,
-          "tablets_per_strip": 10
+          "tablets_per_strip": 10,
+          "tax_treatment": "shop"
         },
         {
           "selling_price": "33.30",
           "strips_per_box": 2,
-          "tablets_per_strip": 15
+          "tablets_per_strip": 15,
+          "tax_treatment": "shop"
         },
         {
           "selling_price": "5.55",
           "strips_per_box": 1,
-          "tablets_per_strip": 1
+          "tablets_per_strip": 1,
+          "tax_treatment": "shop"
         },
         {
           "selling_price": "199.99",
           "strips_per_box": 10,
-          "tablets_per_strip": 10
+          "tablets_per_strip": 10,
+          "tax_treatment": "shop"
         }
       ],
       "cart": [
@@ -566,7 +584,8 @@
         {
           "selling_price": "0.05",
           "strips_per_box": 1,
-          "tablets_per_strip": 1
+          "tablets_per_strip": 1,
+          "tax_treatment": "shop"
         }
       ],
       "cart": [
@@ -598,13 +617,118 @@
       }
     },
     {
+      "name": "an exempt line beside a taxed one",
+      "why": "the rate lands on the shop line only: the till priced the whole basket and over-quoted the customer",
+      "medicines": [
+        {
+          "selling_price": "100.00",
+          "strips_per_box": 1,
+          "tablets_per_strip": 1,
+          "tax_treatment": "shop"
+        },
+        {
+          "selling_price": "100.00",
+          "strips_per_box": 1,
+          "tablets_per_strip": 1,
+          "tax_treatment": "exempt"
+        }
+      ],
+      "cart": [
+        {
+          "medicine": 0,
+          "boxes": 1,
+          "strips": 0,
+          "tabs": 0,
+          "discount": "0.00"
+        },
+        {
+          "medicine": 1,
+          "boxes": 1,
+          "strips": 0,
+          "tabs": 0,
+          "discount": "0.00"
+        }
+      ],
+      "inputs": {
+        "invoiceDiscount": "0.00",
+        "redeemPoints": 0,
+        "paymentMethod": "cash",
+        "cap": 100,
+        "taxRatePct": 14.0,
+        "walletFeePct": 1.0
+      },
+      "server": {
+        "subtotal": "200.00",
+        "gross_subtotal": "200.00",
+        "discount_amount": "0.00",
+        "tax_amount": "14.00",
+        "total_amount": "214.00",
+        "wallet_fee": "0.00",
+        "company_share": null,
+        "customer_due": "214.00"
+      }
+    },
+    {
+      "name": "an exempt line with an invoice discount",
+      "why": "the discount is spread over both lines before tax, so the shop line is taxed on its share only",
+      "medicines": [
+        {
+          "selling_price": "300.00",
+          "strips_per_box": 1,
+          "tablets_per_strip": 1,
+          "tax_treatment": "shop"
+        },
+        {
+          "selling_price": "100.00",
+          "strips_per_box": 1,
+          "tablets_per_strip": 1,
+          "tax_treatment": "exempt"
+        }
+      ],
+      "cart": [
+        {
+          "medicine": 0,
+          "boxes": 1,
+          "strips": 0,
+          "tabs": 0,
+          "discount": "0.00"
+        },
+        {
+          "medicine": 1,
+          "boxes": 1,
+          "strips": 0,
+          "tabs": 0,
+          "discount": "0.00"
+        }
+      ],
+      "inputs": {
+        "invoiceDiscount": "100.00",
+        "redeemPoints": 0,
+        "paymentMethod": "cash",
+        "cap": 100,
+        "taxRatePct": 14.0,
+        "walletFeePct": 1.0
+      },
+      "server": {
+        "subtotal": "400.00",
+        "gross_subtotal": "400.00",
+        "discount_amount": "100.00",
+        "tax_amount": "31.50",
+        "total_amount": "331.50",
+        "wallet_fee": "0.00",
+        "company_share": null,
+        "customer_due": "331.50"
+      }
+    },
+    {
       "name": "wallet fee at a shop rate of 2.5%",
       "why": "the fee follows the shop setting, not the till's default 1%",
       "medicines": [
         {
           "selling_price": "68.00",
           "strips_per_box": 10,
-          "tablets_per_strip": 10
+          "tablets_per_strip": 10,
+          "tax_treatment": "shop"
         }
       ],
       "cart": [

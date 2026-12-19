@@ -95,9 +95,11 @@ class QuickImportReadsTheOfficialPrice(unittest.TestCase):
         med_id, barcode = self.a_medicine("100.00", 100.00)
         r = self.upload(f"barcode,name_en,pharmacy_note\n{barcode},Test,hello\n")
         self.assertEqual(200, r.status_code, "an extra column must never fail the file")
-        warnings = r.json().get("warnings") or []
-        named = [w for w in warnings if "pharmacy_note" in str(w.get("message", ""))]
-        self.assertTrue(named, f"the file carried a column nothing reads and the answer said nothing: {warnings}")
+        # The answer names it under the same key the catalogue importer has always used for this fact (#2349 landed
+        # that half on main before this branch did, so the shape is main's, not this branch's warning list).
+        named = r.json().get("columns_ignored") or []
+        self.assertIn("pharmacy_note", named,
+                      f"the file carried a column nothing reads and the answer said nothing: {r.json()}")
 
 
 if __name__ == "__main__":

@@ -8,18 +8,44 @@ one month, same database, they printed 6368.50 of taxable turnover against 5388.
 defect, not either figure: both now read this function and there is no second place a base can be computed.
 """
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
+from decimal import Decimal
 from app.models import Sale, SaleItem, SaleReturn, SaleReturnItem
 from app.shared.refund_days import first_refund_subquery, not_settled_by_returns, refund_day
 from app.shared.services import D
 from app.shared.values import line_net_after_discount, refund_net_by_treatment, refund_tax
 
 TREATMENTS = ("shop", "exempt", "zero")
+
+
+class _LineRow:
+    """The fields of a sale line this book reads, as a stand-in for the ORM row: a month of lines then costs a tuple
+    each instead of a hydrated object. Attribute names match SaleItem's, so every rule below reads it unchanged."""
+    __slots__ = ("id", "line_total", "tax_treatment", "tax_amount", "tax_reason_code")
+
+    def __init__(self, id, line_total, tax_treatment, tax_amount, tax_reason_code):
+        self.id = id
+        self.line_total = line_total
+        self.tax_treatment = tax_treatment
+        self.tax_amount = tax_amount
+        self.tax_reason_code = tax_reason_code
+
+
+class _SaleRow:
+    """An invoice of the period: the fields the book reads off the sale itself, plus its lines."""
+    __slots__ = ("id", "created_at", "total_amount", "tax_amount", "status", "items")
+
+    def __init__(self, id, created_at, total_amount, tax_amount, status):
+        self.id = id
+        self.created_at = created_at
+        self.total_amount = total_amount
+        self.tax_amount = tax_amount
+        self.status = status
+        self.items = []
 
 
 def _day(value) -> str:
@@ -52,11 +78,23 @@ def vat_book(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int] =
     # differently (#2175, #2176).
     first_refund = first_refund_subquery(db)
     refund_at = refund_day(first_refund)
-    q = (db.query(Sale).options(joinedload(Sale.items))
+    # Columns, not ORM entities: the month's invoices and their lines were hydrated as ~14k Sale and ~46k SaleItem
+    # objects to read five fields off each, and that was 1.9 s of the 1.94 s this function costs on a month (measured
+    # on a one-year pharmacy, 170k sales). The arithmetic below is unchanged - it reads the same attribute names.
+    q = (db.query(Sale.id, Sale.created_at, Sale.total_amount, Sale.tax_amount, Sale.status)
          .filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi))
     if branch_id:
         q = q.filter(Sale.branch_id == branch_id)
-    sold = q.all()
+    sold = [_SaleRow(*row) for row in q.all()]
+    if sold:
+        lines_q = (db.query(SaleItem.sale_id, SaleItem.id, SaleItem.line_total, SaleItem.tax_treatment,
+                            SaleItem.tax_amount, SaleItem.tax_reason_code)
+                   .filter(SaleItem.sale_id.in_([s.id for s in sold])))
+        by_sale: dict = {}
+        for sid, iid, line_total, treatment, line_tax, reason in lines_q:
+            by_sale.setdefault(sid, []).append(_LineRow(iid, line_total, treatment, line_tax, reason))
+        for row in sold:
+            row.items = by_sale.get(row.id, [])
     # ...but only the refunded invoices that no return speaks for. A return made with the invoice writes a
     # `SaleReturn` row and flips the sale to `refunded`, and that row already takes the goods out of the bucket they
     # were sold under (the return side below). Skipping the sale as well takes the same line off twice: measured

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { HASH_PAGES, hashForPage, pageFromHash } from '@/shared/lib/routeHash';
+import { describe, expect, it, vi } from 'vitest';
+import { HASH_PAGES, clearPageHash, hashForPage, pageFromHash } from '@/shared/lib/routeHash';
 
 describe('pageFromHash', () => {
   it.each([
@@ -21,6 +21,37 @@ describe('hashForPage', () => {
   it('round-trips every addressable page', () => {
     for (const page of HASH_PAGES) {
       expect(pageFromHash(hashForPage(page))).toBe(page);
+    }
+  });
+});
+
+describe('clearPageHash', () => {
+  // Sign-out drops the page from the address bar so the next person on the shared till does not land
+  // on the last screen - the open POS cart included - just by reloading or pressing back.
+  it('drops the page but keeps the path and query the app was served from', () => {
+    window.history.replaceState(null, '', '/app?branch=2#/pos');
+    clearPageHash();
+    expect(window.location.hash).toBe('');
+    expect(window.location.pathname).toBe('/app');
+    expect(window.location.search).toBe('?branch=2');
+  });
+
+  it('leaves an address that carries no page alone', () => {
+    window.history.replaceState(null, '', '/app?branch=2');
+    clearPageHash();
+    expect(window.location.pathname).toBe('/app');
+    expect(window.location.search).toBe('?branch=2');
+    expect(window.location.hash).toBe('');
+  });
+
+  it('still clears the hash when the browser refuses the history write', () => {
+    window.history.replaceState(null, '', '/app#/pos');
+    const spy = vi.spyOn(window.history, 'replaceState').mockImplementation(() => { throw new Error('sandboxed webview'); });
+    try {
+      clearPageHash();
+      expect(window.location.hash).toBe('');
+    } finally {
+      spy.mockRestore();
     }
   });
 });

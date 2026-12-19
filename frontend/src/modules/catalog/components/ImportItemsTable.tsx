@@ -6,6 +6,7 @@ import {
   ACTION_LABEL,
   ACTION_ORDER,
   ACTION_TONE,
+  conflictText,
   FIELD_LABEL,
   ImportItem,
   ImportPriceChange,
@@ -119,7 +120,7 @@ export const ImportItemsTable: React.FC<{
                   )}
                 </td>
                 <td className="px-3 py-2 space-y-1">
-                  {it.reason && <div className="text-xs text-slate-700">{it.reason}</div>}
+                  {it.reason && <div className="text-xs text-slate-700">{conflictText(it, lang)}</div>}
                   {it.held_price && <div className="text-xs text-amber-800 font-semibold">{it.held_price}</div>}
                   {it.price && priceLine(it.price)}
                   {it.opening_stock && (
@@ -139,7 +140,9 @@ export const ImportItemsTable: React.FC<{
                   {it.issues.map((iss, k) => (
                     <div key={k} className={`text-[11px] ${iss.level === 'error' ? 'text-rose-700' : 'text-amber-700'}`}>
                       <span className="font-bold">{labelOf(ISSUE_LABEL, iss.code, lang)}</span>
-                      {iss.message && <span dir="auto" className="text-slate-500"> ({iss.message})</span>}
+                      {lang === 'ar' && iss.field && <span className="text-slate-500"> — {labelOf(FIELD_LABEL, iss.field, lang)}</span>}
+                      {iss.message && lang !== 'ar' && <span dir="auto" className="text-slate-500"> ({iss.message})</span>}
+                      {iss.value && <span dir="auto" className="text-slate-500">: {iss.value}</span>}
                     </div>
                   ))}
                 </td>
@@ -148,7 +151,7 @@ export const ImportItemsTable: React.FC<{
             {shown.length === 0 && (
               <tr>
                 <td colSpan={4} className="px-3 py-8 text-center text-xs text-slate-400">
-                  {filter === 'attention' ? pick('Nothing needs attention.', 'مفيش حاجة محتاجة انتباه.') : pick('No rows in this view.', 'مفيش صفوف هنا.')}
+                  {filter === 'attention' ? pick('Nothing needs attention.', 'لا يوجد شيء محتاج انتباه.') : pick('No rows in this view.', 'لا توجد صفوف هنا.')}
                 </td>
               </tr>
             )}

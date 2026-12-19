@@ -7,7 +7,7 @@
  * the raw text is kept on a second line for whoever supports the shop, never as the headline (#1719).
  */
 
-export type BackupAction = 'check' | 'restore';
+export type BackupAction = 'check' | 'restore' | 'create';
 
 type Copy = { ar: string; en: string };
 
@@ -28,6 +28,14 @@ const COPY: Record<string, (a: BackupAction) => Copy> = {
     en: a === 'restore'
       ? 'This backup file is damaged and cannot be restored. Try another copy or take a fresh backup.'
       : 'This backup file is damaged and will not open. Try another copy or take a fresh backup.',
+  }),
+  backup_client_too_old: () => ({
+    ar: 'النسخة دي مكتوبة بإصدار أحدث من أداة الاسترجاع اللي على السيرفر، فالسيرفر مش قادر يقراها. ده عيب في إعداد السيرفر مش في الملف: ثبّت عميل PostgreSQL بنفس الإصدار أو أحدث، وبعدين جرّب تاني.',
+    en: 'This backup was written by a newer PostgreSQL client than the restore tool on this server, so this server cannot read it. The file is fine; the server setup is not. Install a matching (or newer) PostgreSQL client here, then try again.',
+  }),
+  backup_unrestorable: () => ({
+    ar: 'السيرفر مش هيقدر يسترجع النسخة دي لو اتاخدت، فمرفوضة. النسخ القديمة زي ما هي، ولو عايز تاخدها برضه اختار "آخدها برضه" وهتتسجل باسمك في سجل النشاط.',
+    en: 'This server could not restore the snapshot it would write, so it was refused. Your existing backups are untouched; if you still want it, confirm "take it anyway" and the override is recorded under your name in the audit trail.',
   }),
   backup_engine_mismatch: () => ({
     ar: 'النسخة دي متاخدة من نوع قاعدة بيانات مختلف عن اللي السيرفر شغال عليه. استرجعها على سيرفر من نفس النوع.',
@@ -69,7 +77,8 @@ export function backupFailureText(err: unknown, lang: string, action: BackupActi
   // A restore that is refused before it starts leaves the live database alone; say it, because that is what the
   // person fears. `backup_failed` is the one code that can mean the copy was already being swapped in, so it never
   // carries that promise.
-  const refusedBeforeTouching = ['backup_not_found', 'backup_invalid', 'backup_engine_mismatch', 'pg_restore_missing'];
+  const refusedBeforeTouching = ['backup_not_found', 'backup_invalid', 'backup_engine_mismatch', 'pg_restore_missing',
+    'backup_client_too_old'];
   if (action === 'restore' && refusedBeforeTouching.includes(code)) sentence += ' ' + (ar ? UNTOUCHED.ar : UNTOUCHED.en);
 
   // The engine's own words: a second line, only when they add something the sentence does not already say.

@@ -340,3 +340,65 @@ describe('VatReturnPanel', () => {
     expect(screen.queryByTestId('vat-return-panel')).toBeNull();
   });
 });
+
+// A closed month carries what the close froze beside today's figure, and names every figure it cannot compare (#1889).
+const closedBlock = (over: Record<string, unknown> = {}) => ({
+  month: M,
+  closed_on: `${M}-30`,
+  figures: [
+    { key: 'output_vat', frozen: 2138.21, today: 2191.21, difference: 53, comparable: true, reason: null },
+    { key: 'input_vat', frozen: null, today: 96, difference: null, comparable: false, reason: 'not_frozen_at_close' },
+    { key: 'net_vat_payable', frozen: null, today: 2042.21, difference: null, comparable: false, reason: 'not_frozen_at_close' },
+  ],
+  ...over,
+});
+
+describe('VatReturnPanel closed-month comparison (#1889)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+  });
+
+  it('prints the frozen output VAT beside today\'s figure and the difference', async () => {
+    setup({ vatBody: vat({ closed: closedBlock() }), periods: [{ month: M, closed_at: `${M}-30T10:00:00` }] });
+    const row = await screen.findByTestId('vat-closed-output_vat');
+    expect(row.textContent).toContain(formatEGP(2138.21, 'ar'));
+    expect(row.textContent).toContain(formatEGP(2191.21, 'ar'));
+    expect(row.textContent).toContain(formatEGP(53, 'ar'));
+  });
+
+  it('says input VAT was not frozen at close, in Arabic, and prints no difference for it', async () => {
+    setup({ vatBody: vat({ closed: closedBlock() }), periods: [{ month: M, closed_at: `${M}-30T10:00:00` }] });
+    const row = await screen.findByTestId('vat-closed-input_vat');
+    expect(row.textContent).toContain('مش مجمّد وقت الإقفال، مينفعش نقارنه');
+    // no difference line at all: a 0.00 here would say "checked, nothing moved", which is not what happened
+    expect(row.textContent).not.toContain('الفرق');
+    expect(row.textContent).not.toContain(formatEGP(0, 'ar'));
+    // today's own figure is still readable, so the sheet says less rather than nothing
+    expect(row.textContent).toContain(formatEGP(96, 'ar'));
+  });
+
+  it('says the same in English', async () => {
+    localStorage.setItem('pharmacore_lang', 'en');
+    setup({ vatBody: vat({ closed: closedBlock() }), periods: [{ month: M, closed_at: `${M}-30T10:00:00` }] });
+    const row = await screen.findByTestId('vat-closed-input_vat');
+    expect(row.textContent).toContain('Not frozen at close, cannot be compared');
+    expect(row.textContent).not.toContain('difference');
+  });
+
+  it('does not compare a branch view to a shop-wide close', async () => {
+    setup({
+      vatBody: vat({ closed: closedBlock({ figures: [{ key: 'output_vat', frozen: 2138.21, today: 2138.21, difference: null, comparable: false, reason: 'branch_view' }] }) }),
+      periods: [{ month: M, closed_at: `${M}-30T10:00:00` }],
+    });
+    const row = await screen.findByTestId('vat-closed-output_vat');
+    expect(row.textContent).toContain('الإقفال على مستوى الصيدلية كلها، فمينفعش نقارن بيه أرقام فرع');
+  });
+
+  it('shows no closed block on a month that is not closed', async () => {
+    setup();
+    await screen.findByTestId('vat-print-sheet');
+    expect(screen.queryByTestId('vat-closed-compare')).toBeNull();
+  });
+});

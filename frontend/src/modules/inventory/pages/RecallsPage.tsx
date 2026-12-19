@@ -6,6 +6,8 @@ import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { MedicineItem } from '@/shared/types';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
+import { EmptyState } from '@/shared/ui/EmptyState';
+import { noData } from '@/shared/ui/emptyStateText';
 
 interface Recall { id: number; medicine_id: number; medicine_name_en: string; medicine_name_ar: string; batch_number: string; reason: string; status: string; close_action: string | null; units_quarantined: number; units_held_now?: number | null; loose_quarantined?: number; loose_held_now?: number | null; created_at: string | null; closed_at: string | null }
 interface Lookup { medicine_name_en: string; medicine_name_ar: string; recall: { id: number; status: string; reason: string; created_at: string | null } | null; batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity: number; loose_units: number; status: string }[] }
@@ -140,17 +142,23 @@ export const RecallsPage: React.FC = () => {
               ? lkRes.recall.status === 'open'
                 ? <span className="font-bold text-rose-700">{pick(`Under an OPEN recall: ${lkRes.recall.reason}`, `تحت سحب مفتوح: \u2066${lkRes.recall.reason}\u2069`)}</span>
                 : <span className="text-slate-600">{pick('Its recall is closed.', 'السحب على التشغيلة دي مقفول.')}</span>
-              : <span className="font-bold text-emerald-700">{pick('No recall on this lot.', 'مفيش سحب على التشغيلة دي.')}</span>}
+              : <span className="font-bold text-emerald-700">{pick('No recall on this lot.', 'لا يوجد سحب على التشغيلة دي.')}</span>}
             {' - '}
             {lkRes.batches.length
               ? pick(`${formatNum(lkRes.batches.length, lang)} batch(es) in your branch`, `في ${formatNum(lkRes.batches.length, lang)} تشغيلة في فرعك`)
-              : pick('no stock of it in your branch', 'مفيش مخزون منها في فرعك')}
+              : pick('no stock of it in your branch', 'لا يوجد مخزون منها في فرعك')}
           </p>
         )}
       </form>
       <div role="tablist" className="flex gap-2">{tab('open', 'Open', 'مفتوحة')}{tab('closed', 'Closed', 'مغلقة')}</div>
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={4} label={pick('Loading recalls', 'جاري تحميل السحوبات')} /> : rows.length === 0 ? (
-        <p className="text-sm text-slate-500 p-6 text-center">{status === 'open' ? pick('No open recalls.', 'مفيش سحوبات مفتوحة.') : pick('No closed recalls.', 'مفيش سحوبات مغلقة.')}</p>
+        <EmptyState
+          title={status === 'open'
+            ? noData(lang, { ar: 'سحوبات مفتوحة', en: 'open recalls' })
+            : noData(lang, { ar: 'سحوبات مغلقة', en: 'closed recalls' })}
+          hint={lang === 'ar' ? 'السحب بيتفتح من الفورم فوق لما تشغيلة تطلع منها مشكلة.' : 'A recall starts from the form above when a lot turns out to be a problem.'}
+          data-testid="recalls-empty"
+        />
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <table className="w-full">
@@ -248,7 +256,7 @@ export const RecallsPage: React.FC = () => {
                 ) : null}
               </p>
             )}
-            {detail.sold_from_lot.length === 0 ? <p className="text-xs text-slate-500">{pick('No sales from this lot.', 'مفيش مبيعات من التشغيلة دي.')}</p> : (
+            {detail.sold_from_lot.length === 0 ? <p className="text-xs text-slate-500">{pick('No sales from this lot.', 'لا توجد مبيعات من التشغيلة دي.')}</p> : (
               <div className="overflow-x-auto">
               <table className="w-full">
                 <thead><tr>

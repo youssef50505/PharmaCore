@@ -11,7 +11,7 @@ FIELDS = [
     for field, info in cls.model_fields.items()
     if any(k in field for k in ("price", "cost", "amount", "debt_balance"))
     for name in [cls.__name__]
-    if "float" in str(info.annotation)
+    if any(t in str(info.annotation) for t in ("float", "Decimal"))
 ]
 
 

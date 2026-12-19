@@ -87,8 +87,9 @@ class ShiftReopenNotBalancedTests(unittest.TestCase):
         self.assertEqual(self._row(before, shift_id)["difference"], -10.0)
         self.assertEqual(before["reconciliation"]["variance"], -10.0)
 
+        # the drawer is recounted as it stands, so 120.00 is the baseline the second close is measured against (#2028)
         reopened = self.c.post(f"/api/shifts/{shift_id}/reopen", headers=self.h["admin"],
-                               json={"reason": "the second cashier recounted the drawer"})
+                               json={"reason": "the second cashier recounted the drawer", "counted_cash": 120})
         self.assertEqual(reopened.status_code, 200, reopened.text)
 
         after = self._day()
@@ -116,7 +117,7 @@ class ShiftReopenNotBalancedTests(unittest.TestCase):
 
         # closed again: the variance is the new close, and the day is settled arithmetic again
         again = self.c.post(f"/api/shifts/{shift_id}/close", headers=self.h["cashier"],
-                            json={"counted_cash": 130, "difference_reason": "", "notes": ""})
+                            json={"counted_cash": 120, "difference_reason": "", "notes": ""})
         self.assertEqual(again.status_code, 200, again.text)
         final = self._day()
         frow = self._row(final, shift_id)

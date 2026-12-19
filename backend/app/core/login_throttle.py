@@ -28,6 +28,19 @@ LOGIN_USER_BASE_DELAY = 15
 LOGIN_USER_MAX_DELAY = 60
 
 
+# Address-wide guard (every username from one client address). The two keys above never fire for a
+# guesser who walks a list of names: each name gets its own free tries, and the account-wide key only
+# counts failures for names that exist. This one counts every failure from one address, so spraying
+# a user list from one host is slowed after a hundred tries, and one host cannot keep the server busy
+# on PBKDF2 either - an attempt against an unknown name still costs a full 600k-iteration hash.
+# Deliberately generous: a whole pharmacy can sit behind one address, and a successful login never
+# clears this counter (see clear_login_throttles), so the free allowance has to absorb a normal
+# working day of typos. The cap is two minutes: slowed, never locked out.
+LOGIN_IP_FREE_TRIES = 100
+LOGIN_IP_BASE_DELAY = 10
+LOGIN_IP_MAX_DELAY = 120
+
+
 def _delay_for(failures: int, free: int | None = None, base: int | None = None, cap: int | None = None) -> int:
     free = LOGIN_FREE_TRIES if free is None else free
     base = LOGIN_BASE_DELAY if base is None else base
@@ -42,12 +55,15 @@ def client_ip_of(request) -> str:
 
 
 def login_keys(username: str, request) -> list[tuple[str, tuple[int, int, int]]]:
-    """Throttle keys for a password login: the strict one is per username AND client IP, the
-    loose one is per username across all IPs. Each comes with its (free tries, base, cap)."""
+    """Throttle keys for a password login: the strict one is per username AND client IP, the loose
+    one is per username across all IPs, and the address-wide one is per client IP across all
+    usernames. Each comes with its (free tries, base, cap)."""
     u = username.strip().lower()
+    ip = client_ip_of(request)
     return [
-        (f"login:{u}|{client_ip_of(request)}", (LOGIN_FREE_TRIES, LOGIN_BASE_DELAY, LOGIN_MAX_DELAY)),
+        (f"login:{u}|{ip}", (LOGIN_FREE_TRIES, LOGIN_BASE_DELAY, LOGIN_MAX_DELAY)),
         (f"loginall:{u}", (LOGIN_USER_FREE_TRIES, LOGIN_USER_BASE_DELAY, LOGIN_USER_MAX_DELAY)),
+        (f"loginip:{ip}", (LOGIN_IP_FREE_TRIES, LOGIN_IP_BASE_DELAY, LOGIN_IP_MAX_DELAY)),
     ]
 
 
@@ -62,7 +78,12 @@ def record_failed_logins(keys):
 
 
 def clear_login_throttles(keys):
+    """A correct password clears this account's counters. The address-wide counter is left to expire
+    on its own: clearing it on any success would let one valid account reset the address between
+    guesses, which is the whole point of the key."""
     for key, _ in keys:
+        if key.startswith("loginip:"):
+            continue
         clear_failed_logins(key)
 
 

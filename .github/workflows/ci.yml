@@ -39,7 +39,8 @@ on:
 # lane keeps every check that can catch a bad change in minutes, at the same wall time (~10 minutes, set by the
 # py3.12 shards): secret-scan, migration-head, dependency-audit, backend py3.12 (4 shards, the required
 # context), frontend, frontend-tests, desktop, desktop-resilience, e2e, postgres suite (4 shards),
-# postgres-migration-drill and compose-smoke - 17 jobs instead of 26. The full matrix runs on every push to
+# postgres-migration-drill, compose-smoke and guards (the money-zero guard, which reads frontend/src) - 18 jobs
+# instead of 27. The full matrix runs on every push to
 # main and nightly.
 #
 # Main-only, with the reason: backend-313 (the shipped interpreter's full suite, minutes after the merge and
@@ -89,7 +90,7 @@ jobs:
     #
     # It can only be wrong in the direction that costs slots, never coverage: when the tip cannot be resolved the
     # answer is "tip" and the full suite runs. backend/scripts/ci_tip_guard.py has the reasoning and the race.
-    # A superseded head cancels its own run instead of letting 17 jobs skip: a skipped matrix still finishes as
+    # A superseded head cancels its own run instead of letting 18 jobs skip: a skipped matrix still finishes as
     # `success` and was read as "main is green". `actions: write` is for that one call, on this job only; if the call
     # fails the jobs skip as before and the summary says so.
     runs-on: ubuntu-latest
@@ -248,6 +249,33 @@ jobs:
         working-directory: frontend
         run: npm audit --audit-level=high
 
+  guards:
+    # The guards that read the frontend, run when the frontend changed.
+    #
+    # backend/tests/test_no_fabricated_money_zero.py scans frontend/src for a money figure the server never sent
+    # printed as 0.00 - but it lives in the backend suite, so a diff that only touches frontend/ skipped it: the
+    # `changes` job answers backend=false, and the shards that carry the guard never start. That is what happened to
+    # #1708: `Number(ret.refund_amount ?? 0)` went into POSReceiptModal.tsx and every pull request check was green,
+    # because the guard that names that line did not run on the pull request that added it. The guard only means
+    # something on the diff it is about, so it gets a job of its own, gated on the frontend.
+    #
+    # Standard library only - the guard needs no database, no service and no install - so the whole job is a checkout
+    # and one second of Python. A test in backend/tests/test_deploy_files.py fails when this job disappears or stops
+    # gating on the frontend.
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.run_all == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: The money-zero guard over frontend/src
+        run: python backend/tests/test_no_fabricated_money_zero.py
+
   backend-312:
     # The backend suite, sharded across runners. One pytest process uses one core, so the old shape (two
     # half-suites inside one job) could never go faster than the runner's core count: the two halves
@@ -272,7 +300,13 @@ jobs:
       - name: Read the text back out of the PDF (poppler)
         # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
         # and a green run then says nothing at all about the Arabic paper.
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+        # The install does not trust the runner image's apt index. Image build 20261207.23.1 shipped an index
+        # without poppler-utils: apt-get update reported success in 1.6s instead of the usual 6.2s, every
+        # apt-get install answered "Unable to locate package", and no number of retries could help (#2645, #2668).
+        # The script reads the release indexes off the mirrors, fetches the .deb set and its dependencies, installs
+        # them with dpkg, and falls back to apt only if that path fails. When the package is on no mirror it stops
+        # with an error naming the codename and the mirrors it asked, instead of a fourth identical retry.
+        run: bash scripts/ci/install-poppler.sh
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -298,8 +332,13 @@ jobs:
         working-directory: backend
         run: |
           rc=0
-          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%4==k%4')
-          echo "files in this shard: $(echo "$files" | wc -l)"
+          # A file's shard is its own name's checksum, not its position in the sorted list. With positions,
+          # one added test file shifted every file after it by one place and moved unrelated tests between
+          # shards, so the same failing test reddened shard 2 on main and shard 3 on a branch that only
+          # added a file. With the checksum a file keeps its shard until it is renamed, and a new file
+          # changes nothing but its own shard.
+          files=$(for f in tests/test_*.py; do h=$(printf '%s' "$f" | cksum | cut -d' ' -f1); if [ $((h % 4)) -eq $(( ${{ matrix.shard }} % 4 )) ]; then echo "$f"; fi; done | sort | tr '\n' ' ')
+          echo "files in this shard: $(echo "$files" | wc -w)"
           # Coverage is reported per shard, never enforced. There is no single job that holds every data
           # file any more, so the cross-shard combined total is gone; each shard reports its own.
           COVERAGE_FILE=/tmp/.coverage python -m pytest $files -q --durations=10 --cov=app --cov-report= > /tmp/shard.log 2>&1 || rc=$?
@@ -337,7 +376,13 @@ jobs:
       - name: Read the text back out of the PDF (poppler)
         # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
         # and a green run then says nothing at all about the Arabic paper.
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+        # The install does not trust the runner image's apt index. Image build 20261207.23.1 shipped an index
+        # without poppler-utils: apt-get update reported success in 1.6s instead of the usual 6.2s, every
+        # apt-get install answered "Unable to locate package", and no number of retries could help (#2645, #2668).
+        # The script reads the release indexes off the mirrors, fetches the .deb set and its dependencies, installs
+        # them with dpkg, and falls back to apt only if that path fails. When the package is on no mirror it stops
+        # with an error naming the codename and the mirrors it asked, instead of a fourth identical retry.
+        run: bash scripts/ci/install-poppler.sh
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -350,8 +395,9 @@ jobs:
         working-directory: backend
         run: |
           rc=0
-          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%3==k%3')
-          echo "files in this shard: $(echo "$files" | wc -l)"
+          # Sharded by name checksum, like the py3.12 shards above: a file keeps its shard until renamed.
+          files=$(for f in tests/test_*.py; do h=$(printf '%s' "$f" | cksum | cut -d' ' -f1); if [ $((h % 3)) -eq $(( ${{ matrix.shard }} % 3 )) ]; then echo "$f"; fi; done | sort | tr '\n' ' ')
+          echo "files in this shard: $(echo "$files" | wc -w)"
           COVERAGE_FILE=/tmp/.coverage python -m pytest $files -q --durations=10 --cov=app --cov-report= > /tmp/shard.log 2>&1 || rc=$?
           tail -60 /tmp/shard.log
           {
@@ -461,12 +507,16 @@ jobs:
       - name: Run desktop unit tests (Vitest)
         working-directory: desktop
         run: npm test
-      - name: Verify desktop compiled entrypoints & packaging assets
+      - name: Verify desktop compiled entrypoints & packaging manifest
+        # electron-builder only reads these paths at release time, on a Windows runner, from a tag. A renamed
+        # asset or a moved NSIS include would be merged green and found when somebody tags a release; the
+        # manifest check below runs on every pull request instead.
         working-directory: desktop
         run: |
           test -f dist/main.js
           test -f dist/preload.js
           test -f scripts/ensure-electron.cjs
+          node scripts/verify-packaging-manifest.mjs
 
   installer-unsigned:
     # The Windows installer is built here, unsigned, on every change to the desktop app or to the deploy files.
@@ -669,11 +719,18 @@ jobs:
     name: postgres suite (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [tip-guard, changes]
     if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
-    runs-on: ubuntu-latest
-    # A healthy shard takes 200 to 300 seconds, so sixteen minutes is three times headroom and cannot fail
-    # one. It is the wall for a stalled shard: it still contains both stall-dump snapshots (seven and
-    # fourteen minutes) and halves what a stall costs the merge queue, which used to be thirty minutes.
-    timeout-minutes: 16
+    # ubuntu-24.04, not ubuntu-latest: this job dumps and restores with the runner's own pg_dump/pg_restore
+    # against the postgres:16 service, and the production image pins postgresql-client-16. ubuntu-latest moved
+    # to 26.04 in November 2026 and its only PostgreSQL client is 18.7, so the drill would prove a client the
+    # product never runs. The version-print step below stays as the alarm if this drifts again.
+    runs-on: ubuntu-24.04
+    # The wall is for a stalled shard, not for a slow runner. Measured on 2026-12-10, all on ubuntu-24.04 with the
+    # same tests: the four shards took 574 to 1012 seconds of pytest, shard 1 the heaviest at 1524 tests, and it
+    # swung from 660.43s to 1011.70s within an hour. That range is the runner, not the suite. Twenty-five minutes
+    # holds the slow end plus setup, and both stall-dump snapshots (seven and fourteen minutes) still sit inside it.
+    # If a shard reaches this wall, the answer is the shard split, not a bigger number: time does not track test
+    # count (shard 2 with 1362 tests took 609.49s, shard 1 with 1524 took 1011.70s).
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -728,7 +785,13 @@ jobs:
       - name: Read the text back out of the PDF (poppler)
         # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
         # and a green run then says nothing at all about the Arabic paper.
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+        # The install does not trust the runner image's apt index. Image build 20261207.23.1 shipped an index
+        # without poppler-utils: apt-get update reported success in 1.6s instead of the usual 6.2s, every
+        # apt-get install answered "Unable to locate package", and no number of retries could help (#2645, #2668).
+        # The script reads the release indexes off the mirrors, fetches the .deb set and its dependencies, installs
+        # them with dpkg, and falls back to apt only if that path fails. When the package is on no mirror it stops
+        # with an error naming the codename and the mirrors it asked, instead of a fourth identical retry.
+        run: bash scripts/ci/install-poppler.sh
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -764,12 +827,15 @@ jobs:
         # faulthandler dump (tests/conftest.py) written to stderr during a hang lands in that temp file and is
         # thrown away with it. Anything a hung or killed test printed was being lost the same way. No capture,
         # no loss: the stack and the last output reach the job log while the job is still alive.
-        # The dump is single-shot at ten minutes, not a repeating timer, and only this job turns it on. A
-        # healthy shard here takes three to six minutes, so a healthy run never reaches it; a stall that used
-        # to run to the wall gets its stack ten minutes in, with six minutes still left on the job.
+        # The dump is single-shot and only this job turns it on. It is armed around one test at a time, so
+        # the ten minutes measure that test and not the shard: a healthy shard takes three to six minutes, and
+        # a busy runner can stretch it past ten, which is how three jobs in one evening dumped a stack on a
+        # run that was progressing and then died (#2529). A test that really is stuck still gets its stack ten
+        # minutes in, with six minutes left on the job.
         run: |
-          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%${{ strategy.job-total }}==k%${{ strategy.job-total }}')
-          echo "files in this shard: $(echo "$files" | wc -l)"
+          # Sharded by name checksum, like the backend shards above: a file keeps its shard until renamed.
+          files=$(for f in tests/test_*.py; do h=$(printf '%s' "$f" | cksum | cut -d' ' -f1); if [ $((h % ${{ strategy.job-total }})) -eq $(( ${{ matrix.shard }} % ${{ strategy.job-total }} )) ]; then echo "$f"; fi; done | sort | tr '\n' ' ')
+          echo "files in this shard: $(echo "$files" | wc -w)"
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
             PHARMACORE_TEST_STALL_DUMP_SECONDS=600 PYTHONUNBUFFERED=1 \
             python -m pytest $files -v -rA -s --timeout=300 --timeout-method=signal
@@ -779,7 +845,9 @@ jobs:
     # change nothing, and the v2.0.1 (0023) upgrade of a database with real rows in it.
     needs: [tip-guard, changes]
     if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
-    runs-on: ubuntu-latest
+    # ubuntu-24.04: same reason as postgres-suite. The only PostgreSQL tool this job takes from the runner is
+    # psql, and it must be the 16.x client the production image pins, not 26.04's 18.7.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       postgres:
@@ -864,7 +932,9 @@ jobs:
     # API smoke on PostgreSQL, then the POS load test (concurrent terminals, oversell and idempotency
     # gates, 10 terminals with a 2-minute soak) against a running service on the `pharmacore` database.
     needs: [tip-guard]
-    runs-on: ubuntu-latest
+    # ubuntu-24.04: same reason as postgres-suite. Main-only, so it cannot be proven on a pull request; its
+    # first 24.04 run is the next push to main.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       postgres:
@@ -924,7 +994,7 @@ jobs:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
-      - name: Write the CI .env and validate the compose file
+      - name: Write the CI .env, validate the compose file and the https profile
         run: |
           set -e
           cat > .env <<'ENV'
@@ -938,6 +1008,15 @@ jobs:
           DOMAIN=pharmacore.example.test
           ENV
           docker compose config -q
+          # The https profile is a second wiring: Caddy in front of web, with a DOMAIN it must be given. The line
+          # above reads the default profile only and drops the caddy service entirely, so a profile that stopped
+          # interpolating, or a Caddyfile that stopped parsing, passed every check and failed at the first pharmacy
+          # that put a domain in front of the stack.
+          docker compose --profile https config -q
+          # Caddy parses the file it would serve. This proves the profile and the Caddyfile syntax, not a
+          # certificate: CI has no DNS for the placeholder DOMAIN and never asks Let's Encrypt for one.
+          docker run --rm -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" -e DOMAIN=pharmacore.example.test \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
       - name: Build and start the stack
         run: docker compose up -d --build
       - name: Wait for the stack and run the deploy smoke

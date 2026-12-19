@@ -4,7 +4,7 @@
 
 الصلاحيات المختصرة: "أي مستخدم" = أي حساب مسجل دخوله. غير كده مذكور صراحة. اعزل الفروع بيتطبق تلقائيا على أي حد مش `admin` (شوف `docs/security-production.md`).
 
-## المصادقة والنواة (`api/core.py` بيجمّع الـ routers بس، المنطق في `modules/*/*_service.py`)
+## المصادقة والنواة (`backend/app/api/core.py` و`operations.py` فيهم الـ routers، والقائمة الكاملة في `backend/app/api/router_registry.py`، والمنطق في `backend/app/modules/*/`)
 
 | Method & Path | الوصف | الصلاحية |
 | --- | --- | --- |
@@ -67,7 +67,7 @@
 
 `can_purchase` = admin, shift_manager, pharmacist, inventory_manager، والـ assistant لو إعداد `assistant_can_purchase` شغال.
 
-## الإدارة (finance_api.py, users.py, attendance.py, branches.py, reports.py, notifications.py, backup_api.py, audit.py, settings_api.py)
+## الإدارة (`modules/finance/api/finance_api.py`، `modules/hr/api/`، `modules/inventory/api/branches.py`، `modules/analytics/api/reports.py`، `modules/platform/api/`)
 
 | Method & Path | الوصف | الصلاحية |
 | --- | --- | --- |
@@ -95,7 +95,7 @@
 
 ## الجلسات والجهاز المشترك (sessions + auth)
 
-شغالة بس لما `shared_device_mode` يكون مفعّل. التفاصيل الكاملة في `docs/shared-device-sessions-contract.md` ودليل المستخدم `docs/shared-device-mode.md`.
+شغالة بس لما `shared_device_mode` يكون مفعّل. التفاصيل الكاملة في `docs/shared-device-sessions-contract.md` والمرجع `docs/architecture/shared-device-mode.md`.
 
 | Method & Path | الوصف | الصلاحية |
 | --- | --- | --- |
@@ -112,7 +112,7 @@
 
 ## الشيفتات (shifts.py)
 
-شوف `docs/shifts-and-drawer.md` للتفاصيل الكاملة.
+شوف `docs/architecture/shifts-and-drawer.md` للتفاصيل الكاملة.
 
 | Method & Path | الوصف | الصلاحية |
 | --- | --- | --- |
@@ -173,7 +173,7 @@
 | `GET /api/branches/transfers` | بيرجع تحويلات فرع المستخدم بس لغير المالك | أي مستخدم |
 | `GET /api/health` | بيفحص قاعدة البيانات فعلا | عام |
 
-أخطاء 422 بترجع `detail` نص عربي و`errors` (الحقل، النوع، الرسالة). ومن #326: هيدر `Accept-Language: ar|en` بيختار لغة `detail` في راوترات المالك لكل طلب (الواجهة بتبعته حسب لغة التطبيق) — التفاصيل في `docs/backend-i18n-handoff.md`.
+أخطاء 422 بترجع `detail` نص عربي و`errors` (الحقل، النوع، الرسالة). ومن #326: هيدر `Accept-Language: ar|en` بيختار لغة `detail` في راوترات المالك لكل طلب (الواجهة بتبعته حسب لغة التطبيق) — التفاصيل في `docs/architecture/backend-i18n-handoff.md`.
 
 ## إضافات (#208 - #254)
 
@@ -207,7 +207,7 @@
 | `POST /api/ledger/periods/{month}/close` | قفل شهر انتهى (`YYYY-MM`): المصروفات المؤرخة فيه تتجمد (409 `period_closed`). 409 `month_not_finished` قبل ما الشهر يخلص، و409 `period_already_closed`، و409 `period_close_open_shift` لو في وردية لسه مفتوحة من الشهر ده أو قبله | admin |
 | `POST /api/ledger/periods/{month}/reopen` | فتح شهر مقفول، السبب مطلوب (400 `period_reopen_reason_required`)، 404 `period_not_closed`، ويتسجل في سجل المراجعة | admin |
 | `GET /api/kpi/owner` | مؤشرات المالك | admin |
-| `PATCH /api/branches/{id}` / `GET /api/branches/{id}/overview` | تعديل/إيقاف فرع، ونظرة عامة. التعديل بيقبل `If-Match` ويرجع 412 لو الفرع اتغيّر من حد تاني (`docs/concurrency-lost-updates.md`) | admin |
+| `PATCH /api/branches/{id}` / `GET /api/branches/{id}/overview` | تعديل/إيقاف فرع، ونظرة عامة. التعديل بيقبل `If-Match` ويرجع 412 لو الفرع اتغيّر من حد تاني (`docs/architecture/concurrency-lost-updates.md`) | admin |
 
 ## إضافات (#255 - )
 
@@ -215,10 +215,10 @@
 | --- | --- | --- |
 | `GET /api/kpi/owner-digest` | موجز المالك اليومي/الأسبوعي: مبيعات ومقارنة، فرق الدرج، نواقص، صلاحيات، موافقات معلقة (`period=daily|weekly`) | admin |
 | `GET /api/admin/system-status` | صحة النظام: حجم القاعدة، آخر نسخة احتياطية، أخطاء آخر 24 ساعة، حالة الـ migrations | admin |
-| `GET /api/admin/diagnostics` | ملف JSON واحد للدعم الفني: إصدارات، إعدادات من غير أسرار، آخر نسخة احتياطية، آخر أخطاء السيرفر، ملخص فحص سلامة البيانات (docs/diagnostics-bundle.md) | admin |
-| `GET /api/admin/first-day` | قايمة تجهيز أول يوم للمالك (كلمة السر، مفتاح التشفير، نسخة احتياطية، فحص الاسترجاع، الفروع، الموظفين). قراءة فقط (docs/go-live-readiness.md) | admin |
+| `GET /api/admin/diagnostics` | ملف JSON واحد للدعم الفني: إصدارات، إعدادات من غير أسرار، آخر نسخة احتياطية، آخر أخطاء السيرفر، ملخص فحص سلامة البيانات (docs/operations/diagnostics-bundle.md) | admin |
+| `GET /api/admin/first-day` | قايمة تجهيز أول يوم للمالك (كلمة السر، مفتاح التشفير، نسخة احتياطية، فحص الاسترجاع، الفروع، الموظفين). قراءة فقط (docs/operations/go-live-readiness.md) | admin |
 | `GET /api/admin/data-integrity` | فحص سلامة البيانات (قراءة فقط): يرجّع أعداد وأمثلة IDs للصفوف المشبوهة | admin |
-| `GET /api/admin/export/full` | تصدير كل البيانات ZIP (CSV + manifest)، الاستيراد بسكريبت `import_export_zip.py` | admin |
+| `GET /api/admin/export/full` | تصدير كل البيانات ZIP (CSV + manifest)، الاستيراد بسكريبت `backend/scripts/import_export_zip.py` | admin |
 | `GET /api/payroll/locks` | الشهور المقفولة (شهر، وقت القفل، مين قفله، ملاحظة) | admin |
 | `GET /api/payroll/run?month=` | صافي مرتب كل موظف من اللقطة المثبتة وقت القفل وهل اتدفع. 409 `payroll_month_not_locked` لو الشهر مش مقفول | admin |
 | `POST /api/payroll/run` | دفع مرتبات شهر مقفول: `month, payment_method`. مصروف `salaries` لكل موظف مؤرخ آخر يوم في الشهر (الربح والخسارة والدفتر بيشوفوه)، والدفتر بيسجل الأجر كله: مدين 6100 بالإجمالي، دائن الخزنة أو البنك بالصافي، ودائن 2200 تأمينات و2210 ضرائب و1300 سلف باللي اتخصم. وبيستحق كمان حصة الشركة في التأمينات: مدين 6150 ودائن 2220، من نسبة الموظف أو نسبة الإعدادات، واللي مش متحدد له نسبة بيظهر في `insurance_employer_missing`. بيتكرر بأمان (اللي اتدفع بيتخطى). 409 `period_closed` لو الشهر مقفول في الدفاتر | admin |
@@ -385,6 +385,7 @@
 | `staff_not_found` | Unknown or unavailable staff member (400). |
 | `staff_inactive` | Staff member is deactivated (400). |
 | `staff_wrong_branch` | Staff member belongs to another branch (400). |
+| `return_wrong_branch` | The sale was made in another branch and no drawer of that branch can pay the refund; the page says where the refund has to be made instead of asking for a shift that would not help (409). |
 | `staff_in_open_shift` | Staff member is already in another open shift (400). |
 | `staff_cannot_hold_drawer` | Staff member's role cannot be responsible for a drawer (400). |
 | `cash_out_category_invalid` | Unknown cash-out category (400). |
@@ -421,6 +422,9 @@
 | `stocktake_empty` | The stocktake has no counted batch (400). |
 | `stocktake_duplicate_batch` | The same batch is in the stocktake twice with different quantities (400). |
 | `stocktake_needs_approval` | The count differs by more than the owner's limit and needs the owner's approval (400). |
+| `adjustment_needs_approval` | The adjustment moves more than the owner's limit in stock value and needs the owner to record it (400). |
+| `stock_increase_needs_approval` | A manual stock increase is over the owner's limit; send it with the approval flag (422). |
+| `stock_increase_needs_owner` | A manual stock increase over the owner's limit can only be approved by the owner (403). |
 | `count_not_awaiting_approval` | The stock count is not waiting for approval (400). |
 | `batch_recalled` | The lot is under an open recall and cannot be received (400). |
 | `po_already_cancelled` | The order is already cancelled (400). |
@@ -441,6 +445,7 @@
 | `batch_mismatch` | The batch does not belong to that medicine and branch (400). |
 | `batch_not_active` | The batch is expired, disposed or returned (400). |
 | `batch_empty` | The batch has no stock (400). |
+| `batch_has_no_supplier` | A lot with no supplier on it cannot be returned to one; dispose of it so the loss is recorded (400). |
 | `batch_changed` | The batch changed while being handled; retry (409). |
 | `batch_wrong_supplier` | The batch was not supplied by this supplier (400). |
 | `batch_not_returnable` | Only active or recalled batches can be returned to a supplier (400). |
@@ -458,6 +463,10 @@
 | `settlement_exceeds_balance` | The remittance is more than what is still owed to the authority (400). |
 | `settlement_split_required` | One remittance covers more than one office and no per-office split was given (409). |
 | `settlement_split_mismatch` | The per-office shares do not add up to the remittance amount (409). |
+| `settlement_not_found` | No such settlement for this company (404). |
+| `settlement_already_reversed` | This settlement was already reversed (409). |
+| `settlement_reason_required` | A reversal needs a reason (400). |
+| `settlement_drawer_closed` | The drawer this cash settlement went into is closed; reopen it to take the money back (409). |
 | `payment_exceeds_po_balance` | Payment is more than what is still owed on the order (400). |
 
 **catalog**
@@ -481,6 +490,8 @@
 | `csv_negative_values` | Negative prices and stock values are not allowed in the CSV (400). |
 | `csv_price_too_large` | A CSV medicine price exceeds the supported money limit (400). |
 | `medicine_barcode_taken` | Another medicine already uses this barcode (400). |
+| `medicine_barcode_required` | A new medicine needs the barcode printed on its pack, or the owner says the pack has none (400). |
+| `barcode_review_action_invalid` | A barcode review answer is neither kept nor replaced (400). |
 | `medicine_changed_elsewhere` | The medicine changed after the editor loaded it (412, ETag mismatch). |
 
 **stock**
@@ -594,6 +605,9 @@
 | `return_insured_needs_invoice` | An insured return must name the invoice it came from: the co-pay share cannot be worked out without the original lines (400). |
 | `return_quantity_exceeds` | The quantity is more than what is left to return (400). |
 | `return_unit_invalid` | A return is in boxes, strips or tablets, and this medicine is not sold in that unit (400). |
+| `return_condition_required` | A return line does not say what condition the goods came back in; the refusal lists the four (400). |
+| `return_condition_invalid` | A return line's condition is not sellable, damaged, expired or opened (400). |
+| `return_condition_conflict` | One returned line was asked for in two conditions; it has to be two returns (400). |
 | `unit_not_sold` | The medicine is not sold in that unit; the refusal names the units it is sold in (400). |
 | `return_quantity_invalid` | A return line needs at least one unit (400). |
 | `return_quantity_exceeds_sales` | A no-invoice return cannot exceed the unreturned quantity previously sold by this branch (409). |
@@ -653,6 +667,7 @@
 | `report_forbidden` | The role may not view this report (403). |
 | `report_owner_only` | The owner, or a shift manager holding the expected-cash grant (403). |
 | `expense_category_invalid` | Unknown expense category (400). |
+| `purchase_needs_receipt` | Buying stock is recorded by receiving its purchase order, not as an expense or a drawer payment (400). |
 | `expense_payment_method_invalid` | Unsupported expense payment method; names the methods an expense accepts (400). |
 | `payroll_payment_method_invalid` | Unsupported payroll payment method; names the methods a payroll run accepts (400). |
 | `expense_date_future` | Expense date is in the future (400). |
@@ -720,6 +735,8 @@
 | `session_locked` | The work session is locked (401). |
 | `unlock_forbidden` | Only the person who locked the session can unlock it (403). |
 | `setup_already_done` | First-run setup was already completed (409). |
+| `setup_token_required` | First-run setup needs the one-time code printed on the server console (403). |
+| `setup_token_unreadable` | The setup code file exists but cannot be read (503). |
 | `settings_invalid` | Setup settings failed validation (422). |
 | `demo_reset_unavailable` | Demo reset is not available on this server (403). |
 | `invalid_credentials` | Wrong username or password (401). |
@@ -737,6 +754,8 @@
 | `backup_too_large` | The uploaded backup exceeds the 2 GB restore limit (413). |
 | `confirmation_required` | Restore needs the backup name sent back as confirmation (409). |
 | `backup_engine_mismatch` | The backup was made on a different database engine than the server runs (400). |
+| `backup_unrestorable` | This server's pg_restore cannot read the snapshot its own pg_dump would write, so the backup is refused unless the owner takes it anyway (409). |
+| `backup_client_too_old` | The snapshot was written by a newer pg_dump than the pg_restore installed here, so this server cannot read it (409). |
 | `diagnostics_invalid` | The uploaded file is not a diagnostics bundle (400). |
 | `diagnostics_too_large` | The uploaded diagnostics bundle exceeds the 5 MB limit (413). |
 | `pg_restore_missing` | pg_restore is not installed on the server (400). |

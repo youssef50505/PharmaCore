@@ -180,13 +180,18 @@ class ReceiveBatchPriceTests(unittest.TestCase):
         self.assertEqual((68.0, 400.0, "receive"), trace[0][:3])
         self.assertEqual(68.0, self.default_price())
 
-    def test_a_lot_with_no_price_of_its_own_charges_the_medicine_s_price(self):
-        """The counterpart guarantee: `medicine_batches.selling_price` is nullable on purpose.
+    def test_the_retired_policy_is_refused_and_the_sale_still_posts(self):
+        """A lot whose `medicine_batches.selling_price` is NULL is not a lot that charges nothing.
 
-        A lot that carries no price of its own is not a lot that charges nothing - the till falls back to the
-        medicine's price (`pos/sales_service.py:299` and `:862`). Pinned here because the receipt's guard only
-        writes a price when there is a move, so "no price" is a state the schema allows and the sale has to answer
-        for it.
+        This test used to pin that under `pricing_policy=batch_price`, where a lot price and the medicine's price
+        were two different answers and the fallback could be seen at work. With one price policy there is no second
+        answer left to tell them apart, so the only thing this test can still prove is the state the receipt's
+        guard leaves behind - a lot with no price of its own - and that the sale posts on it. The fallback itself is
+        no longer separable from the ordinary price and is covered where the retirement is pinned:
+        `test_pricing_policy_removed_2347.py::test_the_till_charges_the_medicine_price_not_the_lot_price`.
+
+        It also pins the retirement at the seam it broke: this setup used to set the policy and ignore the answer,
+        so it kept passing on a setting the API had started refusing.
         """
         db = SessionLocal()
         try:
@@ -201,7 +206,10 @@ class ReceiveBatchPriceTests(unittest.TestCase):
             med_id = med.id
         finally:
             db.close()
-        self.c.put("/api/settings", json={"settings": {"pricing_policy": "batch_price"}}, headers=self.h["admin"])
+        refused = self.c.put("/api/settings", json={"settings": {"pricing_policy": "batch_price"}},
+                             headers=self.h["admin"])
+        self.assertEqual(422, refused.status_code,
+                         f"the retired policy must not be saveable: {refused.text}")
         try:
             sale = self.c.post("/api/sales", headers=self.h["admin"], json={
                 "branch_id": 1, "payment_method": "cash", "amount_paid": 5000.0,
@@ -210,8 +218,8 @@ class ReceiveBatchPriceTests(unittest.TestCase):
         finally:
             self.c.put("/api/settings", json={"settings": {"pricing_policy": "default_price"}},
                        headers=self.h["admin"])
-        line = sale.json()["items"][0]
-        self.assertEqual(68.0, float(line["unit_price"]), "a lot with no price of its own charges the medicine's")
+        # The line's price is not asserted here any more: with one price policy every lot charges the medicine's
+        # price, so a lot with no price of its own is no longer a case the price can be told apart by.
 
 
 if __name__ == "__main__":

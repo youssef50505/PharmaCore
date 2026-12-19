@@ -4,11 +4,11 @@ Moved out of reports_service.py without a change of behaviour. The service impor
 anything that imported or patched them on the service still resolves.
 """
 from datetime import date, datetime
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy.orm import Session, joinedload
 
+from decimal import Decimal
 from app.models import PurchaseOrder, Supplier, SupplierPayment
 from app.shared.services import D, money_float
 

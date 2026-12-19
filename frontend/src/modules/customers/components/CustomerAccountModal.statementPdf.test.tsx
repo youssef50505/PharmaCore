@@ -39,13 +39,13 @@ describe('CustomerAccountModal statement PDF', () => {
     HTMLAnchorElement.prototype.click = vi.fn();
   });
 
-  it('tells the pharmacist when the export guard refuses (429) instead of failing silently', async () => {
+  it('tells the pharmacist how long to wait when the export guard refuses (429) instead of failing silently', async () => {
     vi.mocked(fetch).mockImplementation(((url: string) => {
       if (String(url).includes('/api/auth/me')) return Promise.resolve(json(200, me));
       if (String(url).includes('/statement.pdf')) return Promise.resolve({
         ok: false, status: 429,
-        headers: { get: () => null },
-        json: async () => ({ detail: 'Too many exports, try again shortly.' }),
+        headers: { get: (h: string) => (h.toLowerCase() === 'retry-after' ? '60' : null) },
+        json: async () => ({ code: 'export_rate_limited', detail: 'Too many exports in a short time. Please wait and try again.' }),
       } as any);
       if (String(url).includes('/statement')) return Promise.resolve(json(200, statement));
       return Promise.resolve(json(200, {}));
@@ -54,7 +54,7 @@ describe('CustomerAccountModal statement PDF', () => {
     await waitFor(() => expect(screen.getByTestId('print-statement')).toBeEnabled());
     await userEvent.click(screen.getByTestId('print-statement'));
     await userEvent.click(await screen.findByTestId('download-statement-pdf'));
-    expect(await screen.findByText(/Too many exports|التحميل فشل/)).toBeInTheDocument();
+    expect(await screen.findByText('طلبات التصدير كتير في وقت قصير. استنى 60 ثانية وحاول تاني.')).toBeInTheDocument();
   });
 
   it('offers the PDF beside print and asks the server for it', async () => {

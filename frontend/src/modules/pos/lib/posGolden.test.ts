@@ -14,7 +14,7 @@ import { computeTotals, TotalsInput } from '@/modules/pos/lib/posMath';
 interface GoldenCase {
   name: string;
   why: string;
-  medicines: { selling_price: string; strips_per_box: number; tablets_per_strip: number }[];
+  medicines: { selling_price: string; strips_per_box: number; tablets_per_strip: number; tax_treatment?: string }[];
   cart: { medicine: number; boxes: number; strips: number; tabs: number; discount: string }[];
   inputs: {
     invoiceDiscount: string;
@@ -64,6 +64,8 @@ describe('computeTotals agrees with the server on the golden fixture', () => {
             tablets_per_strip: m.tablets_per_strip,
             available_quantity: 2000,
             available_tablets: 200000,
+            // the treatment decides whether the line carries the rate, so the fixture carries it too (#2163)
+            tax_treatment: m.tax_treatment ?? 'shop',
           }) as unknown as MedicineItem,
       );
       const cart = c.cart.map((l) => ({

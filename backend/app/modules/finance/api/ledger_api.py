@@ -21,6 +21,7 @@ from app.modules.finance.ledger_service import (
     close_period_flow,
     correct_party_opening_flow,
     get_opening_balances_view,
+    get_stock_records_value,
     get_party_openings_view,
     journal_view,
     list_periods_view,
@@ -28,6 +29,7 @@ from app.modules.finance.ledger_service import (
     reconciliation_view,
     record_settlement_flow,
     reopen_period_flow,
+    recognised_opening_stock_view,
     set_opening_balances_flow,
     statutory_dues_view,
     trial_balance_view,
@@ -60,6 +62,21 @@ def trial_balance(date_from: date = Query(...), date_to: date = Query(...), bran
 @router.get("/api/ledger/opening-balances")
 def get_opening_balances(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return get_opening_balances_view(db, current_user)
+
+
+@router.get("/api/ledger/stock-value")
+def stock_records_value(as_of: date = Query(...), db: Session = Depends(get_db),
+                        current_user: User = Depends(get_current_user)):
+    """The value the stock records state on `as_of` - the figure the opening inventory balance has to agree with."""
+    return get_stock_records_value(db, current_user, as_of)
+
+
+@router.get("/api/ledger/opening-stock")
+def recognised_opening_stock(as_of: Optional[date] = Query(default=None), db: Session = Depends(get_db),
+                            current_user: User = Depends(get_current_user)):
+    """Every medicine whose starting value was recognised from its first stock movement, because no opening figure
+    states it: the entry is Dr 1200 Inventory / Cr 3000 Owner equity, and `total` is what that rule has booked."""
+    return recognised_opening_stock_view(as_of, db, current_user)
 
 
 @router.put("/api/ledger/opening-balances")

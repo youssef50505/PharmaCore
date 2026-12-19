@@ -30,8 +30,17 @@ def offenders(emails):
 
 
 def _git_log(fmt, rev):
+    """The commits named by `rev`: a range stays one argument, a single commit is read once.
+
+    `A..B` is one revision argument to git. Splitting it into `A` and `B` asks git for the union of both
+    histories instead, which is every commit on main: the guard then judges the 557 old agent commits it
+    was written to leave alone, and fails on every push.
+    """
     args = ["git", "log", "--format=" + fmt]
-    args += rev.split("..", 1) if ".." in rev else ["-1", rev]
+    if ".." in rev:
+        args.append(rev)
+    else:
+        args.extend(["-1", rev])
     return subprocess.run(args, capture_output=True, text=True, check=True).stdout.splitlines()
 
 

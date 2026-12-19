@@ -40,6 +40,31 @@ export function printFailureNotice(reason: string | undefined, lang: Lang): stri
 }
 
 /**
+ * What the cashier is told when the receipt printed but the cash drawer stayed shut.
+ *
+ * The automatic kick is a control byte the printer sends down its DK port, and it fails quietly: the paper comes out,
+ * the sale is cash, and the drawer never moves. The till cannot open it for the cashier, so it has to say plainly that
+ * the paper is done and the drawer is not, instead of showing the spooler's English or nothing at all.
+ */
+export function drawerFailureNotice(reason: string | undefined, lang: Lang): string {
+  const ar = lang === 'ar';
+  const text = (reason || '').trim().toLowerCase();
+  if (/only supported on windows/.test(text)) {
+    return ar
+      ? 'الإيصال اطبع، بس الدرج ما اتفتحش — درج النقدية بيتفتح من الطابعة على ويندوز بس. افتحه بالزرار.'
+      : 'The receipt printed, but the drawer did not open: the drawer kick is Windows-only. Open it with the button.';
+  }
+  if (/openprinter|no printer|not found|not installed|unavailable|offline|device|spooler/.test(text)) {
+    return ar
+      ? 'الإيصال اطبع، بس الدرج ما اتفتحش — الدرج بيتفتح من الطابعة، اتأكد إن كابله في منفذ DK وإن الطابعة شغالة. تقدر تفتحه بالزرار.'
+      : 'The receipt printed, but the drawer did not open. Check the drawer cable is in the printer DK port and the printer is on. You can open it with the button.';
+  }
+  return ar
+    ? 'الإيصال اطبع، بس الدرج ما اتفتحش — افتحه بالزرار.'
+    : 'The receipt printed, but the drawer did not open. Open it with the button.';
+}
+
+/**
  * The A4 sheet a customer statement prints as: a document, not the app page.
  *
  * The statement used to print with `printPage()`, which reduces the page to its `.print-area` by CSS. That works for

@@ -76,6 +76,9 @@ export interface MedicineItem {
   /** official public price from the price list; null until a list was loaded */
   official_price?: number | null;
   margin_percent: number;
+  /** "shop" carries the shop's VAT rate; any other treatment (an exempt medicine) carries none of it (#2163) */
+  tax_treatment?: string;
+  tax_reason_code?: string;
   min_stock: number;
   storage_requirements: string;
   image_url: string;
@@ -104,6 +107,17 @@ export interface SaleRecord {
   branch_id: number;
   branch_name_en: string;
   branch_name_ar: string;
+  /** the shop identity frozen on this sale when it was issued, so a reprint prints the company the customer was
+   *  handed and not the settings of the day (#2429, #2245) */
+  shop?: {
+    pharmacy_name_en?: string;
+    pharmacy_name_ar?: string;
+    phone?: string;
+    tax_number?: string;
+    /** false on a sale written before the identity was frozen: the numbers above are today's settings, not the
+     *  ones the paper was issued under */
+    frozen?: boolean;
+  } | null;
   customer_id: number | null;
   customer_name_en: string;
   customer_name_ar: string;
@@ -127,6 +141,10 @@ export interface SaleRecord {
   /** insurance split of the invoice; null when the sale was not insured */
   insurance?: { company_name_en: string; company_name_ar: string; member_no: string; coverage_pct: number; company_share: number; customer_share: number; outstanding: number } | null;
   status: string;
+  /** what came back on this invoice: the money the returns posted (the sum of `sale_returns.refund_amount`) and
+   *  whether every line came back, so the history row can say "partially refunded 68.00" instead of "completed"
+   *  (#2393). Absent on payloads that do not carry it, such as the checkout answer. */
+  refund?: { state: 'none' | 'partial' | 'full'; count: number; amount: number } | null;
   loyalty_points_earned: number;
   loyalty_points_redeemed: number;
   notes: string;

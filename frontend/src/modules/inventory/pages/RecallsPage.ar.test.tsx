@@ -89,8 +89,8 @@ describe('RecallsPage (Arabic)', () => {
 
   it('shows the Arabic empty states for open and closed recalls', async () => {
     stub([]);
-    expect(await screen.findByText('مفيش سحوبات مفتوحة.')).toBeInTheDocument();
+    expect(await screen.findByText('لا توجد سحوبات مفتوحة')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'مغلقة' }));
-    expect(await screen.findByText('مفيش سحوبات مغلقة.')).toBeInTheDocument();
+    expect(await screen.findByText('لا توجد سحوبات مغلقة')).toBeInTheDocument();
   });
 });

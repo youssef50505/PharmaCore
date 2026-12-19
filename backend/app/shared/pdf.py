@@ -2,6 +2,7 @@
 Moved out of shared/services.py so the ORM helpers and the PDF stack do not share a module; services.py
 re-exports every name here, so existing imports keep working."""
 import io
+import json
 import logging
 import re
 import sys
@@ -23,6 +24,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.models import Sale
+from app.shared.eta_identity import branch_identity
 from app.shared.values import D, money_round, refund_tax as refund_tax_of
 
 
@@ -425,10 +427,37 @@ def _word_ar(value: str, table: dict) -> str:
     return table.get(str(value or "").strip().lower(), value)
 
 
+_QTY_WITH_NOTE = re.compile(r"^\s*(?P<count>\S+)\s+(?P<unit>\S+)\s*\((?P<note>[^()]*)\)\s*$")
+
+
 def _qty_ar(text: str) -> str:
-    """`1 box` said in Arabic; a unit the map does not know is left exactly as it was written."""
-    number, _, unit = str(text).partition(" ")
-    return f"{number} {_UNIT_AR[unit.lower()]}" if unit.lower() in _UNIT_AR else str(text)
+    """`1 box` said in Arabic; a unit the map does not know is left exactly as it was written.
+
+    A strip sale prints the tablet count beside the strip - `sold_unit_qty` hands back "1 strip (12 tablets)" - and
+    the word after the first space is then `strip (12 tablets)`, which is in no map: the whole cell came back in
+    English on a paper that is otherwise Arabic (#2653). The parenthetical is read the same way as the rest of the
+    cell, so the count inside it and the unit it names are translated too."""
+    raw = str(text)
+    note = _QTY_WITH_NOTE.match(raw)
+    if note:
+        count, unit = note.group("count"), note.group("unit")
+        inner_count, _, inner_unit = note.group("note").strip().partition(" ")
+        unit_ar = _UNIT_AR.get(unit.lower())
+        inner_ar = _UNIT_AR.get(inner_unit.strip().lower())
+        if unit_ar and inner_ar and inner_count.strip():
+            return f"{count} {unit_ar} ({inner_count.strip()} {inner_ar})"
+        return raw
+    number, _, unit = raw.partition(" ")
+    return f"{number} {_UNIT_AR[unit.lower()]}" if unit.lower() in _UNIT_AR else raw
+
+
+def money_cell(amount, ar: bool) -> str:
+    """A money cell on a paper: the amount at two decimals and the currency in the paper's language.
+
+    Every row that prints a currency goes through here, so the cells cannot drift apart one f-string at a time
+    (#2653). The value is the logical string - the number first, the currency after it - and the Arabic paper's
+    right-to-left layout puts the number at the reading edge, where a reader meets it first."""
+    return f"{D(amount):.2f} {'ج.م' if ar else 'EGP'}"
 
 
 def _receipt_label(text: str, ar: bool) -> str:
@@ -478,8 +507,7 @@ def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
         rows.append(["", "", "", label("Discount"), f"-{total_discount:.2f}"])
     if sale.tax_amount > 0:
         rows.append(["", "", "", label("Tax"), f"{sale.tax_amount:.2f}"])
-    rows.append(["", "", "", label("TOTAL"),
-                 f"{sale.total_amount:.2f} {'ج.م' if ar else 'EGP'}"])
+    rows.append(["", "", "", label("TOTAL"), money_cell(sale.total_amount, ar)])
     wallet_fee = D(getattr(sale, "wallet_fee", 0) or 0)
     if wallet_fee > 0:
         # a wallet payment carries the provider's fee on top of the bill (settings wallet_fee_pct): without its own
@@ -535,15 +563,33 @@ def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
     return rows
 
 
+def _return_rails(ret) -> dict:
+    """The stored per-rail split of a return, or {} when the row carries none (its own refund_method is the rail)."""
+    raw = getattr(ret, "rails", None)
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    out = {}
+    for method, amount in parsed.items():
+        try:
+            value = D(amount)
+        except Exception:
+            continue
+        if value > 0:
+            out[str(method)] = value
+    return out
+
+
 def _refund_label(ret) -> str:
     """The rail a return went back on; a split-tender sale's return lists each rail with its amount."""
-    import json
-    try:
-        rails = json.loads(ret.rails) if getattr(ret, "rails", None) else None
-    except ValueError:
-        rails = None
+    rails = _return_rails(ret)
     if rails:
-        return " + ".join(f"{m.upper()} {D(v):.2f}" for m, v in rails.items())
+        return " + ".join(f"{m.upper()} {v:.2f}" for m, v in rails.items())
     return (ret.refund_method or "cash").upper()
 
 
@@ -570,13 +616,26 @@ def return_batch_number(i) -> str:
     return (getattr(batch, "batch_number", "") or "") if batch is not None else ""
 
 
+CONDITION_LABELS = {"sellable": "", "opened": "opened", "damaged": "damaged", "expired": "expired"}
+
+
+def unit_with_condition(item) -> str:
+    """The unit column of a return line: the unit, and the condition it came back in when that is not sellable."""
+    unit = item.unit or "box"
+    label = CONDITION_LABELS.get((getattr(item, "condition", None) or "sellable"), "")
+    return f"{unit} ({label})" if label else unit
+
+
 def _return_receipt_rows(ret) -> List[List[str]]:
     """The return receipt's table rows (the PDF builder and the tests share them)."""
     rows = [
         [
             i.medicine.name_en if i.medicine else "",
             return_batch_number(i),
-            i.unit or "box",
+            # what condition the goods came back in, on the paper: a damaged or opened unit is refunded and stays off
+            # the sellable shelf, and the voucher is the customer's copy of that (#2014). A sellable line, and every
+            # row written before the column existed, prints the unit alone.
+            unit_with_condition(i),
             str(i.quantity),
             refund_unit_price_text(i.amount, i.quantity),
             f"{i.amount:.2f}",
@@ -592,7 +651,7 @@ def _return_receipt_rows(ret) -> List[List[str]]:
     if refund_tax > 0:
         rows.append(["", "", "", "", "Net", f"{refund - refund_tax:.2f}"])
         rows.append(["", "", "", "", "VAT", f"{refund_tax:.2f}"])
-    rows.append(["", "", "", "", "Refund total", f"{refund:.2f} EGP"])
+    rows.append(["", "", "", "", "Refund total", money_cell(refund, False)])
     if getattr(ret, "company_part", None) and D(ret.company_part) > 0:
         rows.append(["", "", "", "", "Insurer share", f"{D(ret.company_part):.2f}"])
     if getattr(ret, "debt_part", None) is not None:
@@ -648,6 +707,63 @@ def payment_label(sale) -> str:
     if len(legs) > 1:
         return " + ".join(method.upper() for method, _ in legs)
     return (sale.payment_method or "cash").upper()
+
+
+def receipt_copy_line(when, lang: str = "en") -> str:
+    """The stamp on a second or later print of one invoice (#1700).
+
+    The date it prints is the print's own, not the sale's: two papers that differ only by a marker buried in the
+    header's metadata cannot be told apart at a glance, which is the whole point of the marker."""
+    stamp = when.strftime("%Y-%m-%d %H:%M")
+    return f"نسخة — طُبعت {stamp}" if str(lang).lower() == "ar" else f"COPY - printed {stamp}"
+
+
+def receipt_refund_line(returns, lang: str = "en", insurer: str = "") -> str:
+    """What came back on a refunded invoice - each part by name, and the day - one clause per return (#1700).
+
+    A reprint that only says "Status: REFUNDED" above the original total leaves the customer unable to tell what he
+    got back and on which rail.
+
+    Every figure is read from the return's own stored parts: the per-rail split in `SaleReturn.rails`, the insurer's
+    share in `company_part`, the balance it paid down in `debt_part`. Nothing is derived by subtracting from
+    `refund_amount`: on a plain cash sale that arithmetic happens to land on the cash, and it stops landing the day a
+    refund goes back over a wallet or against a balance, so the paper would print a figure stored nowhere. An insured
+    refund is the case that showed it: the paper said "Refunded: 68.00 EGP by cash" when 34.00 was cash and 34.00 went
+    back to the insurer (#1708). A row written before `rails` existed falls back to its single `refund_method` at the
+    figure the drawer counts (`shift_read_model.return_cash_part`), and when the named parts do not add up to
+    `refund_amount` the paper says a part is not distributed instead of printing a number that completes it."""
+    ar = str(lang).lower() == "ar"
+    clauses = []
+    for ret in returns:
+        when = ret.created_at.strftime("%Y-%m-%d %H:%M")
+        refund = D(ret.refund_amount)
+        company = D(getattr(ret, "company_part", 0) or 0)
+        debt_part = getattr(ret, "debt_part", None)
+        debt = D(debt_part) if debt_part is not None else None
+        parts = []  # (amount, label)
+        rails = _return_rails(ret)
+        if rails:
+            for method, amount in rails.items():
+                parts.append((amount, _word_ar(method, _SALE_PAYMENT_AR) if ar else f"by {method}"))
+        else:
+            # no stored split: the row's own method is its one rail, at the figure the drawer hands back
+            method = str(getattr(ret, "refund_method", "") or "cash")
+            handed_back = refund - company - (debt or Decimal("0"))
+            if handed_back > 0:
+                parts.append((handed_back, _word_ar(method, _SALE_PAYMENT_AR) if ar else f"by {method}"))
+        if company > 0:
+            parts.append((company, (f"لـ {insurer}" if insurer else "للتأمين") if ar
+                          else (f"to {insurer}" if insurer else "to the insurer")))
+        if debt is not None and debt > 0:
+            parts.append((debt, "سداد على الحساب" if ar else "settled against the balance"))
+        unit = "ج.م" if ar else "EGP"
+        body = ("، " if ar else ", ").join(f"{amount:.2f} {unit} {label}" for amount, label in parts)
+        if sum((amount for amount, _label in parts), Decimal("0")) != refund:
+            gap = (f"جزء من {refund:.2f} ج.م مش موزّع" if ar
+                   else f"part of {refund:.2f} EGP is not distributed")
+            body = f"{body}؛ {gap}" if (ar and body) else f"{body}, {gap}" if body else gap
+        clauses.append(f"{body} بتاريخ {when}" if ar else f"{body} on {when}")
+    return ("المرتجع: " if ar else "Refunded: ") + ("؛ " if ar else "; ").join(clauses)
 
 
 def receipt_eta_notice(eta: dict[str, str]) -> tuple[str, str]:
@@ -794,7 +910,7 @@ def shop_tax_number(settings: Mapping[str, str]) -> str:
     return (settings.get("tax_number") or "").strip()
 
 
-def shop_identity_extra(settings: dict, lang: str = "en") -> List:
+def shop_identity_extra(settings: dict, lang: str = "en", identity_note: str = "") -> List:
     """Who issued the paper, and its tax registration, for documents that are not receipts.
 
     A credit note handed to a supplier carried neither the pharmacy's name nor its tax registration, and a document
@@ -814,7 +930,8 @@ def shop_identity_extra(settings: dict, lang: str = "en") -> List:
     if name:
         style = ParagraphStyle("shopname", fontName=bold, fontSize=10.5, leading=13, alignment=align)
         out.append(_identity_paragraph(name, style, fonts))
-    return out + _shop_line(settings, ar, base, bold, align, fonts)
+    out += _shop_line(settings, ar, base, bold, align, fonts)
+    return out + _identity_note_line(identity_note, base, align, fonts)
 
 
 def _shop_line(settings: dict, ar: bool, base_font: str, bold_font: str, align, use_font: bool = False) -> List:
@@ -837,11 +954,110 @@ def _shop_line(settings: dict, ar: bool, base_font: str, bold_font: str, align, 
     return [_identity_paragraph(" | ".join(parts), style, use_font)]
 
 
+_SELLER_LABELS = {
+    "en": {"seller": "Seller", "tax": "Tax registration", "address": "Address", "phone": "Phone"},
+    "ar": {"seller": "المُصدر", "tax": "الرقم الضريبي", "address": "العنوان", "phone": "هاتف"},
+}
+
+
+def seller_identity_rows(settings: Mapping[str, str], branch=None, lang: str = "en") -> List[tuple[str, str]]:
+    """Who issued this paper: the shop's name, its tax registration, the branch's address and its phone.
+
+    A purchase order goes to a supplier and a customer statement goes to a customer; neither carried the seller at
+    all, so a supplier holding the order could not tell which registered shop it came from (#2594). The four values
+    come from the same settings the receipts read, and an empty one is left out rather than printed as a blank label
+    (#1756): a page that says "Tax registration:" with nothing after it looks complete and is not.
+
+    There is no pharmacy address setting in this product, so the address is the branch's own, the same one the
+    e-receipt prints.
+    """
+    ar = str(lang).lower().startswith("ar")
+    labels = _SELLER_LABELS["ar" if ar else "en"]
+    name = (settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en") or "") if ar else \
+        (settings.get("pharmacy_name_en") or settings.get("pharmacy_name_ar") or "")
+    identity = branch_identity(settings, branch)
+    address = " ".join(x for x in (
+        identity.get("street"), identity.get("building_number"), identity.get("region_city"),
+        identity.get("governorate"), identity.get("postal_code"),
+    ) if x)
+    rows = [
+        (labels["seller"], (name or "").strip()),
+        (labels["tax"], shop_tax_number(settings)),
+        (labels["address"], address.strip()),
+        (labels["phone"], (settings.get("phone") or "").strip()),
+    ]
+    return [(label, value) for label, value in rows if value]
+
+
+def seller_block(settings: Mapping[str, str], note: str = "", lang: str = "en", branch=None) -> List:
+    """The seller block as flowables, with the sentence a paper carries when the identity was not frozen at issue."""
+    ar = str(lang).lower().startswith("ar")
+    fonts = _register_fonts()
+    base = "PCSans" if fonts else "Helvetica"
+    align = TA_RIGHT if ar else TA_LEFT
+    style = ParagraphStyle("seller", fontName=base, fontSize=8.6, leading=11.6, alignment=align)
+    out = [_identity_paragraph(f"{label}: {value}", style, fonts) for label, value in
+           seller_identity_rows(settings, branch, lang)]
+    return out + _identity_note_line(note, base, align, fonts)
+
+
+def _identity_note_line(text: str, base_font: str, align, use_font: bool = False) -> List:
+    """The line a document carries when its identity was never frozen (#2245, #2462).
+
+    A paper issued before the identity was stored cannot be recovered: the identity it was issued under was never
+    written down. It keeps printing the current settings and says so on its own line, because a reprint that
+    silently shows today's identity is the defect the frozen row exists to remove. The sentence is the same on every
+    document and it is never left out.
+    """
+    if not text:
+        return []
+    style = ParagraphStyle("idnote", fontName=base_font, fontSize=7.0, leading=9.2, alignment=align,
+                           textColor=colors.HexColor("#8a1c1c"))
+    return [_identity_paragraph(text, style, use_font)]
+
+
+def _copy_marker_box(text: str, bold_font: str, align, use_font: bool = False) -> List:
+    """The copy stamp as its own boxed line (#1700).
+
+    It is a box rather than a clause appended to the header line for two reasons a reader sees immediately: a clause
+    among the invoice's metadata reads as more metadata, and on the Arabic paper a Latin clause inside the Arabic
+    header breaks the line's direction, so the refund and copy clauses jumped to the left edge and the header's own
+    fields lost their order."""
+    style = ParagraphStyle("copy", fontName=bold_font, fontSize=9.6, leading=12.6, alignment=align,
+                           textColor=colors.HexColor("#9F1239"))
+    # The box hugs its own words and sits on the paper's reading edge, so it reads as a stamp and not as a table row
+    # that lost its columns: a full-width band with the words pushed to one end is the shape #2098 removed from the
+    # totals rows.
+    shaped = shape_ar(str(text)) if (use_font and re.search(r"[\u0600-\u06FF]", str(text))) else str(text)
+    width = min(pdfmetrics.stringWidth(shaped, bold_font, 9.6) + 20, 532)
+    box = Table([[_identity_paragraph(text, style, use_font)]], colWidths=[width],
+                hAlign="RIGHT" if align == TA_RIGHT else "LEFT")
+    box.setStyle(TableStyle([
+        ("BOX", (0, 0), (-1, -1), 1.1, colors.HexColor("#FB7185")),
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FFF1F2")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 7), ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+        ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    return [box, Spacer(1, 5)]
+
+
+def _refund_note_line(text: str, bold_font: str, align, use_font: bool = False) -> List:
+    """The refund clause on its own line, above the items, where a reprint of a refunded invoice says what came back."""
+    style = ParagraphStyle("rfnd", fontName=bold_font, fontSize=8.8, leading=11.4, alignment=align,
+                           textColor=colors.HexColor("#9A3412"))
+    return [_identity_paragraph(text, style, use_font), Spacer(1, 3)]
+
+
 def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[dict[str, str]] = None,
-                           lang: str = "en") -> bytes:
+                           lang: str = "en", identity_note: str = "",
+                           copy_line: Optional[str] = None, refund_line: Optional[str] = None) -> bytes:
     """The customer's slip. `lang="ar"` prints it in Arabic - title, headers, item names, customer and totals - in a
     font that has Arabic glyphs and with a ToUnicode map that gives the letters back to anything reading the text out
-    of the PDF (#1497). The English paper is unchanged word for word."""
+    of the PDF (#1497). The English paper is unchanged word for word.
+
+    `copy_line` marks a second or later print: two papers with one invoice number and no marker leave the pharmacy
+    unable to say which is the original (#1700). `refund_line` says what came back to the customer - amount, rail and
+    date - because a reprint of a refunded sale otherwise shows the original total with nothing about the refund."""
     ar = lang == "ar"
     pharmacy_name = ((settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en")) if ar
                      else settings.get("pharmacy_name_en", "PharmaCore Pharmacy"))
@@ -863,7 +1079,13 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[d
     ar_fonts = ar and _register_arabic_fonts()
     base = ("PCAr" if ar_fonts else "PCSans") if fonts else "Helvetica"
     bold = ("PCAr-Bold" if ar_fonts else "PCSans-Bold") if fonts else "Helvetica-Bold"
-    extra = _shop_line(settings, ar, base, bold, TA_RIGHT if ar else TA_LEFT, fonts)
+    extra: List = []
+    if copy_line:
+        extra += _copy_marker_box(copy_line, bold, TA_RIGHT if ar else TA_LEFT, fonts)
+    if refund_line:
+        extra += _refund_note_line(refund_line, bold, TA_RIGHT if ar else TA_LEFT, fonts)
+    extra += _shop_line(settings, ar, base, bold, TA_RIGHT if ar else TA_LEFT, fonts)
+    extra += _identity_note_line(identity_note, base, TA_RIGHT if ar else TA_LEFT, fonts)
     extra += _eta_block(eta, base, bold, TA_RIGHT if ar else TA_LEFT, fonts, lang=lang) if eta else []
     title = f"{pharmacy_name} — إيصال بيع" if ar else f"{pharmacy_name} — Sales Receipt"
     return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra, arabic_face=ar,

@@ -18,7 +18,7 @@ const AUTHORITY: Record<string, 'insurance' | 'tax' | 'employer'> = {
   '2200': 'insurance', '2210': 'tax', '2220': 'employer',
 };
 const ERROR_TEXT: Record<string, [string, string]> = {
-  no_statutory_dues: ['Nothing is left to pay on this one.', 'مفيش باقي على الجهة دي.'],
+  no_statutory_dues: ['Nothing is left to pay on this one.', 'لا يوجد باقي على الجهة دي.'],
   settlement_exceeds_balance: ['The amount is more than what is still owed.', 'المبلغ أكبر من الباقي المستحق.'],
   settlement_amount_too_small: ['Enter an amount of 0.01 or more.', 'اكتب مبلغ 0.01 أو أكتر.'],
   settlement_split_mismatch: ['The shares do not add up to the remittance amount.', 'مجموع الجهات مش مساوي لمبلغ التوريد.'],
@@ -32,7 +32,10 @@ const METHODS: [string, string][] = [['bank_transfer', 'تحويل بنكي'], [
 export const StatutoryDuesPanel: React.FC = () => {
   const { lang } = useApp();
   const pick = (en: string, ar: string) => (lang === 'ar' ? ar : en);
-  const money = (v: number) => formatEGP(Number(v || 0), lang);
+  // a figure the server did not send is not 0.00: `v || 0` turns an absent amount into a zero and prints it with
+  // the same confidence as a real one, so the reader cannot tell the two apart. Say the figure is missing.
+  const money = (v: number | null | undefined) =>
+    (v === null || v === undefined ? pick('not recorded', 'غير مسجل') : formatEGP(v, lang));
   const [rows, setRows] = useState<Payable[]>([]);
   const [total, setTotal] = useState(0);
   const [history, setHistory] = useState<Settlement[]>([]);
@@ -159,7 +162,7 @@ export const StatutoryDuesPanel: React.FC = () => {
         </div>
         {rows.length === 0 || total <= 0 ? (
           <div className="mt-3 text-sm text-slate-500" data-testid="dues-empty">
-            {pick('Nothing is owed right now.', 'مفيش مستحقات دلوقتي.')}
+            {pick('Nothing is owed right now.', 'لا توجد مستحقات دلوقتي.')}
           </div>
         ) : (
           <table className="w-full mt-3 text-sm">
