@@ -58,3 +58,4 @@ backend/data/
 backend/backups/
 coverage/
 backend/venv-link
+backend/.sandbox-venv/

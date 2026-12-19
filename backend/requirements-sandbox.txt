@@ -1,0 +1,55 @@
+# Sandbox requirements - NOT the app's dependencies, and never used by CI.
+#
+# CI, Docker and every real install use requirements.txt + requirements-dev.txt. This file exists for
+# sandboxes and offline machines whose Python package index is older than the pins in requirements.txt:
+# there, `pip install -r requirements-dev.txt` fails outright on seven packages because the index has no
+# such version. This file is the closest set that index can actually produce, and it imports and runs the
+# suite. Verified 2026-12-19 on Python 3.10 with a mirror whose newest versions were the ones listed here:
+# 5,806 tests collect and a 20-file slice (124 tests) runs green in 39 s.
+#
+# What diverges from requirements.txt, and why (pin in requirements.txt -> pin here -> why):
+#   fastapi==0.165.0            -> 0.162.5   index stops at 0.162.5
+#   starlette==1.10.0           -> 1.7.0     index stops at 1.7.0
+#   sqlalchemy==2.1.9           -> 2.0.59    index stops at 2.0.59
+#   uvicorn[standard]==0.55.0   -> 0.54.0    index stops at 0.54.0
+#   python-multipart==0.0.34    -> 0.0.32    index stops at 0.0.32
+#   reportlab==5.1.3            -> 5.1.0     index stops at 5.1.1, and 5.1.1 requires pillow>=13
+#   pillow==13.0.0              -> 12.3.0    index stops at 12.3.0
+#   httpx2==2.16.2 (dev)        -> 2.14.0    index stops at 2.14.0
+#
+# A green run here is a weaker claim than CI's. These are not the versions a pharmacy runs. Report it as
+# "sandbox: 124 passed" and never as "the suite passes"; the CI run on the pull request is the real gate.
+#
+# Regenerate when the index catches up: try requirements-dev.txt first, and if pip reports missing
+# versions, take the highest the index offers for each one and record the substitution above.
+
+# --- runtime (requirements.txt) ---
+fastapi==0.162.5
+# FastAPI 0.165's telemetry middleware calls opentelemetry._logs.get_logger(name, version, provider)
+# positionally; opentelemetry-api 1.46.0 made those keyword-only. Same pair as requirements.txt.
+opentelemetry-api==1.45.3
+starlette==1.7.0
+uvicorn[standard]==0.54.0
+sqlalchemy==2.0.59
+pydantic==2.14.4
+python-multipart==0.0.32
+PyJWT==2.15.1
+reportlab==5.1.0
+openpyxl==3.1.5
+psycopg2-binary==2.9.13
+psycopg[binary]==3.3.9
+sentry-sdk==3.0.2
+arabic-reshaper==3.1.0
+python-bidi==0.6.12
+alembic==1.20.1
+cryptography==50.0.2
+pillow==12.3.0
+tzdata==2026.6
+httpx==0.29.0
+
+# --- dev (requirements-dev.txt) ---
+pytest==9.2.0
+pytest-timeout==2.4.0
+httpx2==2.14.0
+pytest-cov==7.1.0
+zxing-cpp==3.1.1

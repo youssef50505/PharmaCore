@@ -1,6 +1,6 @@
 # Running the gates locally
 
-While GitHub Actions is unavailable (billing), these are the local gates a PR must pass before merging. Run them on the PR branch after merging current `main` into it.
+These are the local gates a PR must pass before merging. Run them on the PR branch after merging current `main` into it. GitHub Actions is the gate that decides: the required checks have to be green on the head commit, so run these locally first rather than paying a round trip for a red check.
 
 ## Timestamps in tests: use the app clock, never the host clock
 
@@ -78,6 +78,34 @@ pip install -r requirements-dev.txt   # requirements.txt + pytest + httpx
 python -m pytest tests -q             # ~6 minutes on one CPU
 python -m pytest tests/test_x.py -q   # one file while developing
 ```
+
+### A sandbox whose package index is older than `requirements.txt`
+
+A container or offline machine sometimes has a Python package index that carries none of the newest pins:
+no `fastapi 0.165.0`, no `sqlalchemy 2.1.9`, no `pillow 13.0.0`. `pip install -r requirements-dev.txt` then
+fails on the whole file, and every session spends twenty minutes discovering the same seven packages.
+
+`backend/requirements-sandbox.txt` is the set such an index can actually produce, with each divergence from
+`requirements.txt` written down next to the version. One command installs it into its own virtualenv and runs
+the tests from it:
+
+```bash
+./scripts/verify-sandbox.sh --install                 # create backend/.sandbox-venv and install
+./scripts/verify-sandbox.sh                           # whole backend suite in that venv
+./scripts/verify-sandbox.sh tests/test_health.py -q   # one file; args go straight to pytest
+./scripts/verify-sandbox.sh tests -q -k attendance    # a keyword slice
+```
+
+It prints the library versions it runs with, because the numbers mean nothing without them.
+
+**A green sandbox run is a weaker claim than CI's.** Different library versions, no PostgreSQL, no
+Playwright, no Electron. Write it as `sandbox: 124 passed, 0 skipped`, never as "the suite passes". The
+required checks on the pull request are still the gate.
+
+What the sandbox costs, measured on a two-core 1 GB container on 2026-12-19: installing the set takes about
+15 s, the suite collects 5,806 tests in 7 s, and the whole suite is roughly 22 minutes there rather than the
+six minutes one CPU takes on a normal machine. That is why a session runs a file or a keyword slice and
+leaves the full suite to CI.
 
 If a file passes alone but fails in the full run, it leaked state or relied on another file's data: fix the file (give it its own engine or reset in `conftest.py`), do not go back to one process per file.
 
