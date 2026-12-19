@@ -61,8 +61,11 @@ class ReturnAfterPriceChangeTests(unittest.TestCase):
         body = r.json()
         return body["id"], body["items"][0]["id"], body["total_amount"]
 
-    def _reprice(self, selling_price: float) -> None:
-        r = self.c.put(f"/api/medicines/{self.med_id}", headers=self.h, json={"selling_price": selling_price})
+    def _reprice(self, selling_price: float, approved: bool = False) -> None:
+        body = {"selling_price": selling_price}
+        if approved:  # the move is past the limit: only the test that means it asks for the approval
+            body["allow_large_price_change"] = True
+        r = self.c.put(f"/api/medicines/{self.med_id}", headers=self.h, json=body)
         self.assertEqual(200, r.status_code, r.text)
 
     def _figures(self) -> dict:
@@ -76,7 +79,7 @@ class ReturnAfterPriceChangeTests(unittest.TestCase):
         sale_id, item_id, total = self._sale(3, "tablet")
         self.assertAlmostEqual(total, 20.40, places=2, msg="three tablets at 6.80")
 
-        self._reprice(100.00)  # a box of ten is now 100.00, so a tablet is 10.00
+        self._reprice(100.00, approved=True)  # a box of ten is now 100.00, so a tablet is 10.00
 
         back = self._return(sale_id, item_id, 1)
         self.assertEqual(200, back.status_code, back.text)
@@ -92,7 +95,7 @@ class ReturnAfterPriceChangeTests(unittest.TestCase):
     def test_an_exchange_is_a_return_at_the_old_price_and_a_sale_at_the_new_one(self):
         sale_id, item_id, total = self._sale(3, "tablet")
         self.assertAlmostEqual(total, 20.40, places=2)
-        self._reprice(100.00)  # a tablet is now 10.00
+        self._reprice(100.00, approved=True)  # a tablet is now 10.00
 
         back = self._return(sale_id, item_id, 3)
         self.assertEqual(200, back.status_code, back.text)

@@ -148,8 +148,8 @@ def test_the_arabic_headers_are_read_as_the_same_columns(api):
 
 # -- the rule the form already applies ---------------------------------------
 def test_a_stocked_medicine_keeps_its_pack_and_the_answer_says_so(api):
-    data = "barcode,name_en,strips_per_box,tablets_per_strip,quantity,expiry_date\n" \
-           "STOCKED-1,Stocked Pack Med,3,10,5,2027-06-30\n"
+    data = "barcode,name_en,strips_per_box,tablets_per_strip,quantity,expiry_date,batch_number\n" \
+           "STOCKED-1,Stocked Pack Med,3,10,5,2027-06-30,STOCK-LOT-1\n"
     assert api.upload(data.encode()).status_code == 200
     assert (api.med("STOCKED-1")["strips_per_box"], api.med("STOCKED-1")["tablets_per_strip"]) == (3, 10)
 
@@ -159,6 +159,18 @@ def test_a_stocked_medicine_keeps_its_pack_and_the_answer_says_so(api):
     assert any(w["code"] == "pack_kept_with_stock" and w.get("row") == 2 for w in body.get("warnings", [])), body
     row = api.med("STOCKED-1")
     assert (row["strips_per_box"], row["tablets_per_strip"]) == (3, 10), "a stocked medicine must keep its pack"
+
+
+# -- the lot rule, on the same file -------------------------------------------
+def test_a_stocked_row_without_a_batch_number_is_refused_and_names_the_row_and_column(api):
+    """A quantity is stock under a lot, and the lot number is what a recall looks up (#1462). A row with stock and
+    no batch number is refused instead of being given a made-up number, and the answer says where."""
+    r = api.upload(b"barcode,name_en,quantity,expiry_date\nNOBATCH-1,No Batch Med,5,2027-06-30\n")
+    assert (r.status_code, r.json().get("code")) == (400, "csv_batch_missing"), r.text
+    detail = r.json()["detail"]
+    assert "batch_number" in detail and "Row 2" in detail, detail
+    assert any("\u0600" <= ch <= "\u06ff" for ch in detail), "the answer must also say it in Arabic"
+    assert api.med("NOBATCH-1") is None, "nothing may be imported by a refused file"
 
 
 # -- and the point of all of it: the strip can be sold -----------------------

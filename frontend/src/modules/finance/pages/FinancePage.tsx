@@ -6,6 +6,7 @@ import { parseMoney } from '@/shared/lib/countInput';
 import { Plus, FileDown } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from '@/shared/ui/charts';
 import { apiDownload, apiRequest, retryKeyFor } from '@/shared/api/api';
+import { IdempotencyBanner, refusalOf, IdempotencyRefusalKind } from '@/shared/ui/IdempotencyBanner';
 import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { formatDate, formatNum, formatPct } from '@/shared/i18n/i18n';
@@ -14,6 +15,14 @@ import { LoadError } from '@/shared/ui/LoadError';
 import { EInvoicePanel } from '@/modules/finance/components/EInvoicePanel';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { isOwnerRole } from '@/shared/lib/roles';
+
+/** True when the amount is a whole number of piasters (two decimals at most), the smallest money unit. */
+export const isWholePiasters = (amount: number): boolean =>
+  Math.abs(amount * 100 - Math.round(amount * 100)) < 1e-6;
+
+/** The rows' total in whole piasters: the sum of money cannot drift a piastre from the rows it adds up. */
+export const sumPiasters = (rows: { amount?: number | string | null }[]): number =>
+  rows.reduce((a, r) => a + Math.round(Number(r.amount || 0) * 100), 0) / 100;
 
 export const FinancePage: React.FC = () => {
   const { lang, pick, money, branches, selectedBranchId, notify, user } = useApp();
@@ -65,7 +74,7 @@ export const FinancePage: React.FC = () => {
 
   const shownExpenses: any[] = (data?.expenses || []).filter((e: any) =>
     (!fCat || e.category === fCat) && (!fText || matchesSearch(e.description, fText)));
-  const shownTotal = shownExpenses.reduce((a: number, e: any) => a + Number(e.amount || 0), 0);
+  const shownTotal = sumPiasters(shownExpenses);
   const exportCsv = async () => {
     // the page holds only the newest 100 expenses: when the period has more, the CSV asks for all of them
     let source: any[] = data?.expenses || [];
@@ -90,6 +99,14 @@ export const FinancePage: React.FC = () => {
     a.href = URL.createObjectURL(blob); a.download = 'expenses.csv'; a.click(); URL.revokeObjectURL(a.href);
   };
 
+  // An idempotency refusal on a money write from this page: the first call is still running, its key already
+  // belongs to a recorded document, or nobody knows whether it was saved. Kept on screen, not in a toast.
+  const [idemRefusal, setIdemRefusal] = useState<{ kind: IdempotencyRefusalKind; message: string } | null>(null);
+  const noteRefusal = (err: any) => {
+    const r = refusalOf(err);
+    if (r) setIdemRefusal({ kind: r.kind, message: r.message });
+  };
+
   useEffect(() => {
     load();
   }, [days, selectedBranchId, dFrom, dTo, tick]);
@@ -102,6 +119,7 @@ export const FinancePage: React.FC = () => {
       load();
     } catch (err: any) {
       notify(err?.code === 'period_closed' ? (lang === 'ar' ? 'الشهر المحاسبي ده مقفول. أعد فتحه من دفتر الأستاذ (قفل الشهور) الأول.' : 'This accounting month is closed. Reopen it in the Ledger (Month close) first.') : err.message, 'error');
+      noteRefusal(err);
     }
   };
 
@@ -122,6 +140,7 @@ export const FinancePage: React.FC = () => {
       await apiDownload(`/api/reports/export?${qs.toString()}`, 'financial_report.pdf');
     } catch (err: any) {
       notify(err?.code === 'period_closed' ? (lang === 'ar' ? 'الشهر المحاسبي ده مقفول. أعد فتحه من دفتر الأستاذ (قفل الشهور) الأول.' : 'This accounting month is closed. Reopen it in the Ledger (Month close) first.') : err.message, 'error');
+      noteRefusal(err);
     }
   };
 
@@ -140,8 +159,16 @@ export const FinancePage: React.FC = () => {
       notify(tr('Enter an amount of 0.01 or more.', 'اكتب مبلغ صحيح (0.01 أو أكتر).'), 'error');
       return;
     }
+    // A piastre is the smallest money unit and the column keeps two decimals: 12.345 used to be stored as 12.35,
+    // a figure the person never typed. Refuse it here so the message comes before the server sees it.
+    if (!isWholePiasters(amount)) {
+      notify(tr('Enter the amount in whole piasters: two decimals at most.',
+                'اكتب المبلغ بالقروش الصحاح: خانتين عشريتين على الأكبر.'), 'error');
+      return;
+    }
     await guard(async () => {
       setSaving(true);
+      setIdemRefusal(null); // a fresh attempt answers the last refusal
       try {
         const body = JSON.stringify({ ...expForm, branch_id: expBranchId, amount });
         // a retry after a dropped connection carries the same key, so the server never records the expense twice
@@ -152,6 +179,7 @@ export const FinancePage: React.FC = () => {
         load();
       } catch (err: any) {
         notify(err?.code === 'period_closed' ? (lang === 'ar' ? 'الشهر المحاسبي ده مقفول. أعد فتحه من دفتر الأستاذ (قفل الشهور) الأول.' : 'This accounting month is closed. Reopen it in the Ledger (Month close) first.') : err.message, 'error');
+      noteRefusal(err);
       } finally {
         setSaving(false);
       }
@@ -172,6 +200,9 @@ export const FinancePage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {idemRefusal && (
+        <IdempotencyBanner kind={idemRefusal.kind} message={idemRefusal.message} disableSubmit={idemRefusal.kind === 'in-progress'} />
+      )}
       {/* Quick View Tabs (defaults to All so all financial sections remain immediately accessible) */}
       <div className="bg-white rounded-2xl border border-slate-200 p-2 flex flex-wrap gap-1.5" role="tablist" aria-label={tr('Finance sections', 'أقسام الإدارة المالية')}>
         {([
@@ -211,7 +242,7 @@ export const FinancePage: React.FC = () => {
                 days === d ? 'bg-teal-700 text-white' : 'text-slate-600'
               }`}
             >
-              {ar ? `${d} يوم` : `${d}d`}
+              {ar ? `${formatNum(d, lang)} يوم` : `${d}d`}
             </button>
           ))}
         </div>
@@ -368,7 +399,7 @@ export const FinancePage: React.FC = () => {
                 <option value="instapay">InstaPay</option>
               </select>
             </div>
-            <button type="submit" disabled={saving} className="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-bold cursor-pointer">
+            <button type="submit" disabled={saving || !!idemRefusal} className="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-bold cursor-pointer">
               {lang === 'ar' ? 'حفظ المصروف' : 'Save Expense'}
             </button>
           </form>
@@ -388,6 +419,13 @@ export const FinancePage: React.FC = () => {
           </select>
           <input aria-label={tr('Search description', 'بحث في الوصف')} value={fText} onChange={(e) => setFText(e.target.value)} placeholder={tr('Search description', 'بحث في الوصف')} className="px-2 py-1.5 rounded-lg border border-slate-200 text-xs" />
           <span className="text-xs text-slate-500">{tr('Shown total', 'إجمالي المعروض')}: <b className="text-rose-600">{M(shownTotal)}</b></span>
+          {/* the same block the daily closing prints, from the same function: an expense written inside this period
+              and dated another one is stated here instead of meeting the reader on a day it does not belong to */}
+          {(data?.written_here_dated_elsewhere?.count ?? 0) > 0 && (
+            <span data-testid="written-elsewhere" className="text-xs text-amber-700">
+              {tr('Written in this period, dated another', 'مكتوب في الفترة دي ومؤرّخ في يوم تاني')}: {data.written_here_dated_elsewhere.count} · <b>{M(data.written_here_dated_elsewhere.total)}</b>
+            </span>
+          )}
           <button onClick={exportCsv} className="px-3 py-1.5 min-h-10 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">CSV</button>
         </div>
         <table className="w-full text-sm">
@@ -407,10 +445,10 @@ export const FinancePage: React.FC = () => {
               <tr><td colSpan={99} className="px-4 py-8 text-center text-slate-400 text-xs">
                 {fCat || fText ? (
                   <>
-                    <div>{tr('No expenses match this filter', 'مفيش مصروفات مطابقة للفلتر ده')}</div>
+                    <div>{tr('No expenses match this filter', 'لا توجد مصروفات مطابقة للفلتر ده')}</div>
                     <button type="button" onClick={() => { setFCat(''); setFText(''); }} className="mt-2 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">{tr('Clear filter', 'مسح الفلتر')}</button>
                   </>
-                ) : (data?.expenses?.length ? tr('No expenses in this period', 'مفيش مصروفات في الفترة دي') : tr('No expenses recorded yet. Add the first one from the form above.', 'لسه مفيش مصروفات في الفترة دي. سجّل أول مصروف من النموذج.'))}
+                ) : (data?.expenses?.length ? tr('No expenses in this period', 'لا توجد مصروفات في الفترة دي') : tr('No expenses recorded yet. Add the first one from the form above.', 'لا توجد مصروفات في الفترة دي. سجّل أول مصروف من النموذج.'))}
               </td></tr>
             )}
             {shownExpenses.map((e: any) => (

@@ -35,8 +35,8 @@ class StatementPerfTests(unittest.TestCase):
             # ids the demo ones had, and the old debt would then show up on a card that never carried it.
             db.query(PartyOpeningBalance).delete()
             db.query(Customer).delete()
-            for name in ("Small", "Big"):
-                db.add(Customer(name_en=name, name_ar="", phone="01" + str(abs(hash(name)))[:9].zfill(9)))
+            for i, name in enumerate(("Small", "Big"), start=1):
+                db.add(Customer(name_en=name, name_ar="", phone=f"01{i:09d}"))
             db.commit()
             cls.small, cls.big = [c.id for c in db.query(Customer).order_by(Customer.id)]
         finally:

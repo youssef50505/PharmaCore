@@ -19,6 +19,7 @@ from app.main import app  # noqa: E402
 from app.models import Attendance, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
+from support import dec  # noqa: E402
 
 MONTH = "2026-03"
 FIRST, LAST = date(2026, 3, 1), date(2026, 3, 31)
@@ -130,7 +131,7 @@ class ProRataTests(unittest.TestCase):
             from app.models import PayrollPayment
             pay = db.query(PayrollPayment).filter(PayrollPayment.month == MONTH, PayrollPayment.user_id == self.ids["leaver"]).all()
             self.assertEqual(len(pay), 1)  # paid once, not once per attendance day
-            self.assertEqual(pay[0].amount, due[self.ids["leaver"]])
+            self.assertEqual(dec(pay[0].amount), dec(due[self.ids["leaver"]]))
         finally:
             db.close()
 

@@ -31,8 +31,11 @@ function loadAsInspection(): { status: number | null; output: string } {
 describe('the installer build refuses to ship an install that cannot start', () => {
   const engine = path.join(DESKTOP_ROOT, 'sidecar-dist', 'pharmacore-engine');
 
-  it('fails the build when the freeze produced no engine', () => {
-    expect(fs.existsSync(engine), 'this test only means something when the engine is absent, as on a PR runner').toBe(false);
+  // The release workflow freezes the engine into sidecar-dist and only then runs this suite, so on a release runner
+  // the engine is present and the premise of the first test cannot hold - the assertion below failed every release
+  // build (Desktop Release on v2.0.9). Skip it there; the refusal itself stays checked on the PR runners, where the
+  // engine has not been built yet.
+  it.skipIf(fs.existsSync(engine))('fails the build when the freeze produced no engine', () => {
     const { status, output } = loadAsPackagingRun();
     expect(status, `the build config loaded without refusing:\n${output}`).not.toBe(0);
     expect(output).toMatch(/pharmacore-engine/);

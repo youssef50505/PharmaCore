@@ -40,7 +40,7 @@ class RequestContextTests(unittest.TestCase):
         self.assertEqual(r.json()["request_id"], r.headers["x-request-id"])
 
     def test_422_keeps_arabic_detail_and_gains_request_id(self):
-        r = self.c.post("/api/auth/login", json={"username": "admin"})
+        r = self.c.post("/api/auth/login", json={"username": "admin"}, headers={"Accept-Language": "ar"})
         self.assertEqual(r.status_code, 422)
         body = r.json()
         self.assertIsInstance(body["detail"], str)

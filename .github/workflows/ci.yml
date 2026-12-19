@@ -7,7 +7,14 @@ on:
     - cron: "0 0 * * *" # 02:00 Cairo (EET), the nightly full matrix on main
 
 # What runs where:
-#   pull_request  every job below, on the PR head. A new push to the PR cancels the run it supersedes.
+#   pull_request  every job below, on the PR head. A new push to the PR cancels the run it supersedes, which is the
+#                 point of keying the group by the ref: one pull request keeps one live run. The cost of that key is
+#                 that every run of the pull request shares the group, so a rerun of an older attempt joins it and
+#                 cancels the run for the head that matters (#2169: run 47839584320 on b14347ca, 18 of 25 checks
+#                 cancelled 34 seconds in, no second run for that head to replace it). That is handled by policy,
+#                 not by the key: no rerun of an older attempt once a newer push exists. Keying by the commit
+#                 instead was tried and reverted - a superseded run keeps all 28 jobs alive, so every rebase pays
+#                 for a full matrix twice.
 #   push to main  every job below, keyed by the commit, so a merged commit always gets its own complete run.
 #                 Keying by ref alone let a second merge land while the first run was still queued and GitHub
 #                 cancelled the queued one with zero jobs, so that commit had no checks at all and "main is
@@ -22,11 +29,18 @@ on:
 # below). test_deploy_files.py enforces both halves of that.
 #
 # Two lanes, because the queue - not the code - was the bottleneck: a pull request used to carry 26 jobs, and
-# with a dozen PRs open a push to main waited ~20 minutes before its first job even started. The pull request
+# with a dozen PRs open a push to main waited ~20 minutes before its first job even started.
+#
+# Within the pull request lane the heavy jobs ask the `changes` job which paths the run actually has to cover and skip
+# themselves when the answer is "none of mine", so a docs-only pull request costs seconds instead of seventeen jobs.
+# The flags fail open: an unclassified path, a workflow change, a push to main or the nightly run all set `run_all` and
+# the whole matrix runs. A skipped job reports Success, so the required contexts still appear on the commit and a merge
+# is not blocked by a skip; backend/scripts/ci_changed_paths.py holds the classification and its tests drive it. The pull request
 # lane keeps every check that can catch a bad change in minutes, at the same wall time (~10 minutes, set by the
 # py3.12 shards): secret-scan, migration-head, dependency-audit, backend py3.12 (4 shards, the required
 # context), frontend, frontend-tests, desktop, desktop-resilience, e2e, postgres suite (4 shards),
-# postgres-migration-drill and compose-smoke - 17 jobs instead of 26. The full matrix runs on every push to
+# postgres-migration-drill, compose-smoke and guards (the money-zero guard, which reads frontend/src) - 18 jobs
+# instead of 27. The full matrix runs on every push to
 # main and nightly.
 #
 # Main-only, with the reason: backend-313 (the shipped interpreter's full suite, minutes after the merge and
@@ -34,13 +48,21 @@ on:
 # postgres-api-soak (the POS load soak is a soak, not a per-commit check). Nothing else is skipped on a pull
 # request, and no required check is main-only.
 #
+# A skipped required check is a PASS to GitHub, which is why a required check that a path filter skips on a pull
+# request is a delay, not a guard: `frontend`, `frontend-tests` and `desktop` are required and skip on a
+# backend-only diff, and the guarantee they carry lives on main, where every job runs in full. That is on
+# purpose. Never turn a required check main-only on the strength of a comment.
+#
 # There is deliberately NO py3.13 fan-in. A fan-in job is created only after its shards finish, so it always
 # enters at the back of the queue: on 2026-12-06 three main heads sat unfinished for 36 to 64 minutes with
 # every shard green, waiting on the two fan-ins while 20+ runs queued behind them. The py3.13 fan-in was never
 # a required context and its three shards report their own results, so it is gone. The py3.12 fan-in stays
 # because branch protection knows the name "backend (py3.12)".
 # Deliberately NOT on a push to main (they run on the PR that introduced the change, and the merge is those same
-# commits): codeql.yml's analyze jobs (CodeQL scans the PR diff, nightly and weekly) and image-scan.yml.
+# commits): image-scan.yml.
+# codeql.yml goes the other way since 2026-12-07: it analyses the merged tree on a push to main, scoped to the
+# language that merge touched, plus the nightly and weekly whole-tree scans, and no longer runs on a pull
+# request. It is not a required context, so on a pull request it only ever reported after the merge was decided.
 # stuck-run-watchdog.yml runs on its own 15-minute schedule instead: it cancels runs whose jobs have gone quiet,
 # because a job whose runner disappeared holds the queue and timeout-minutes cannot fire without a runner.
 #
@@ -68,7 +90,7 @@ jobs:
     #
     # It can only be wrong in the direction that costs slots, never coverage: when the tip cannot be resolved the
     # answer is "tip" and the full suite runs. backend/scripts/ci_tip_guard.py has the reasoning and the race.
-    # A superseded head cancels its own run instead of letting 17 jobs skip: a skipped matrix still finishes as
+    # A superseded head cancels its own run instead of letting 18 jobs skip: a skipped matrix still finishes as
     # `success` and was read as "main is green". `actions: write` is for that one call, on this job only; if the call
     # fails the jobs skip as before and the summary says so.
     runs-on: ubuntu-latest
@@ -116,6 +138,49 @@ jobs:
             echo
             echo "- this run's head: \`$GITHUB_SHA\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  changes:
+    # Which paths this run actually has to cover, answered before any of the jobs below take a runner.
+    #
+    # The lane used to spend the same 17 jobs on a one-line docs change as on a change to the sale path. With a dozen
+    # pull requests open that made the queue, not the code, the bottleneck: 28 jobs per run against a 40-runner
+    # concurrency is about nineteen runs an hour however fast each job is. This job reads the diff and answers
+    # backend / frontend / desktop / docker, plus `run_all`.
+    #
+    # `run_all` is the fail-open half, and it is the half that matters: a path nobody classified - a root
+    # pyproject.toml, a new top-level directory, a workflow file - sets it, and every job runs. Running nothing is
+    # allowed only when every changed path is positively identified as something that cannot affect a build (docs and
+    # markdown). A push to main and the nightly run always set it, so "main is green" still means the whole matrix ran
+    # on that commit. backend/scripts/ci_changed_paths.py holds the classification and its tests.
+    #
+    # A job skipped by a job-level `if:` reports Success and does not block a merge (GitHub documents skipped as a
+    # successful status), so a required context that is skipped for an irrelevant diff is still a satisfied one. What
+    # must never happen is a required context that is *missing* from the commit: that is why every gated job keeps its
+    # own name and its own row in the run, and why the gate is a condition on the job rather than a path filter on the
+    # workflow.
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.paths.outputs.backend }}
+      frontend: ${{ steps.paths.outputs.frontend }}
+      desktop: ${{ steps.paths.outputs.desktop }}
+      docker: ${{ steps.paths.outputs.docker }}
+      run_all: ${{ steps.paths.outputs.run_all }}
+    steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Which paths changed
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: python backend/scripts/ci_changed_paths.py --event "$EVENT" --base "$BASE_SHA" --head "$HEAD_SHA"
 
   secret-scan:
     # Scans the working tree and the whole git history for tokens, keys and passwords (values are redacted in the log).
@@ -184,6 +249,33 @@ jobs:
         working-directory: frontend
         run: npm audit --audit-level=high
 
+  guards:
+    # The guards that read the frontend, run when the frontend changed.
+    #
+    # backend/tests/test_no_fabricated_money_zero.py scans frontend/src for a money figure the server never sent
+    # printed as 0.00 - but it lives in the backend suite, so a diff that only touches frontend/ skipped it: the
+    # `changes` job answers backend=false, and the shards that carry the guard never start. That is what happened to
+    # #1708: `Number(ret.refund_amount ?? 0)` went into POSReceiptModal.tsx and every pull request check was green,
+    # because the guard that names that line did not run on the pull request that added it. The guard only means
+    # something on the diff it is about, so it gets a job of its own, gated on the frontend.
+    #
+    # Standard library only - the guard needs no database, no service and no install - so the whole job is a checkout
+    # and one second of Python. A test in backend/tests/test_deploy_files.py fails when this job disappears or stops
+    # gating on the frontend.
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.run_all == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: The money-zero guard over frontend/src
+        run: python backend/tests/test_no_fabricated_money_zero.py
+
   backend-312:
     # The backend suite, sharded across runners. One pytest process uses one core, so the old shape (two
     # half-suites inside one job) could never go faster than the runner's core count: the two halves
@@ -193,8 +285,8 @@ jobs:
     # The required check names stay the same, because each required name is a fan-in job that needs every
     # shard of its Python version (see "backend (py3.12)" below).
     name: backend tests (py3.12 shard ${{ matrix.shard }}/4)
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -205,6 +297,16 @@ jobs:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
+      - name: Read the text back out of the PDF (poppler)
+        # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
+        # and a green run then says nothing at all about the Arabic paper.
+        # The install does not trust the runner image's apt index. Image build 20261207.23.1 shipped an index
+        # without poppler-utils: apt-get update reported success in 1.6s instead of the usual 6.2s, every
+        # apt-get install answered "Unable to locate package", and no number of retries could help (#2645, #2668).
+        # The script reads the release indexes off the mirrors, fetches the .deb set and its dependencies, installs
+        # them with dpkg, and falls back to apt only if that path fails. When the package is on no mirror it stops
+        # with an error naming the codename and the mirrors it asked, instead of a fourth identical retry.
+        run: bash scripts/ci/install-poppler.sh
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -212,19 +314,31 @@ jobs:
           cache-dependency-path: |
             backend/requirements.txt
             backend/requirements-dev.txt
-      # requirements-dev.txt is requirements.txt plus pytest and httpx: the same list a developer installs.
+      # requirements-dev.txt is requirements.txt plus pytest, httpx and the QR reader: the same list a developer installs.
       - run: pip install -r backend/requirements-dev.txt
       - name: Lint (ruff, rules selected in pyproject.toml)
         if: matrix.shard == 1
         run: |
           pip install ruff==0.17.6
           ruff check .
+      # The inventory ratchet: a test file that stops being collected, or one that quietly drops tests, looks
+      # exactly like a passing suite. It collects the whole suite, so it runs on one shard only - a second copy
+      # would be the same check twice. The baseline is backend/tests/test_inventory_ratchet.json.
+      - name: Test inventory ratchet (pytest collection vs the committed baseline)
+        if: matrix.shard == 1
+        working-directory: backend
+        run: python ../scripts/test_inventory.py
       - name: Backend tests (py3.12, shard ${{ matrix.shard }} of 4)
         working-directory: backend
         run: |
           rc=0
-          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%4==k%4')
-          echo "files in this shard: $(echo "$files" | wc -l)"
+          # A file's shard is its own name's checksum, not its position in the sorted list. With positions,
+          # one added test file shifted every file after it by one place and moved unrelated tests between
+          # shards, so the same failing test reddened shard 2 on main and shard 3 on a branch that only
+          # added a file. With the checksum a file keeps its shard until it is renamed, and a new file
+          # changes nothing but its own shard.
+          files=$(for f in tests/test_*.py; do h=$(printf '%s' "$f" | cksum | cut -d' ' -f1); if [ $((h % 4)) -eq $(( ${{ matrix.shard }} % 4 )) ]; then echo "$f"; fi; done | sort | tr '\n' ' ')
+          echo "files in this shard: $(echo "$files" | wc -w)"
           # Coverage is reported per shard, never enforced. There is no single job that holds every data
           # file any more, so the cross-shard combined total is gone; each shard reports its own.
           COVERAGE_FILE=/tmp/.coverage python -m pytest $files -q --durations=10 --cov=app --cov-report= > /tmp/shard.log 2>&1 || rc=$?
@@ -243,7 +357,11 @@ jobs:
     # Main-only: it runs on every push to main and nightly, minutes after the merge, and the pull request lane
     # keeps the required py3.12 suite. Three shards plus the fan-in are a third of a PR's jobs.
     if: github.event_name != 'pull_request' && needs.tip-guard.outputs.is_tip == 'true'
-    name: backend tests (py3.13 shard ${{ matrix.shard }}/3)
+    # The shard number stays out of the job name on purpose. This job is skipped on every pull request
+    # (if: github.event_name != "pull_request"), and GitHub reports a matrix job skipped before its matrix
+    # expands under its literal name - so the check list read "backend tests (py3.13 shard ${{ matrix.shard }}/3)"
+    # with the expression unresolved. The shard is in the step name, which only exists once the job runs.
+    name: backend tests (py3.13)
     needs: [tip-guard]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -255,6 +373,16 @@ jobs:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
+      - name: Read the text back out of the PDF (poppler)
+        # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
+        # and a green run then says nothing at all about the Arabic paper.
+        # The install does not trust the runner image's apt index. Image build 20261207.23.1 shipped an index
+        # without poppler-utils: apt-get update reported success in 1.6s instead of the usual 6.2s, every
+        # apt-get install answered "Unable to locate package", and no number of retries could help (#2645, #2668).
+        # The script reads the release indexes off the mirrors, fetches the .deb set and its dependencies, installs
+        # them with dpkg, and falls back to apt only if that path fails. When the package is on no mirror it stops
+        # with an error naming the codename and the mirrors it asked, instead of a fourth identical retry.
+        run: bash scripts/ci/install-poppler.sh
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -263,12 +391,13 @@ jobs:
             backend/requirements.txt
             backend/requirements-dev.txt
       - run: pip install -r backend/requirements-dev.txt
-      - name: Backend tests (py3.13, shard ${{ matrix.shard }} of 3)
+      - name: Shard ${{ matrix.shard }}/3 - backend tests (py3.13)
         working-directory: backend
         run: |
           rc=0
-          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%3==k%3')
-          echo "files in this shard: $(echo "$files" | wc -l)"
+          # Sharded by name checksum, like the py3.12 shards above: a file keeps its shard until renamed.
+          files=$(for f in tests/test_*.py; do h=$(printf '%s' "$f" | cksum | cut -d' ' -f1); if [ $((h % 3)) -eq $(( ${{ matrix.shard }} % 3 )) ]; then echo "$f"; fi; done | sort | tr '\n' ' ')
+          echo "files in this shard: $(echo "$files" | wc -w)"
           COVERAGE_FILE=/tmp/.coverage python -m pytest $files -q --durations=10 --cov=app --cov-report= > /tmp/shard.log 2>&1 || rc=$?
           tail -60 /tmp/shard.log
           {
@@ -280,20 +409,36 @@ jobs:
           exit ${rc:-0}
 
   backend-py312:
-    # Required check name, kept exactly as branch protection knows it. The tests are the four shards
-    # above; this job exists so the required context is the AND of them, and it is skipped (not green)
-    # when any shard fails.
+    # Required check name, kept exactly as branch protection knows it. The tests are the four shards above; this job
+    # exists so the required context is the AND of them.
+    #
+    # It runs with `always()` rather than relying on `needs` to skip it, because a skipped required check reports
+    # Success: a red shard would have left this job skipped, and a merge would then have been allowed on a failing
+    # suite. The step below turns a failed or cancelled shard into a failure here, and accepts `skipped` only as
+    # "nothing backend changed on this pull request".
     name: backend (py3.12)
-    needs: [backend-312]
+    needs: [tip-guard, backend-312]
+    if: always() && needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
-      - run: echo backend py3.12 shards passed, all four
+      - name: Every shard passed, or was skipped because nothing backend changed
+        env:
+          SHARDS: ${{ needs.backend-312.result }}
+        run: |
+          case "$SHARDS" in
+            success) echo "all four py3.12 shards passed" ;;
+            skipped) echo "no backend path changed on this pull request, so the shards did not run" ;;
+            *) echo "::error::backend (py3.12) cannot be green: its shards concluded $SHARDS"; exit 1 ;;
+          esac
   frontend:
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    # Required, but skipped on a pull request whose diff has no paths for it (a backend-only diff, say). GitHub
+    # treats a skipped required check as a pass, so on that pull request this check is a delay and not a guard:
+    # main runs it in full, and that is where the guarantee lives. Skipped on purpose, not by accident.
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -315,8 +460,11 @@ jobs:
         run: node scripts/check-bundle-budget.mjs
 
   frontend-tests:
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    # Required, but skipped on a pull request whose diff has no paths for it (a backend-only diff, say). GitHub
+    # treats a skipped required check as a pass, so on that pull request this check is a delay and not a guard:
+    # main runs it in full, and that is where the guarantee lives. Skipped on purpose, not by accident.
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -334,8 +482,11 @@ jobs:
         working-directory: frontend
 
   desktop:
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    # Required, but skipped on a pull request whose diff has no paths for it (a backend-only diff, say). GitHub
+    # treats a skipped required check as a pass, so on that pull request this check is a delay and not a guard:
+    # main runs it in full, and that is where the guarantee lives. Skipped on purpose, not by accident.
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -356,18 +507,94 @@ jobs:
       - name: Run desktop unit tests (Vitest)
         working-directory: desktop
         run: npm test
-      - name: Verify desktop compiled entrypoints & packaging assets
+      - name: Verify desktop compiled entrypoints & packaging manifest
+        # electron-builder only reads these paths at release time, on a Windows runner, from a tag. A renamed
+        # asset or a moved NSIS include would be merged green and found when somebody tags a release; the
+        # manifest check below runs on every pull request instead.
         working-directory: desktop
         run: |
           test -f dist/main.js
           test -f dist/preload.js
           test -f scripts/ensure-electron.cjs
+          node scripts/verify-packaging-manifest.mjs
+
+  installer-unsigned:
+    # The Windows installer is built here, unsigned, on every change to the desktop app or to the deploy files.
+    # What breaks on a first run is rarely the signature: it is that the installer does not build at all, and
+    # that used to surface only at the tag, when the release workflow ran. Signing stays on desktop-release.yml
+    # and needs a person at SignPath; this job proves the packaging on the pull request and uploads the .exe.
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.docker == 'true' || needs.changes.outputs.run_all == 'true')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
+        shell: bash
+      - uses: actions/checkout@v4
+      - name: Setup Python 3.12 (for the PyInstaller sidecar)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-build.txt
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+      - name: Install backend and PyInstaller dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install -r backend/requirements-build.txt
+      - name: Build the frozen sidecar and health-check it
+        shell: bash
+        run: |
+          if [ -f desktop/scripts/build-sidecar.mjs ]; then
+            node desktop/scripts/build-sidecar.mjs
+          else
+            pyinstaller --noconfirm --clean backend/pharmacore_engine.spec --distpath desktop/sidecar-dist
+          fi
+          ./desktop/sidecar-dist/pharmacore-engine/pharmacore-engine.exe --health-check
+      - name: Build the frontend bundle within its budget
+        shell: bash
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          node ../scripts/check-bundle-budget.mjs
+      - name: Build the unsigned Windows installer
+        shell: bash
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run ensure:electron
+          npm run build
+          npm run dist:win
+      - name: Upload the unsigned installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-unsigned
+          path: desktop/release/*.exe
+          if-no-files-found: error
+          retention-days: 3
+
 
   desktop-resilience:
     # Real Electron (under xvfb) + real FastAPI engine: safe-upgrade drill on a downgraded copy of demo data,
     # engine kill/restart, single instance, and clean quit. See desktop/e2e/.
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    needs: [tip-guard, changes]
+    # Required, but skipped on a pull request whose diff has no paths for it (a backend-only diff, say). GitHub
+    # treats a skipped required check as a pass, so on that pull request this check is a delay and not a guard:
+    # main runs it in full, and that is where the guarantee lives. Skipped on purpose, not by accident.
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -424,8 +651,8 @@ jobs:
         run: xvfb-run -a node e2e/desktop-app.spec.mjs
 
   e2e:
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -490,13 +717,20 @@ jobs:
     # own runner and its own postgres service, so nothing shares a database or a port and the wall time is
     # the slowest stream. Every test and every drill still runs.
     name: postgres suite (shard ${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
-    runs-on: ubuntu-latest
-    # A healthy shard takes 200 to 300 seconds, so sixteen minutes is three times headroom and cannot fail
-    # one. It is the wall for a stalled shard: it still contains both stall-dump snapshots (seven and
-    # fourteen minutes) and halves what a stall costs the merge queue, which used to be thirty minutes.
-    timeout-minutes: 16
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
+    # ubuntu-24.04, not ubuntu-latest: this job dumps and restores with the runner's own pg_dump/pg_restore
+    # against the postgres:16 service, and the production image pins postgresql-client-16. ubuntu-latest moved
+    # to 26.04 in November 2026 and its only PostgreSQL client is 18.7, so the drill would prove a client the
+    # product never runs. The version-print step below stays as the alarm if this drifts again.
+    runs-on: ubuntu-24.04
+    # The wall is for a stalled shard, not for a slow runner. Measured on 2026-12-10, all on ubuntu-24.04 with the
+    # same tests: the four shards took 574 to 1012 seconds of pytest, shard 1 the heaviest at 1524 tests, and it
+    # swung from 660.43s to 1011.70s within an hour. That range is the runner, not the suite. Twenty-five minutes
+    # holds the slow end plus setup, and both stall-dump snapshots (seven and fourteen minutes) still sit inside it.
+    # If a shard reaches this wall, the answer is the shard split, not a bigger number: time does not track test
+    # count (shard 2 with 1362 tests took 609.49s, shard 1 with 1524 took 1011.70s).
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -519,7 +753,45 @@ jobs:
     steps:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
+      - name: Print the PostgreSQL client and server versions
+        # The client tools come from the runner image and the server from this job's service container: two
+        # distributions, so their versions drift apart without anything in this file changing, and the failure then
+        # lands inside pg_dump/pg_restore where it reads like a code bug (pg_dump 17+ writes SET transaction_timeout
+        # and a 16 server rejects it; a 14 client refuses a 16 server outright).
+        # pg_dump and pg_restore are printed together on purpose: the dump format version follows pg_dump, so a
+        # pg_dump newer than the pg_restore beside it writes an archive that restore refuses ("unsupported version
+        # (1.16) in file header"), and the backup then looks fine until the day it is needed. A mismatch between the
+        # two is a warning here, never a failed job: a version print must not decide the build.
+        run: |
+          set +e
+          image=$( . /etc/os-release && echo "$PRETTY_NAME" )
+          psql_v=$(psql --version 2>&1)
+          dump_v=$(pg_dump --version 2>&1)
+          restore_v=$(pg_restore --version 2>&1)
+          server_v=$(PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -tAc 'select version()' 2>&1 | head -1)
+          dump_num=$(printf '%s' "$dump_v" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)
+          restore_num=$(printf '%s' "$restore_v" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)
+          echo "image: $image"
+          echo "client psql: $psql_v"
+          echo "client pg_dump: $dump_v"
+          echo "client pg_restore: $restore_v"
+          echo "server: $server_v"
+          echo "::notice::image=$image | $psql_v | pg_dump=$dump_v | pg_restore=$restore_v | server=$server_v"
+          if [ -n "$dump_num" ] && [ -n "$restore_num" ] && [ "$dump_num" != "$restore_num" ]; then
+            echo "::warning::pg_dump ($dump_num) and pg_restore ($restore_num) are different versions: an archive written by the newer one may not restore with the older one."
+          fi
+          exit 0
       - uses: actions/checkout@v4
+      - name: Read the text back out of the PDF (poppler)
+        # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
+        # and a green run then says nothing at all about the Arabic paper.
+        # The install does not trust the runner image's apt index. Image build 20261207.23.1 shipped an index
+        # without poppler-utils: apt-get update reported success in 1.6s instead of the usual 6.2s, every
+        # apt-get install answered "Unable to locate package", and no number of retries could help (#2645, #2668).
+        # The script reads the release indexes off the mirrors, fetches the .deb set and its dependencies, installs
+        # them with dpkg, and falls back to apt only if that path fails. When the package is on no mirror it stops
+        # with an error naming the codename and the mirrors it asked, instead of a fourth identical retry.
+        run: bash scripts/ci/install-poppler.sh
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -555,12 +827,15 @@ jobs:
         # faulthandler dump (tests/conftest.py) written to stderr during a hang lands in that temp file and is
         # thrown away with it. Anything a hung or killed test printed was being lost the same way. No capture,
         # no loss: the stack and the last output reach the job log while the job is still alive.
-        # The dump is single-shot at ten minutes, not a repeating timer, and only this job turns it on. A
-        # healthy shard here takes three to six minutes, so a healthy run never reaches it; a stall that used
-        # to run to the wall gets its stack ten minutes in, with six minutes still left on the job.
+        # The dump is single-shot and only this job turns it on. It is armed around one test at a time, so
+        # the ten minutes measure that test and not the shard: a healthy shard takes three to six minutes, and
+        # a busy runner can stretch it past ten, which is how three jobs in one evening dumped a stack on a
+        # run that was progressing and then died (#2529). A test that really is stuck still gets its stack ten
+        # minutes in, with six minutes left on the job.
         run: |
-          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%${{ strategy.job-total }}==k%${{ strategy.job-total }}')
-          echo "files in this shard: $(echo "$files" | wc -l)"
+          # Sharded by name checksum, like the backend shards above: a file keeps its shard until renamed.
+          files=$(for f in tests/test_*.py; do h=$(printf '%s' "$f" | cksum | cut -d' ' -f1); if [ $((h % ${{ strategy.job-total }})) -eq $(( ${{ matrix.shard }} % ${{ strategy.job-total }} )) ]; then echo "$f"; fi; done | sort | tr '\n' ' ')
+          echo "files in this shard: $(echo "$files" | wc -w)"
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
             PHARMACORE_TEST_STALL_DUMP_SECONDS=600 PYTHONUNBUFFERED=1 \
             python -m pytest $files -v -rA -s --timeout=300 --timeout-method=signal
@@ -568,9 +843,11 @@ jobs:
   postgres-migration-drill:
     # The alembic drills: a fresh database, a populated one whose bad row must refuse the upgrade and
     # change nothing, and the v2.0.1 (0023) upgrade of a database with real rows in it.
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
-    runs-on: ubuntu-latest
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
+    # ubuntu-24.04: same reason as postgres-suite. The only PostgreSQL tool this job takes from the runner is
+    # psql, and it must be the 16.x client the production image pins, not 26.04's 18.7.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       postgres:
@@ -655,7 +932,9 @@ jobs:
     # API smoke on PostgreSQL, then the POS load test (concurrent terminals, oversell and idempotency
     # gates, 10 terminals with a 2-minute soak) against a running service on the `pharmacore` database.
     needs: [tip-guard]
-    runs-on: ubuntu-latest
+    # ubuntu-24.04: same reason as postgres-suite. Main-only, so it cannot be proven on a pull request; its
+    # first 24.04 run is the next push to main.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       postgres:
@@ -703,16 +982,19 @@ jobs:
     # It boots the stack with the compose defaults a pharmacy actually runs, PHARMACORE_STRICT_CONFIG=1
     # included: with the strict checks switched off in CI the fail-fast path was never exercised and the
     # stack was proven in a configuration nobody deploys.
-    # Not in branch protection yet: prove it stable first, then require it.
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    # REQUIRED in branch protection: `required_status_checks` on main is
+    # [frontend, frontend-tests, desktop, backend (py3.12), compose-smoke]. This comment used to say the opposite,
+    # and the stale line was enough for a decision to be built on it. Do not trust this file over
+    # `GET /repos/<owner>/<repo>/branches/main/protection`, and do not make a required check main-only.
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.docker == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
-      - name: Write the CI .env and validate the compose file
+      - name: Write the CI .env, validate the compose file and the https profile
         run: |
           set -e
           cat > .env <<'ENV'
@@ -726,6 +1008,15 @@ jobs:
           DOMAIN=pharmacore.example.test
           ENV
           docker compose config -q
+          # The https profile is a second wiring: Caddy in front of web, with a DOMAIN it must be given. The line
+          # above reads the default profile only and drops the caddy service entirely, so a profile that stopped
+          # interpolating, or a Caddyfile that stopped parsing, passed every check and failed at the first pharmacy
+          # that put a domain in front of the stack.
+          docker compose --profile https config -q
+          # Caddy parses the file it would serve. This proves the profile and the Caddyfile syntax, not a
+          # certificate: CI has no DNS for the placeholder DOMAIN and never asks Let's Encrypt for one.
+          docker run --rm -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" -e DOMAIN=pharmacore.example.test \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
       - name: Build and start the stack
         run: docker compose up -d --build
       - name: Wait for the stack and run the deploy smoke

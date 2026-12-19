@@ -105,7 +105,7 @@ export const SessionHoursPanel: React.FC<{ month: string }> = ({ month }) => {
                 <td className="px-4 py-2 text-end font-bold">{formatHoursMin(d.hours, ar ? 'ar' : 'en')}{d.open ? (ar ? ' • شغال' : ' • on') : ''}</td>
               </tr>
             ))}
-            {days.length === 0 && <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-400">{ar ? 'مفيش ساعات الشهر ده' : 'No hours this month'}</td></tr>}
+            {days.length === 0 && <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-400">{ar ? 'لا توجد ساعات الشهر ده' : 'No hours this month'}</td></tr>}
           </tbody>
         </table>
       </section>

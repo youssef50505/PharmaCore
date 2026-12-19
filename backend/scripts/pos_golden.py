@@ -40,6 +40,14 @@ def _piasters(v) -> float:
     return float(Decimal(str(v)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
+def _net_of_lines(sale: dict) -> Decimal:
+    """The gross subtotal less every line's own discount: what the till's `netLines` has to equal."""
+    gross = Decimal(str(sale["subtotal"]))
+    lines = sale.get("items") or []
+    line_discounts = sum((Decimal(str(it.get("discount_amount") or 0)) for it in lines), Decimal("0"))
+    return gross - line_discounts
+
+
 def _money(v) -> str:
     """Money in the fixture is a fixed two-decimal string, never a JSON number.
 
@@ -183,6 +191,35 @@ CASES: list[dict] = [
         "payment": {"method": "cash", "tax_rate": 10.0},
     },
     {
+        "name": "an exempt line beside a taxed one",
+        "why": "the rate lands on the shop line only: the till priced the whole basket and over-quoted the customer",
+        "medicines": [
+            {"selling_price": 100.0, "strips_per_box": 1, "tablets_per_strip": 1},
+            {"selling_price": 100.0, "strips_per_box": 1, "tablets_per_strip": 1,
+             "tax_treatment": "exempt", "tax_reason_code": "vat_exempt_medicine"},
+        ],
+        "cart": [
+            {"medicine": 0, "boxes": 1, "strips": 0, "tabs": 0, "discount": 0.0},
+            {"medicine": 1, "boxes": 1, "strips": 0, "tabs": 0, "discount": 0.0},
+        ],
+        "payment": {"method": "cash", "tax_rate": 14.0},
+    },
+    {
+        "name": "an exempt line with an invoice discount",
+        "why": "the discount is spread over both lines before tax, so the shop line is taxed on its share only",
+        "medicines": [
+            {"selling_price": 300.0, "strips_per_box": 1, "tablets_per_strip": 1},
+            {"selling_price": 100.0, "strips_per_box": 1, "tablets_per_strip": 1,
+             "tax_treatment": "exempt", "tax_reason_code": "vat_exempt_medicine"},
+        ],
+        "cart": [
+            {"medicine": 0, "boxes": 1, "strips": 0, "tabs": 0, "discount": 0.0},
+            {"medicine": 1, "boxes": 1, "strips": 0, "tabs": 0, "discount": 0.0},
+        ],
+        "invoice_discount": 100.0,
+        "payment": {"method": "cash", "tax_rate": 14.0},
+    },
+    {
         "name": "wallet fee at a shop rate of 2.5%",
         "why": "the fee follows the shop setting, not the till's default 1%",
         "medicines": [{"selling_price": 68.0, "strips_per_box": 10, "tablets_per_strip": 10}],
@@ -224,7 +261,7 @@ def _items_for(case: dict, ids: list[int]) -> list[dict]:
 
 
 def _payload(case: dict, ids: list[int], *, customer_id: int | None, policy_id: int | None,
-             total: float | None) -> dict:
+             total: float | None, share: float | None = None) -> dict:
     """The body the till posts for this case. `total` is the server's own total, used only to size the
     tender: the probe call below asks the server what the basket is worth instead of recomputing it here."""
     pay = case["payment"]
@@ -242,7 +279,12 @@ def _payload(case: dict, ids: list[int], *, customer_id: int | None, policy_id: 
         body["customer_id"] = customer_id
     if policy_id is not None:
         body["insurance_policy_id"] = policy_id
-    if total is None:  # the probe: overpay, the amount is not the subject
+    if total is None:
+        # the probe only asks the server what the basket is worth, and it has to overpay to get an answer back.
+        # Only cash may pay above the bill (#1498), so the probe tenders cash: a card or wallet probe would be
+        # refused with payment_overpay_not_cash before the total came back. total_amount does not depend on the
+        # method, so the total the probe returns is the same one the real sale below is sized from.
+        body["payment_method"] = "cash"
         body["amount_paid"] = 100000.0
         return body
     if case.get("split_wallet"):
@@ -253,7 +295,15 @@ def _payload(case: dict, ids: list[int], *, customer_id: int | None, policy_id: 
             {"method": "cash", "amount": _piasters(total - wallet + 1)},
         ]
     elif pay["method"] == "wallet":
-        body["amount_paid"] = _piasters(total + 100)
+        # Only cash may pay above the bill (#1498), so the wallet leg has to be exactly what the server will ask
+        # for: the taxed total plus the fee on the part the wallet settles. The probe carries the same insurance
+        # share the real sale will, so the fee base is known before the sale is posted.
+        fee_pct = Decimal(str(case.get("wallet_fee_pct", 1.0)))
+        fee_base = max(Decimal("0"), Decimal(str(total)) - Decimal(str(share or 0)))
+        fee = fee_base * fee_pct / Decimal("100")
+        # the wallet leg is the customer's own part: the insured share is a claim on the company, not money the
+        # customer hands over, and the server counts every non-cash leg against what the customer owes.
+        body["amount_paid"] = _piasters(Decimal(str(total)) + fee - Decimal(str(share or 0)))
     else:
         body["amount_paid"] = total
     return body
@@ -322,7 +372,9 @@ def build_fixture() -> dict:
                                barcode=f"GOLDEN-{ci}-{mi}", purchase_price=spec["selling_price"] / 2,
                                selling_price=spec["selling_price"], min_stock=0,
                                strips_per_box=spec["strips_per_box"],
-                               tablets_per_strip=spec["tablets_per_strip"])
+                               tablets_per_strip=spec["tablets_per_strip"],
+                               tax_treatment=spec.get("tax_treatment", "shop"),
+                               tax_reason_code=spec.get("tax_reason_code", "shop_default"))
                 db.add(med)
                 db.flush()
                 db.add(MedicineBatch(medicine_id=med.id, branch_id=branch.id, batch_number=f"G{ci}-{mi}",
@@ -370,7 +422,8 @@ def build_fixture() -> dict:
         probe_body["branch_id"] = branch_id
         probe = post(probe_body)
         body = _payload(case, ids, customer_id=customer_id if want_customer else None,
-                        policy_id=want_policy, total=probe["total_amount"])
+                        policy_id=want_policy, total=probe["total_amount"],
+                        share=(probe.get("insurance") or {}).get("company_share"))
         body["branch_id"] = branch_id
         sale = post(body)
         share = (sale.get("insurance") or {}).get("company_share")
@@ -380,12 +433,19 @@ def build_fixture() -> dict:
             "why": case["why"],
             "medicines": [{"selling_price": _money(m["selling_price"]),
                            "strips_per_box": m["strips_per_box"],
-                           "tablets_per_strip": m["tablets_per_strip"]} for m in case["medicines"]],
+                           "tablets_per_strip": m["tablets_per_strip"],
+                           "tax_treatment": m.get("tax_treatment", "shop")} for m in case["medicines"]],
             "cart": [{**line, "discount": _money(line.get("discount", 0.0))} for line in case["cart"]],
             "inputs": {k: (_money(v) if k in ("invoiceDiscount", "splitWallet", "splitOther", "insuranceShare") else v)
                        for k, v in inputs.items()},
             "server": {
-                "subtotal": _money(sale["subtotal"]),
+                # #2088: the server's own `subtotal` is the gross of the lines, and the till's computeTotals answers
+                # `netLines`. The fixture keeps the two apart instead of letting one meaning hide inside the other:
+                # `subtotal` is the net the till has to reproduce, `gross_subtotal` is the server's number as it
+                # came back. The line discounts are the difference, and they are read from the sale itself so a
+                # discount the server capped cannot be papered over by the one the cashier typed.
+                "subtotal": _money(_net_of_lines(sale)),
+                "gross_subtotal": _money(sale["subtotal"]),
                 "discount_amount": _money(sale["discount_amount"]),
                 "tax_amount": _money(sale["tax_amount"]),
                 "total_amount": _money(sale["total_amount"]),

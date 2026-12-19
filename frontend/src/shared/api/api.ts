@@ -15,9 +15,19 @@ export function getStoredToken(): string | null {
   return localStorage.getItem('pharmacore_token');
 }
 
+/** Fired on the window when the stored token changes: sign-in, sign-out, switch user.
+ *  Anything that fetched with the old token (a medicine picture, a stream) listens for it and
+ *  fetches again instead of staying broken until the screen is reloaded. */
+export const TOKEN_CHANGED_EVENT = 'pharmacore:token-changed';
+
 export function setStoredToken(token: string | null) {
   if (token) localStorage.setItem('pharmacore_token', token);
   else localStorage.removeItem('pharmacore_token');
+  try {
+    window.dispatchEvent(new Event(TOKEN_CHANGED_EVENT));
+  } catch {
+    // no window (a test in a bare context): nobody is listening, and the token is stored either way
+  }
 }
 
 // The person this screen shows. Sent on every call so the server can refuse a write when another
@@ -52,7 +62,10 @@ function rememberEtags(path: string, data: any) {
   }
 }
 
-const IDEMPOTENT_PATHS = /^\/api\/(suppliers\/payments|suppliers\/\d+\/returns|purchases|purchases\/\d+\/receive|advances|advances\/settle|finance\/expenses|shifts\/\d+\/cash-out)$/;
+/** Is this header already set, whatever casing the caller spelled it in? */
+function hasHeader(headers: Record<string, string>, name: string): boolean {
+  return Object.keys(headers).some((k) => k.toLowerCase() === name.toLowerCase());
+}
 
 export function newIdempotencyKey(): string {
   const c: any = globalThis.crypto;
@@ -67,6 +80,75 @@ export function newIdempotencyKey(): string {
  *  key after the person fixed nothing and tapped again is safe. Delete the entry when the request succeeds. */
 export function retryKeyFor(store: Record<string, string>, sig: string): string {
   return (store[sig] ||= newIdempotencyKey());
+}
+
+/**
+ * The salt a POST's retry key is derived from, one slot per (method, path, body) in this tab.
+ *
+ * Why a salt and not the body alone: the key must change after a success, otherwise two identical sales in a row -
+ * two boxes of the same medicine, the same amount, the same minute, which is an everyday counter, not an edge case -
+ * would share a key and the server would replay the first sale instead of recording the second. A sale that silently
+ * disappears is worse than the double submit this key exists to stop.
+ *
+ * Why the tab and not a module variable: a reload in the middle of an attempt must keep the same key, so the retry is
+ * recognised as the same document. The salt changes on a confirmed answer only, never on a failure - a key that moved
+ * after a dropped connection would record the retry as a second document.
+ */
+const SALT_PREFIX = 'pharmacore_idem_salt:';
+
+/** The tab's own storage, or null where the browser/desktop context refuses it (then a fresh key per request). */
+function tabStorage(): Storage | null {
+  try {
+    const s = globalThis.sessionStorage;
+    if (!s) return null;
+    const probe = `${SALT_PREFIX}probe`;
+    s.setItem(probe, '1');
+    s.removeItem(probe);
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+/** FNV-1a over the attempt's shape: short, stable, and no dependency on a crypto API for a non-secret value. */
+function fingerprint(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16);
+}
+
+/** The shape of one attempt: a FormData body cannot be fingerprinted, so it keeps the old per-request key. */
+function attemptShape(method: string, path: string, body: unknown): string | null {
+  return typeof body === 'string' ? `${method} ${path} ${body}` : null;
+}
+
+/** The key for this attempt: the same one for as long as its salt lives, a new one after the server confirmed it. */
+export function attemptKeyFor(method: string, path: string, body: unknown): string | null {
+  const shape = attemptShape(method, path, body);
+  const store = tabStorage();
+  if (!shape || !store) return null;
+  const slot = SALT_PREFIX + fingerprint(shape);
+  let salt = store.getItem(slot);
+  if (!salt) {
+    salt = newIdempotencyKey();
+    store.setItem(slot, salt);
+  }
+  return `k-${fingerprint(`${salt}|${shape}`)}`;
+}
+
+/** The server confirmed this attempt (or told us its key already belongs to another document): retire the salt. */
+export function forgetAttemptKey(method: string, path: string, body: unknown): void {
+  const shape = attemptShape(method, path, body);
+  const store = tabStorage();
+  if (!shape || !store) return;
+  try {
+    store.removeItem(SALT_PREFIX + fingerprint(shape));
+  } catch {
+    // a storage that refuses the removal costs a retry, not the sale: the server still dedupes by the key it holds
+  }
 }
 
 /** Client-side error text in the screen language (Arabic unless the person chose English). */
@@ -87,7 +169,7 @@ export async function apiRequest<T = any>(
   };
   const method = (options.method || 'GET').toUpperCase();
   const cleanPath = path.split('?')[0];
-  if (['PUT', 'PATCH', 'DELETE'].includes(method) && !Object.keys(headers).some((k) => k.toLowerCase() === 'if-match')) {
+  if (['PUT', 'PATCH', 'DELETE'].includes(method) && !hasHeader(headers, 'If-Match')) {
     const tag = etags.get(cleanPath);
     if (tag) headers['If-Match'] = tag;
   }
@@ -96,11 +178,14 @@ export async function apiRequest<T = any>(
     if (activeUserId != null) headers['X-Active-User-Id'] = String(activeUserId);
   }
 
-  // Money-moving writes carry one Idempotency-Key per submit, so if the same request is ever sent again
-  // (double click, a retry after a dropped connection) the server replays the first answer instead of
-  // recording it twice. Callers that retry must reuse the headers (same key); a caller may also pass its own key.
-  if ((options.method || 'GET').toUpperCase() === 'POST' && IDEMPOTENT_PATHS.test(path) && !headers['Idempotency-Key']) {
-    headers['Idempotency-Key'] = newIdempotencyKey();
+  // Every POST leaves with one Idempotency-Key, so a double tap or a retry after a dropped connection is replayed
+  // by the server instead of recorded twice. The list of paths that use it lives on the server alone: it ignores
+  // the header everywhere else, and a second copy here had already drifted.
+  // A screen that derives a stable key from what it is sending (the till's basket, the open return form, the open
+  // payment form) passes its own header or body key and is left exactly as it is - that key is what makes the
+  // second tap a replay rather than a second record.
+  if (method === 'POST' && !hasHeader(headers, 'Idempotency-Key')) {
+    headers['Idempotency-Key'] = attemptKeyFor(method, cleanPath, options.body) || newIdempotencyKey();
   }
 
   // A request that never answers must not hang the screen forever: give up after a while.
@@ -164,6 +249,9 @@ export async function apiRequest<T = any>(
     }
   }
 
+  // The server confirmed this attempt: the next one is a new document even if it looks exactly the same.
+  if (res.ok) forgetAttemptKey(method, cleanPath, options.body);
+
   if (res.status === 409) {
     const peek = await res.clone().json().catch(() => null);
     // the envelope's own code, with the bare-code detail as the fallback for an older server
@@ -173,8 +261,13 @@ export async function apiRequest<T = any>(
   if (!res.ok) {
     let msg = '';
     let code = '';
+    // the refusal's own fields (two prices, the percentage, the limit it broke) ride at the top level of the
+    // envelope; a screen that draws the sentence itself needs them as numbers, not as a sentence to parse
+    let envelope: any = null;
+    let data: any = null;
     try {
-      const data = await res.json();
+      data = await res.json();
+      envelope = data;
       if (data?.detail) {
         msg = typeof data.detail === 'string'
           ? data.detail
@@ -189,22 +282,30 @@ export async function apiRequest<T = any>(
       // The desktop's LAN proxy answers with cashier-facing text in both languages, and says when a save may
       // already have been recorded. Prefer it over `detail`, which there is diagnostic and carries the server
       // URL: a cashier must be told to check the sale before repeating it, not shown an IP address.
-      if (typeof data?.error_ar === 'string' || typeof data?.error_en === 'string') {
+      // `detail_ar` is the server's own Arabic for this refusal: it wins over any table line here, so there is one
+      // text per refusal and it cannot go stale on this side.
+      if (typeof data?.detail_ar === 'string' && data.detail_ar.trim()) {
+        msg = say(String(data.detail_ar), String(data?.detail || data.detail_ar));
+      } else if (typeof data?.error_ar === 'string' || typeof data?.error_en === 'string') {
         msg = say(String(data.error_ar || data.error_en || ''), String(data.error_en || data.error_ar || ''));
       }
     } catch {
       // ignore json parse error
     }
+    // this key already belongs to a document the server recorded with a different body: retire it, so the retry
+    // leaves with a fresh key instead of being refused again forever
+    if (code === 'idempotency_key_reused') forgetAttemptKey(method, cleanPath, options.body);
     // a refusal the till can actually hand a cashier: said in the reader's language, not the server's English
     const known = ERROR_MESSAGES[code];
     if (known) msg = say(known.ar, known.en);
-    if (code === 'idempotency_key_reused') {
-      // the till sent a basket under a key the server already used for a different one: reloading is what clears it
-      msg = say('الشاشة بعتت السلة دي بمفتاح مستخدم قبل كده لسلة تانية. اعمل تحديث للصفحة (F5) وراجع قائمة الفواتير قبل ما تعيد البيع.',
-        'This basket was sent under a key already used for a different one. Reload the page (F5) and check the sales list before selling again.');
-    }
     if (code === 'shift_required') {
       msg = say('لازم تفتح شيفت للفرع قبل ما تسجل أي فاتورة.', 'Open a shift for this branch before recording a sale.');
+    }
+    // The tax rate refusal carries the shop's rate and the rate the sale stated inside the server's own sentence:
+    // keep that sentence, because a line written here could not carry the two numbers.
+    if (code === 'tax_rate_missing' && !msg) {
+      msg = say('الفاتورة جاية بنسبة ضريبة غير اللي المحل بيحسبها. سيب خانة النسبة فاضية عشان تتحسب نسبة المحل.',
+        'This sale states a tax rate the shop does not charge. Leave the rate out to use the shop rate.');
     }
     // Cash drawers: the refusal names the drawer problem, so it is said in the reader's language here
     // instead of showing the server's English sentence.
@@ -215,6 +316,9 @@ export async function apiRequest<T = any>(
     if (code === 'stocktake_needs_approval') {
       msg = say('الفرق في الجرد أكبر من حد المالك. ابعته كجرد بالسكان عشان المالك يوافق عليه.', 'This count differs by more than the owner\'s limit. Send it as a stock count so the owner can approve it.');
     }
+    if (code === 'adjustment_needs_approval') {
+      msg = say('التسوية دي بتحرّك مخزون بقيمة أكبر من حد المالك. لازم المالك يسجّلها بنفسه.', 'This adjustment moves more stock value than the owner\'s limit. The owner has to record it.');
+    }
     if (code === 'count_not_awaiting_approval') {
       msg = say('الجرد ده مش في انتظار موافقة (يمكن حد وافق عليه أو رجّعه).', 'This count is not waiting for approval (someone may have already approved or sent it back).');
     }
@@ -224,7 +328,10 @@ export async function apiRequest<T = any>(
     if (code === 'delivery_cash_not_remitted') msg = say('السائق لسه شايل كاش الطلب ده. استلم الكاش منه الأول.', 'The driver still holds this order\'s cash. Collect it from him first.');
     if (code === 'collect_at_door_needs_cash') msg = say('الدفع عند التسليم كاش بس، من غير تقسيم دفع.', 'Pay on delivery is cash only, with no split payment.');
     if (DELIVERY_ERRORS[code]) msg = say(...DELIVERY_ERRORS[code]);
-    if (INVENTORY_ERRORS[code]) msg = say(...INVENTORY_ERRORS[code]);
+    // The server's own sentence wins and the table is the fallback (#1493): the till's refusal names the medicine and
+    // how many tablets are left, and overwriting it with the inventory table's line left the cashier reading "batch"
+    // on a sale, with no name and no number. A code with no sentence still gets its line from the table.
+    if (INVENTORY_ERRORS[code] && !msg) msg = say(...INVENTORY_ERRORS[code]);
     if (code === 'register_required') {
       msg = say('الفرع فيه أكتر من درج. اختار الدرج اللي هتفتح عليه الشفت.', 'This branch has more than one drawer. Choose the drawer for this shift.');
     }
@@ -243,8 +350,36 @@ export async function apiRequest<T = any>(
         ? say('السيرفر مش متاح أو حصل فيه خطأ. حاول تاني بعد شوية.', 'The server is unavailable or hit an error. Try again in a moment.')
         : say(`فشل الطلب (${res.status}). حاول تاني.`, `Request failed (${res.status}). Try again.`);
     }
-    // `code` lets a screen react to a known refusal (for example file_changed) without matching message text
-    throw Object.assign(new Error(msg), code ? { code } : {});
+    // `code` lets a screen react to a known refusal (for example file_changed) without matching message text, and
+    // `status` rides along because "422 with this code" and "500 with this code" are different answers: the screen
+    // should not have to guess the kind of refusal from the sentence
+    // A retry that is safe to offer, and one that is not: "same key" is a request that is still running (the screen
+    // may repeat it), "new key" is an outcome nobody knows (only a deliberate resend with a fresh key is safe).
+    const retry = code === 'idempotency_request_in_progress' ? 'same-key'
+      : code === 'idempotency_outcome_unknown' ? 'new-key'
+      : undefined;
+    // `recorded` means the server is telling us this request already went through (a reused key): the screen must
+    // send the person to look at what was recorded, never resend - a new key would make a second sale.
+    const recorded = code === 'idempotency_key_reused';
+    // The 499 answer also carries where the first attempt went and when it was created. `retry_at` is the first
+    // attempt's timestamp, not a time to retry at, so it travels as `firstAttemptAt` and no screen may present it
+    // as "retry at ...". `request_id` is what support traces the call by.
+    const extra = code === 'idempotency_outcome_unknown'
+      ? {
+          ...(typeof data?.retry_path === 'string' ? { retryPath: data.retry_path } : {}),
+          ...(typeof data?.retry_at === 'string' ? { firstAttemptAt: data.retry_at } : {}),
+        }
+      : {};
+    throw Object.assign(
+      new Error(msg),
+      { status: res.status },
+      code ? { code } : {},
+      retry ? { retry } : {},
+      recorded ? { recorded } : {},
+      typeof data?.request_id === 'string' ? { requestId: data.request_id } : {},
+      extra,
+      envelope ? { detail: envelope } : {},
+    );
   }
 
   // someone started or stopped working (shift open/close/handover, switch, lock, logout): refresh the "who is on" chip now
@@ -309,6 +444,13 @@ export function filenameFromDisposition(disp: string, fallback: string): string 
   return v || fallback;
 }
 
+/** Whole seconds from a Retry-After header; null when the header is missing or not a positive number. */
+function retryAfterSeconds(value: string | null): number | null {
+  if (!value) return null;
+  const seconds = Number(value.trim());
+  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : null;
+}
+
 export async function apiDownload(path: string, fallbackFilename: string) {
   const token = getStoredToken();
   const headers: Record<string, string> = {
@@ -340,6 +482,20 @@ export async function apiDownload(path: string, fallbackFilename: string) {
       if (typeof data?.code === 'string') code = data.code;
     } catch {
       // not json
+    }
+    // the same catalog the JSON path uses: a refused download is the same refusal, and the screen has one language
+    const known = ERROR_MESSAGES[code];
+    if (known) msg = say(known.ar, known.en);
+    // #2433: the export guard sends Retry-After: <seconds>. A cashier told only to "wait a moment" retries at
+    // once and is refused again, so say the number the server sent; a missing or unusable header keeps the line above.
+    if (code === 'export_rate_limited') {
+      const wait = retryAfterSeconds(res.headers.get('retry-after'));
+      if (wait !== null) {
+        msg = say(
+          `طلبات التصدير كتير في وقت قصير. استنى ${wait} ثانية وحاول تاني.`,
+          `Too many exports in a short time. Wait ${wait} seconds and try again.`,
+        );
+      }
     }
     if (res.status === 401 && token && token === getStoredToken()) {
       if (code === 'session_locked') {

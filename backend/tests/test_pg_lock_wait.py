@@ -102,8 +102,10 @@ class LockWaitIsBounded(unittest.TestCase):
         lines = [str(warning.message) for warning in caught]
         self.assertTrue(any(f"pid {leak_pid}" in line for line in lines),
                         f"nothing named the pid {leak_pid} that was terminated: {lines}")
-        self.assertTrue(any("pharmacore_suite" in line for line in lines),
-                        f"nothing named the database the leak was on: {lines}")
+        # the database the leak was actually on, not a hard-coded lane name: the suite and the tests-alone lane
+        # name their databases differently and this file has to hold on both (#2678)
+        self.assertTrue(any(str(engine.url.database) in line for line in lines),
+                        f"nothing named the database the leak was on ({engine.url.database}): {lines}")
         self.assertTrue(any("medicines" in line for line in lines),
                         f"nothing named the statement the leaked session was sitting on: {lines}")
 
@@ -137,6 +139,10 @@ class StaleBackendGuard(unittest.TestCase):
 
         self.assertTrue(conftest.may_terminate_stale_backends("pharmacore_suite_5"))
         self.assertTrue(conftest.may_terminate_stale_backends("pharmacore_suite_ci_12"))
-        for name in ("pharmacore", "postgres", "template1", "", None, "pharmacore_suite",
-                     "pharmacore_suite_5; DROP TABLE medicines", "pharmacore_suite_5 "):
+        # the tests-alone lane's databases: one file per process, one fresh database each, same leak risk (#2678)
+        self.assertTrue(conftest.may_terminate_stale_backends("pharmacore_alone_6"))
+        self.assertTrue(conftest.may_terminate_stale_backends("pharmacore_alone_8_races"))
+        for name in ("pharmacore", "postgres", "template1", "", None, "pharmacore_suite", "pharmacore_alone",
+                     "pharmacore_suite_5; DROP TABLE medicines", "pharmacore_suite_5 ",
+                     "pharmacore_alone_6; DROP TABLE medicines", "pharmacore_alone_6 "):
             self.assertFalse(conftest.may_terminate_stale_backends(name), f"{name!r} must never be cleaned up")

@@ -157,6 +157,10 @@ How it runs
 5. `reissue` rebuilds an invalid sale receipt with a new UUID and `referenceOldUUID`, keeping the same
    `previousUUID`. The old row becomes `superseded`.
 6. `queue_summary.at_risk` counts unsent receipts older than 20 hours (ETA wants them within 24 hours).
+7. `queue_summary.stuck` lists the receipts that are not going to send themselves: `blocked` or `queued` rows that
+   have been tried `stuck_attempts` (10) times or that are past the 24-hour deadline. It is a reading of the queue,
+   not a new status: the row stays `queued` in the database, and `stuck_rows` carries the id, receipt number, tries,
+   age in hours and the last error for the owner's one list.
 
 API (owner only for the last two): `GET /api/einvoice/queue`, `POST /api/einvoice/queue/{id}/reissue`,
 `POST /api/einvoice/run-now`. `GET /api/einvoice/status` now shows `enabled`, `start_at`, `signing` and the queue summary.

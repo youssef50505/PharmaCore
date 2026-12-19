@@ -114,10 +114,17 @@ class AccountingRulesTests(unittest.TestCase):
             tb = self.c.get(f"/api/ledger/trial-balance?date_from={month}-01&date_to={last}", headers=self.h).json()
             self.assertTrue(tb["balanced"])
             self.assertEqual(tb["total_debit"], tb["total_credit"])
+            for a in tb["accounts"]:
+                # the invariant the brought-forward fix adds: what the account carried + what moved = where it ends,
+                # and the movement is its own debit and credit. A regression in opening_balances breaks this first.
+                self.assertAlmostEqual(a["period_balance"], a["debit"] - a["credit"], places=2, msg=a["code"])
+                self.assertAlmostEqual(a["balance"], a["opening_balance"] + a["debit"] - a["credit"], places=2, msg=a["code"])
             self.assertFalse(tb["opening_balances_recorded"])
             self.assertAlmostEqual(tb["net_income"], self.pnl(month)["info"]["net_profit_before_estimated_payroll"], places=2)
             vat = {a["code"]: a for a in tb["accounts"]}.get("2100")
-            self.assertAlmostEqual(-vat["balance"], self.c.get(f"/api/reports/vat?month={month}", headers=self.h).json()["net_tax_due"], places=2)
+            # the month's own movement, not the account's balance: the VAT report is a month figure, and the trial
+            # balance now carries what the account held before the month (#2546)
+            self.assertAlmostEqual(-vat["period_balance"], self.c.get(f"/api/reports/vat?month={month}", headers=self.h).json()["net_tax_due"], places=2)
         j = self.c.get("/api/ledger/journal?date_from=2019-04-01&date_to=2019-04-30", headers=self.h).json()
         self.assertTrue(j["entries"])
         for e in j["entries"]:
