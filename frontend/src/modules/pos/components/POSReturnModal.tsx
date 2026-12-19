@@ -47,6 +47,9 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
       .filter(([, amount]) => Number(amount) > 0)
       .map(([method, amount]) => ({ method, amount: Number(amount) }));
   const [returnQty, setReturnQty] = useState<Record<number, number>>({});
+  // what condition each returned line came back in: the server refuses a line that does not say (#2014), and a
+  // unit that came back opened or expired must not go back on the sellable shelf
+  const [returnCondition, setReturnCondition] = useState<Record<number, string>>({});
   // the unit each line is being handed back in: a customer who bought a box often brings two strips of it
   const [returnUnit, setReturnUnit] = useState<Record<number, string>>({});
   const [returnReason, setReturnReason] = useState('');
@@ -162,10 +165,21 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
       .filter(([, q]) => q > 0)
       .map(([id, q]) => {
         const line = sale.items.find((it) => it.id === Number(id));
-        return { sale_item_id: Number(id), quantity: q, unit: line ? unitOf(line) : '' };
+        return {
+          sale_item_id: Number(id),
+          quantity: q,
+          unit: line ? unitOf(line) : '',
+          condition: returnCondition[Number(id)] || '',
+        };
       });
     if (lines.length === 0) {
       notify(L('اختار كمية للمرتجع', 'Pick a quantity to return'), 'error');
+      return;
+    }
+    if (lines.some((l) => !l.condition)) {
+      // no default: "sellable" is a decision the pharmacist makes about the goods in their hand, not a guess
+      notify(L('اختار حالة كل صنف راجع: سليم، مفتوح، تالف، منتهي',
+               'Say what condition each returned item is in: sellable, opened, damaged or expired'), 'error');
       return;
     }
     if (!canConfirm) {
@@ -189,7 +203,7 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
           onDone();
           return;
         }
-        notify(L('تم تسجيل المرتجع وإرجاع الكميات للمخزون', 'Return saved and stock restored'), 'info');
+        notify(L('تم تسجيل المرتجع', 'Return saved'), 'info');
         onClose();
         onDone(res);
       } catch (err: any) {
@@ -284,6 +298,20 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
                     }}
                     className="w-20 border border-slate-300 rounded-lg px-2 py-1 text-center text-sm"
                   />
+                  {(returnQty[it.id] || 0) > 0 && (
+                    <select
+                      aria-label={`${L('حالة الصنف الراجع', 'Condition')}: ${pick(it.medicine_name_en, it.medicine_name_ar)}`}
+                      value={returnCondition[it.id] || ''}
+                      onChange={(e) => setReturnCondition({ ...returnCondition, [it.id]: e.target.value })}
+                      className="w-32 border border-slate-300 rounded-lg px-2 py-1 text-sm"
+                    >
+                      <option value="">{L('اختار الحالة', 'Condition…')}</option>
+                      <option value="sellable">{L('سليم', 'Sellable')}</option>
+                      <option value="opened">{L('مفتوح', 'Opened')}</option>
+                      <option value="damaged">{L('تالف', 'Damaged')}</option>
+                      <option value="expired">{L('منتهي', 'Expired')}</option>
+                    </select>
+                  )}
                 </div>
               </div>
             );

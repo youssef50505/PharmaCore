@@ -35,9 +35,10 @@ runs every gate below and prints a PASS/FAIL summary at the end (exit code 0 onl
 
 Pages are code-split per route (`React.lazy` in App.tsx), so the entry chunk is what a login pays for and each page loads on demand. `scripts/check-bundle-budget.mjs` runs after the build in verify.sh and fails when any of these move past the budget (gzipped JS, ~15% headroom over the sizes when the budget was set):
 
-- entry chunk: 110 KB (was 326 KB before splitting, 93 KB after)
-- largest chunk: 130 KB (currently the recharts chart chunk at 97.5 KB, loads only with the reports page)
-- all JS combined: 455 KB (400 -> 450 on 2026-11-30 at 397 KB; 450 -> 455 on 2026-12-01 for the owner-approved Arabic localization batch, honest reductions exhausted)
+- entry chunk: 110 KB
+- largest chunk: 130 KB
+- first load (index + vendor + shared + icons + runtime): 160 KB
+- all JS combined: 415 KB. The first-run setup screens (`SetupWizard-*`) are **excluded from the total by name** and carry their own 25 KB cap, because they only exist before the first account does; if that chunk is missing from the build the check fails, so the exclusion cannot widen. A second exemption needs a written decision, not a line in the file. The history of every raise is in the comments of `scripts/check-bundle-budget.mjs`.
 
 To change a threshold, edit the constants at the top of `scripts/check-bundle-budget.mjs` and justify the change in the PR.
 ### Visual regression baselines
@@ -92,13 +93,47 @@ npm run build           # production build
 
 ## End-to-end (Playwright)
 
-The Playwright config boots its own backend (port 8000) and frontend (port 5173). Always use a fresh database file, otherwise leftover data masks failures. `CI=true` is what CI sets: it allows one retry and stops Playwright from reusing an already running server, so you test what CI tests.
+The Playwright config boots its own backend (port 8000) and frontend (port 5173). `CI=true` is what CI sets: it allows one retry and stops Playwright from reusing an already running server, so you test what CI tests.
 
 ```bash
 cd frontend
 CI=true E2E_DATABASE_URL=sqlite:////tmp/pharmacore-e2e.db npx playwright test
 # delete /tmp/pharmacore-e2e.db first if it exists
 ```
+
+### One database per spec file
+
+One backend serves the whole run, so the database is shared unless something makes it per-spec. `e2e/fixtures.ts` does: before the first test of every spec file it wipes the database and reseeds the demo dataset through the product's own Restore demo data (`POST /api/admin/reset-demo-data`), about a second per file. Tests inside one file still share their file's database, so a spec that walks a flow across several tests is unaffected; a spec that sells stock or leaves a shift open no longer changes what the next file sees (#2333).
+
+Specs import `test` and `expect` from `./fixtures`, not from `@playwright/test`, so the reset applies without asking. Two rules follow from it:
+
+- A hook that writes settings must be `beforeEach`, not `beforeAll`: the reset runs with the first test of the file, after a `beforeAll` would have run, and it would wipe what that hook wrote (`shared-device.spec.ts`).
+- The reset refuses to run against a database whose name does not say e2e, because it empties every table. Point `E2E_DATABASE_URL` at a throwaway file (the default is `sqlite:////tmp/pharmacore-e2e.db`); `E2E_ALLOW_DEMO_RESET=1` overrides the refusal for a demo database with another name. A reset that does not answer 2xx fails the spec with that sentence instead of letting it run on leftovers.
+
+`e2e/db-isolation-a-empty-shelf.spec.ts` and `e2e/db-isolation-b-shift-open.spec.ts` are the regression pair: both assert the seeded shelf and an empty drawer, then dirty the database, so whichever runs second proves the other did not leak.
+
+### When the config cannot boot its own servers
+
+The config starts the backend with `python3 -m uvicorn`. If that `python3` is not the project venv, the run dies before
+the first test with `No module named uvicorn`, which reads like a broken config rather than the wrong interpreter.
+Start both servers yourself from the venv and Playwright reuses them (it only refuses to reuse under `CI=true`):
+
+```bash
+rm -f /tmp/pharmacore-e2e.db*          # see the next section
+cd backend && source ~/venv/bin/activate   # or wherever the project venv lives
+PHARMACORE_DEMO_DATA=1 DATABASE_URL=sqlite:////tmp/pharmacore-e2e.db \
+  python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+cd frontend && npm run dev &
+# wait for http://127.0.0.1:8000/docs and http://127.0.0.1:5173 to answer, then
+npx playwright test e2e/<spec>
+```
+
+### A leftover database from an older schema blocks startup
+
+The app refuses to run against a schema older than the code, on purpose: a `/tmp/pharmacore-e2e.db` left behind by an
+earlier branch stops the server with `SchemaOutOfDate` and names the missing columns (for example
+`sale_items.sold_unit`, `sale_items.sold_quantity`, `sale_items.sold_unit_price`). Nothing is written to the database.
+Delete the file and the app creates and seeds a fresh one; do not point `safe_upgrade` at a throwaway e2e database.
 
 ## PostgreSQL smoke (opt-in)
 
@@ -136,5 +171,7 @@ Notes:
 `.github/workflows/ci.yml` runs all eleven of its jobs on a `pull_request` and on a `push` to `main`, so main
 cannot be green on a smaller set than a PR. Only `codeql.yml`'s analyze jobs and `image-scan.yml` are deliberately
 PR-only (main runs CodeQL on its own push workflow). Each push run is keyed by its commit in the concurrency group,
-so a queued run is not cancelled by the next merge: a run that shows zero jobs was cancelled, never green. If a
-merge does not show all eleven, treat main as unverified until it does.
+so a queued run is not cancelled by the next merge: a run that shows zero jobs, or a row of `cancelled` checks, was
+cancelled, never green. A pull request keeps one live run per ref, so a rerun of an older attempt cancels the run for
+the current head - the rule is no rerun of an older attempt once a newer push exists. If a merge does not show all
+eleven, treat main as unverified until it does.

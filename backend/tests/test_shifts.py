@@ -11,6 +11,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'shift.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
+from support import ExactTestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
@@ -35,7 +36,7 @@ class ShiftTests(unittest.TestCase):
             db.commit()
         finally:
             db.close()
-        cls.c = TestClient(app)
+        cls.c = ExactTestClient(app)
         cls.h = {}
         cls.branch = None
         for role, (u, p) in LOGINS.items():

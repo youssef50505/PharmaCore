@@ -118,9 +118,10 @@ class SupplierReturnVatTests(unittest.TestCase):
         # the report is a month total and every case here books into the same month, so this case measures what its
         # own order and its own return moved: 140 in, 70 back out
         month = clock.today().isoformat()[:7]
-        before = float(self.call("GET", f"/api/reports/vat?month={month}").json()["input_vat"])
+        # a month with no purchase recorded sends `null`, not 0.00 (#2281); for a delta before the order exists that is 0
+        before = float(self.call("GET", f"/api/reports/vat?month={month}").json()["input_vat"] or 0.0)
         _sid, _po, _ret = self._order_receive_return(5)
-        after = float(self.call("GET", f"/api/reports/vat?month={month}").json()["input_vat"])
+        after = float(self.call("GET", f"/api/reports/vat?month={month}").json()["input_vat"] or 0.0)
         self.assertAlmostEqual(after - before, 70.0, places=2,
                                msg="140 of tax on the order, half of it given back: the report keeps 70")
 
@@ -188,7 +189,7 @@ class SupplierReturnVatTests(unittest.TestCase):
     def test_a_full_return_leaves_no_input_vat_behind(self):
         """All ten boxes back: the tax the order booked is given back in full, so the month nets to zero - not below."""
         month = clock.today().isoformat()[:7]
-        before = float(self.call("GET", f"/api/reports/vat?month={month}").json()["input_vat"])
+        before = float(self.call("GET", f"/api/reports/vat?month={month}").json()["input_vat"] or 0.0)
         _sid, _po, _ret = self._order_receive_return(10)
         v = self.call("GET", f"/api/reports/vat?month={month}").json()
         self.assertAlmostEqual(float(v["input_vat"]) - before, 0.0, places=2,
@@ -200,9 +201,9 @@ class SupplierReturnVatTests(unittest.TestCase):
         """A credit note belongs to the branch its batch came from, not to every branch's tax return."""
         month = clock.today().isoformat()[:7]
         other = 2 if self.branch_id != 2 else 3
-        before = float(self.call("GET", f"/api/reports/vat?month={month}&branch_id={other}").json()["input_vat"])
+        before = float(self.call("GET", f"/api/reports/vat?month={month}&branch_id={other}").json()["input_vat"] or 0.0)
         self._order_receive_return(5)
-        after = float(self.call("GET", f"/api/reports/vat?month={month}&branch_id={other}").json()["input_vat"])
+        after = float(self.call("GET", f"/api/reports/vat?month={month}&branch_id={other}").json()["input_vat"] or 0.0)
         self.assertAlmostEqual(after, before, places=2, msg="another branch's return is not this branch's tax")
 
     def test_the_branch_books_add_up_to_the_shops(self):

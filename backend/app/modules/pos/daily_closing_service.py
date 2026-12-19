@@ -5,13 +5,13 @@ Moved out of pos/api/daily_closing.py unchanged (a pure move): the router file k
 All money is Decimal; floats appear only in the JSON output."""
 
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 
 from fastapi.responses import Response
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from decimal import Decimal
 from app.models import AuditLog, Branch, ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleReturn, Shift, ShiftCorrection, StatutorySettlement, SupplierPayment, User
 from app.core.errors import ApiError
 from app.core.permissions import can_see_expected_cash, has_role, is_owner
@@ -140,9 +140,12 @@ def _expenses_side(db: Session, day: date, lo: datetime, hi: datetime, branch_id
     if branch_id:
         recq = recq.filter(Expense.branch_id == branch_id)
     expenses_written = recq.all()
-    written_elsewhere = [e for e in expenses_written if e.expense_date != day]
-    written_elsewhere_total = sum((D(e.amount) for e in written_elsewhere), Decimal("0"))
-    written_elsewhere_cash = sum((D(e.amount) for e in written_elsewhere if e.payment_method == "cash"), Decimal("0"))
+    # the same block the expense register prints, from the same function: one rule, two pages (#2146)
+    from app.modules.finance.finance_service import written_elsewhere_block  # local import: finance is a leaf here
+    elsewhere = written_elsewhere_block(expenses_written, day, day)
+    written_elsewhere = elsewhere["rows"]
+    written_elsewhere_total = elsewhere["total"]
+    written_elsewhere_cash = elsewhere["cash"]
     expenses_written_cash = sum((D(e.amount) for e in expenses_written if e.payment_method == "cash"), Decimal("0"))
     spq = db.query(SupplierPayment).filter(SupplierPayment.paid_at >= lo, SupplierPayment.paid_at < hi)
     if branch_id:

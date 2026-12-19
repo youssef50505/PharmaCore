@@ -1,4 +1,4 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, Page } from './fixtures';
 
 // Expirations page click-through (page 9, UI angle), English and Arabic. Needs the demo database.
 // Cases: EXP-UI-01 cards and counts, EXP-UI-02 search, EXP-UI-03 branch selector, EXP-UI-04 confirm cancel,

@@ -35,7 +35,7 @@ class PoCancelInputVat(_Base):
         sid = self.mk_supplier()
         po = self._po(sid, 14.0)
         self.assertEqual(self.receive(po, 2, batch="CVAT2").status_code, 200)
-        self.assertEqual(self.supplier(sid)["balance_due"], 64.0)   # 50 goods + 14 VAT
+        self.assertEqual(self.supplier(sid)["balance_due"], 57.0)   # 50 goods + 7 VAT: 2 of 4 boxes carry half of 14
         self.assertEqual(self.call("admin", "POST", f"/api/purchases/{po}/cancel").status_code, 200)
         self.assertEqual(self.supplier(sid)["balance_due"], 0.0)
 

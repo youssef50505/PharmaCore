@@ -25,10 +25,14 @@ class ExpiryLooseCreditTests(_Base):
         """A medicine of 10 strips x 2 tablets (20 tablets a box) with one opened box on the shelf."""
         type(self).n += 1
         tag = f"EXPIRYPROBE{type(self).__module__}.{type(self).__name__}.{type(self).n}".replace(".", "-")
+        # The barcode is capped by the column, so the counter goes FIRST: `tag[:70]` cut the counter off once the
+        # module name grew, and every seed in this module shared one barcode (UNIQUE constraint failed:
+        # medicines.barcode). The barcode must not depend on how long the module's import name happens to be.
+        barcode = f"EPX{type(self).n:02d}-{type(self).__name__[:24]}"[:70]
         sid = self.mk_supplier()  # through the API, before this session takes sqlite's write lock
         db = SessionLocal()
         try:
-            med = Medicine(name_en=f"Loose Probe {tag}", name_ar=f"صنف {tag}", barcode=tag[:70],
+            med = Medicine(name_en=f"Loose Probe {tag}", name_ar=f"صنف {tag}", barcode=barcode,
                            purchase_price=price, selling_price=price * 1.3,
                            strips_per_box=10, tablets_per_strip=2)
             db.add(med)

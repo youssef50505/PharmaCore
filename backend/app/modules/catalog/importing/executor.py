@@ -1,17 +1,20 @@
 """Writes a plan to the database in the caller's transaction. Nothing here commits: the service does, once, at the end."""
 import datetime as dt
 import json
-from decimal import Decimal
 
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core import clock
 from app.core.errors import ApiError
-from app.models import Branch, CatalogImportRun, Medicine, MedicineBatch, MedicinePriceHistory, StockMovement
+from app.core.permissions import has_role
+from app.models import Branch, CatalogImportRun, Medicine, MedicineBatch, MedicinePriceHistory, StockMovement, User
 from app.modules.catalog.importing.planner import Plan
+from app.modules.catalog.price_change_guard import apply as guard_apply
+from app.modules.inventory import stock_increase
 from app.modules.inventory.recall_service import is_recalled
-from app.shared.services import ledger_row, money_float, movement_cost
+from app.shared.services import ledger_row, money_float, money_for_column, movement_cost
 
 _MONEY = ("purchase_price", "selling_price", "official_price")
 
@@ -27,17 +30,23 @@ def _history(db: Session, med_id: int, field: str, old, new, rule: str, run: Cat
         rule=rule, run_id=run.id, effective_date=eff, user_id=user_id))
 
 
-def _apply_price(db: Session, med: Medicine, ch, run: CatalogImportRun, eff, user_id) -> dict:
+def _apply_price(db: Session, med: Medicine, ch, run: CatalogImportRun, eff, user, approved: bool) -> dict:
     stats = {"official": 0, "selling": 0, "batches_capped": 0}
+    user_id = getattr(user, "id", None)
     if ch.official_changed:
         _history(db, med.id, "official_price", ch.old_official, ch.new_official, ch.selling_rule if ch.old_official is None else "file", run, eff, user_id)
         med.official_price = money_float(ch.new_official)
         stats["official"] = 1
     med.official_price_updated_at = clock.now()
     if ch.selling_changed:
-        _history(db, med.id, "selling_price", ch.old_selling, ch.new_selling, ch.selling_rule, run, eff, user_id)
-        med.selling_price = money_float(ch.new_selling)
-        stats["selling"] = 1
+        # The shelf price moves through the one guarded entry point, never from here: it measures the move, raises the
+        # same refusal the form raises and writes the history row itself. A writer of its own here is how the import
+        # walked around the limit (#2383, #1973).
+        row = guard_apply(db, med, ch.new_selling, approved=approved, source="import", user=user, run=run,
+                          effective_date=eff, rule=ch.selling_rule)
+        # apply() returns the history row it wrote, or None when the price did not actually move
+        if row is not None:
+            stats["selling"] = 1
     # Stock already on the shelf keeps its price on an increase; on a decrease it may not stay above the new official price.
     if ch.old_official is not None and ch.new_official < ch.old_official:
         batches = (db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med.id, MedicineBatch.status == "active",
@@ -45,7 +54,7 @@ def _apply_price(db: Session, med: Medicine, ch, run: CatalogImportRun, eff, use
         for b in batches:
             if Decimal(str(b.selling_price)) > ch.new_official:
                 _history(db, med.id, "batch_selling_price", b.selling_price, ch.new_official, "capped", run, eff, user_id, batch_id=b.id)
-                b.selling_price = money_float(ch.new_official)
+                b.selling_price = money_float(ch.new_official)  # noqa: selling_price - batch price, not the medicine default
                 stats["batches_capped"] += 1
     return stats
 
@@ -58,43 +67,43 @@ def _branch_id(db: Session, user) -> int:
     return first.id if first else 1
 
 
-def _write_lots(db: Session, med: Medicine, lots: list, branch_id: int, run: CatalogImportRun, user_id) -> int:
+def _write_lots(db: Session, med: Medicine, lots: list, branch_id: int, run: CatalogImportRun, user_id, user=None) -> int:
     """One batch and one stock movement per lot, the same records the Add medicine screen writes."""
+    if user is None:  # a caller that only holds the id (the race test drives this directly): the guard needs the row
+        user = db.query(User).filter(User.id == user_id).first()
     units = 0
     today = clock.today()
     for n, lot in enumerate(lots, start=1):
         qty, expiry = lot["quantity"], lot["expiry_date"]
-        number = lot["batch_number"] or f"OPEN-{run.id}-{med.id}-{n}"
-        if lot["batch_number"] and med.id is not None and is_recalled(db, med.id, number):
+        number = lot["batch_number"]
+        if not number:
+            # never invented here: a made-up number is not the lot a recall looks up (#1462)
+            raise ApiError(400, "csv_batch_missing",
+                           "Opening stock needs the batch number printed on the pack. Nothing was imported. / "
+                           "الرصيد الافتتاحي محتاج رقم التشغيلة المطبوع على العبوة. لم يتم استيراد أي شيء.")
+        if med.id is not None and is_recalled(db, med.id, number):
             raise ApiError(400, "batch_recalled", f"Lot {number} is under an open recall and cannot be added as opening stock. Nothing was imported.")
         batch = (db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
                                                 MedicineBatch.batch_number == number, MedicineBatch.expiry_date == expiry,
                                                 MedicineBatch.status == "active").first())
-        if batch:  # the same lot is already on the shelf: add to it instead of opening a twin
-            # add in SQL, not on the object: a sale committed between this transaction's read and its
-            # write would otherwise be overwritten with an absolute number
-            db.execute(
-                update(MedicineBatch)
-                .where(MedicineBatch.id == batch.id)
-                .values(quantity=MedicineBatch.quantity + qty, initial_quantity=MedicineBatch.initial_quantity + qty)
-            )
-        else:
-            batch = MedicineBatch(
-                medicine_id=med.id, branch_id=branch_id, batch_number=number, expiry_date=expiry,
-                quantity=qty, initial_quantity=qty, purchase_price=med.purchase_price or 0.0, selling_price=med.selling_price,
-                status="expired" if expiry <= today else "active")
-            db.add(batch)
-            db.flush()
-        db.add(StockMovement(
-            medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="adjustment_in", **ledger_row(med, qty),
-            **movement_cost(med.purchase_price or 0.0, med), reference_type="catalog_import", reference_id=run.id,
-            reason="Opening stock from catalog import", user_id=user_id))
+        # one door for stock with no document behind it (#2298): the limit, the movement and the review line
+        stock_increase.increase_stock(
+            db, user=user, medicine=med, branch_id=branch_id, quantity=qty, source="catalog_import",
+            batch=batch, batch_number=number, expiry_date=expiry, reference_type="catalog_import",
+            reference_id=run.id, reason="Opening stock from catalog import",
+        )
         units += qty
     return units
 
 
 def execute(db: Session, plan: Plan, run: CatalogImportRun, user) -> dict:
     """Apply create/update items. Returns counters. `run` must already be flushed (it has an id)."""
+    if plan.approved and not has_role(user, "admin"):
+        # The import form's "allow large price changes" is a plain field and a pharmacist can send it. The approval is
+        # the owner's: the guarded writer raises this same refusal, but only when it reaches the first price row, after
+        # rows were created and updated. Refuse before the first write.
+        raise ApiError(403, "price_change_needs_owner",
+                       "Only the owner can approve a selling-price change past the limit.")
     user_id = getattr(user, "id", None)
     stats = {"created": 0, "updated": 0, "official_prices": 0, "selling_prices": 0, "batches_capped": 0, "opening_batches": 0, "opening_units": 0}
     branch_id = _branch_id(db, user)
@@ -112,7 +121,7 @@ def execute(db: Session, plan: Plan, run: CatalogImportRun, user) -> dict:
                 active_ingredient=d.get("active_ingredient", ""), category=d.get("category", "General"),
                 manufacturer=d.get("manufacturer", ""), dosage_form=d.get("dosage_form", "Tablet"),
                 strength=d.get("strength", ""), package_size=d.get("package_size", ""),
-                purchase_price=money_float(d["purchase_price"]), selling_price=money_float(d["selling_price"]),
+                purchase_price=money_for_column(Medicine.purchase_price, d["purchase_price"]), selling_price=money_for_column(Medicine.selling_price, d["selling_price"]),
                 min_stock=d["min_stock"], requires_prescription=d.get("requires_prescription", False),
                 storage_requirements=d.get("storage_requirements") or "Room temp (<25°C)",
                 strips_per_box=d.get("strips_per_box", 1), tablets_per_strip=d.get("tablets_per_strip", 1),
@@ -129,18 +138,25 @@ def execute(db: Session, plan: Plan, run: CatalogImportRun, user) -> dict:
                 stats["official_prices"] += 1
             if it.lots:
                 stats["opening_batches"] += len(it.lots)
-                stats["opening_units"] += _write_lots(db, med, it.lots, branch_id, run, user_id)
+                stats["opening_units"] += _write_lots(db, med, it.lots, branch_id, run, user_id, user)
             continue
         if it.action != "update":
             continue
         med = meds[it.medicine_id]
         for f, (_old, new) in it.changes.items():
+            if f in ("selling_price", "official_price"):
+                # A price is never a plain change: it moves through price_change_guard.apply, so the limit and the
+                # history row cannot be skipped by a planner bug. This fired for real (#2383): a row with a selling
+                # price and no official one reached this loop and wrote 68.00 -> 320.00 with no refusal and no trace.
+                raise ApiError(500, "price_change_escaped_the_guard",
+                               f"خطأ داخلي: تغيير «{f}» وصل لقايمة التغييرات العادية بدل حارس الأسعار، "
+                               f"فالسطر ماتنفّذش والسعر ماتغيّرش")
             col = "egs_tax_code" if f == "egs_code" else f
             setattr(med, col, _db_value(f, new))
         if it.changes:
             stats["updated"] += 1
         if it.price:
-            s = _apply_price(db, med, it.price, run, it.effective_date, user_id)
+            s = _apply_price(db, med, it.price, run, it.effective_date, user, plan.approved)
             stats["official_prices"] += s["official"]
             stats["selling_prices"] += s["selling"]
             stats["batches_capped"] += s["batches_capped"]
@@ -148,7 +164,7 @@ def execute(db: Session, plan: Plan, run: CatalogImportRun, user) -> dict:
                 stats["updated"] += 1
         if it.lots:
             stats["opening_batches"] += len(it.lots)
-            stats["opening_units"] += _write_lots(db, med, it.lots, branch_id, run, user_id)
+            stats["opening_units"] += _write_lots(db, med, it.lots, branch_id, run, user_id, user)
             if not it.changes and not it.price:
                 stats["updated"] += 1
     return stats

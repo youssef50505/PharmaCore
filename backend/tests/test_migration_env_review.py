@@ -36,6 +36,14 @@ class EnvReviewTests(unittest.TestCase):
         command.upgrade(cfg(), "head")
         with engine.begin() as conn:
             conn.execute(text("DROP INDEX IF EXISTS ix_supplier_payments_branch_id"))
+            # 0085 refuses to drop the treatment columns while a row carries a treatment that is not the shop rate,
+            # and that refusal is deliberate (it would lose the reason a line was not taxed). An install from an
+            # older release has no per-item treatment, so the rows go back to that shape before the downgrade; the
+            # refusal itself is proven in test_downgrade_refuses_kept_treatment.py, not here.
+            conn.execute(text("UPDATE medicines SET tax_treatment = 'shop' "
+                              "WHERE tax_treatment IS NOT NULL AND tax_treatment != 'shop'"))
+            conn.execute(text("UPDATE sale_items SET tax_treatment = 'shop' "
+                              "WHERE tax_treatment IS NOT NULL AND tax_treatment != 'shop'"))
         command.downgrade(cfg(), "0006_register_missing_fks")
         cols = {c["name"] for c in inspect(engine).get_columns("supplier_payments")}
         self.assertNotIn("branch_id", cols)

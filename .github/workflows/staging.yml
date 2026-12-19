@@ -22,12 +22,63 @@ permissions:
 # (Deployments showed `error` for a deploy that had not failed). Serialised instead: the deploy in flight runs to
 # completion, the newest head waits behind it as the single pending run, and a pending run for an older head is
 # dropped before it starts, so nothing ever deploys a stale head.
+#
+# Serialising the deploys is not enough on its own: the pending run is the newest head when it is queued, and it can
+# then wait twenty minutes for a runner. If main moves in that time, deploying it would put an old head on staging,
+# which is the one thing serialising was meant to prevent. So the same tip guard ci.yml uses gates the deploy: the
+# head is compared to the live tip of main immediately before the stack is built, and a superseded run deploys
+# nothing and says so. A manual run is never gated, because deploying a chosen ref on purpose is what a manual run
+# is for.
 concurrency:
   group: staging
   cancel-in-progress: false
 
 jobs:
+  tip-guard:
+    # Same guard as ci.yml, same script, same fail-open rule: if it cannot prove this head is no longer the tip, it
+    # says it is and the deploy goes ahead. A skipped deploy costs nothing; a deploy of an old head is the thing this
+    # whole workflow was changed to stop.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      is_tip: ${{ steps.guard.outputs.is_tip }}
+    steps:
+      - name: Runner
+        run: echo "runner=$RUNNER_NAME job=$GITHUB_JOB started=$(date -u +%FT%TZ)"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Is this head still the tip?
+        id: guard
+        run: >-
+          python backend/scripts/ci_tip_guard.py
+          --repo "$GITHUB_REPOSITORY" --branch main --sha "$GITHUB_SHA" --event "$GITHUB_EVENT_NAME"
+
+  superseded:
+    # The deploy that did not happen, said out loud: without this row a skipped deploy and a deploy that never ran
+    # look the same in the run list.
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Runner
+        run: echo "runner=$RUNNER_NAME job=$GITHUB_JOB started=$(date -u +%FT%TZ)"
+      - name: This head is not the tip of main, so nothing was deployed
+        run: |
+          echo "::warning title=Superseded head::this run builds a commit that is no longer the tip of main, so nothing was deployed"
+          {
+            echo "## SUPERSEDED: nothing was deployed"
+            echo
+            echo "This head is no longer the tip of main, so the deploy was skipped. The newer head has its own"
+            echo "staging run behind this one."
+            echo
+            echo "- this run's head: \`$GITHUB_SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   staging:
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     environment:
       name: staging
