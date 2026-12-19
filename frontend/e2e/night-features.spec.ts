@@ -109,6 +109,9 @@ test.describe('night features regression', () => {
     await dialog.getByRole('button', { name: /Save|حفظ/ }).last().click();
     await expect(page.getByText(/Employment details saved|تم حفظ بيانات التعيين والعقد/)).toBeVisible({ timeout: 10_000 });
     await page.getByLabel('Employment & contract cashier').click();
-    await expect(page.getByRole('dialog').getByLabel('Contract end date')).toHaveValue('2027-01-14');
+    // The contract fields are the product's own date box now, not a native date input: it prints dd/mm/yyyy
+    // (Arabic-Indic digits in Arabic) and still stores an ISO day. Assert the day, not the browser's format.
+    await expect(page.getByRole('dialog').getByLabel('Contract end date'))
+      .toHaveValue(/^(2027-01-14|14\/01\/2027|١٤\/٠١\/٢٠٢٧)$/);
   });
 });
