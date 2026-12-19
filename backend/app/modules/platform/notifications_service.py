@@ -12,14 +12,15 @@ from app.modules.platform.alerts import (
     MUTABLE_CATEGORIES,
     get_muted,
     scan_alerts,
-    scan_if_due,
     set_muted,
     visible_notifications as _visible_notifications,
 )
 
 
 def notifications_list(unread_only: bool, category: Optional[str], branch_id: Optional[int], db: Session, current_user: User) -> list:
-    scan_if_due(db)
+    # Reading the bell used to run the scan, so a GET wrote rows: the unread badge counted alerts the shop had not
+    # earned (4 after the seed, 9 after one screen looked at the bell) and two workers wrote every alert twice (#2423).
+    # The scan has its own route (POST /api/notifications/scan) and the schedule; a read is a read.
     q = _visible_notifications(db, current_user, branch_id).order_by(Notification.created_at.desc(), Notification.id.desc())
     if unread_only:
         q = q.filter(Notification.is_read == False)

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { readFileSync } from 'fs';
 
 // Owner exports all data from the Security page and gets a zip with the manifest.
@@ -18,6 +18,6 @@ test('owner data export (Arabic)', async ({ page }) => {
   const head = readFileSync(path!).subarray(0, 2).toString();
   expect(head).toBe('PK');
   await expect(page.getByText('تم تحميل ملف التصدير')).toBeVisible();
-  await page.waitForTimeout(400);
+  // no timer before the screenshot: the download and the confirmation text were already asserted
   await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/data-export-ar.png` : undefined });
 });

@@ -4,7 +4,7 @@ Owner of this document: release pipeline. Workflow: `.github/workflows/desktop-r
 
 ## Cut a release
 
-Releases are automatic once a version bump merges. The `Auto Release` workflow does NOT bump versions itself. A normal gated PR changes the version in all version files (`desktop/package.json` + lock, `frontend/package.json` + lock, `backend/app/main.py`) and merges to `main`. When CI on that main commit finishes green and the version in `desktop/package.json` has no tag yet, the workflow tags `vX.Y.Z` and dispatches the desktop release workflow below. It skips itself when main moved meanwhile, when the newest tag already covers the commit, or when the version already has a tag, so merging fixes without a version bump publishes nothing. `backend/tests/test_version_consistency.py` checks the files agree. To pause it: set the repository variable `AUTO_RELEASE_PAUSED` to `true` (or disable the workflow in Actions). A manual tag push (`v*` or `vX.Y.Z-rcN`) still works exactly as before for a hand-cut release.
+Releases are automatic once a version bump merges. The `Auto Release` workflow does NOT bump versions itself. A normal gated PR changes the version in all version files (`desktop/package.json` + lock, `frontend/package.json` + lock, `backend/app/main.py`) and merges to `main`. When CI on that main commit finishes green and the version in `desktop/package.json` has no tag yet, the workflow dispatches the desktop release workflow below for that commit, and the tag `vX.Y.Z` is created in the last job, after the install check has passed. It skips itself when main moved meanwhile, when the newest tag already covers the commit, or when the version already has a tag, so merging fixes without a version bump publishes nothing. `backend/tests/test_version_consistency.py` checks the files agree. To pause it: set the repository variable `AUTO_RELEASE_PAUSED` to `true` (or disable the workflow in Actions). A manual tag push (`v*` or `vX.Y.Z-rcN`) still works exactly as before for a hand-cut release.
 
 The manual flow, for the record:
 
@@ -17,9 +17,22 @@ The manual flow, for the record:
 3. The workflow runs three jobs in order. A failure stops the chain and nothing is published:
    - **build-windows-installer**: freezes the engine (PyInstaller), builds the frontend, runs the desktop tests, builds the NSIS installer, and checks that `PharmaCore-ERP-Setup-<version>.exe`, its `.blockmap` and `latest.yml` exist.
    - **verify-install**: on a fresh Windows runner it installs silently, runs the bundled engine health check, starts the installed app and waits for `/api/health` on port 18420, then uninstalls silently and checks the pharmacy data folder (`%APPDATA%\PharmaCore ERP`) is still there.
-   - **publish-release** (tag pushes and auto-release dispatches only): creates the GitHub Release with the installer and blockmap, then uploads `latest.yml` last. A tag with a suffix (`-rc1`) is marked pre-release.
+   - **publish-release** (tag pushes and auto-release dispatches only): for an auto-release dispatch it creates the tag `vX.Y.Z` at the commit that was built and installed (a tag push already has one, and a tag pointing anywhere else fails the job), then creates the GitHub Release with the installer and blockmap, then uploads `latest.yml` last. A tag with a suffix (`-rc1`) is marked pre-release.
 
 Running the workflow by hand (Actions, Run workflow) does the build and the install check but never publishes.
+
+## The pre-tag gate
+
+A green CI run on a pull request is a statement about that pull request, and a green CI run on `main` is not a verdict on `main` either: `ci.yml` cancels its push runs through the tip guard, so a head can lose its verdict to a newer push. `Main validation` is the run that answers "is this head green", and it has no tip guard.
+
+So a release is tagged only from a commit whose `Main validation` run concluded success. `scripts/release_gate.sh` checks that and refuses to tag otherwise:
+
+```bash
+TOKEN_FILE=/path/to/token scripts/release_gate.sh          # check only; exit 0 only when every gate passes
+TOKEN_FILE=/path/to/token scripts/release_gate.sh --tag    # check, then create and push the annotated tag
+```
+
+It refuses when the five version files disagree or are not `X.Y.Z`; when `Main validation` on that exact sha is missing, cancelled (a newer push took its place) or not success; when `CI` on that sha is not success; or when the version already has a tag. A cancelled or missing verdict means that head has no verdict: wait for the newest head to conclude and tag that one, never the head you happen to have.
 
 ## Version numbers
 

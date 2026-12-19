@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 // #1553, the half #1600 did not cover: the P&L cards on the finance page switched to four columns at the `lg`
 // breakpoint, which is exactly 1024px. Four cards across a card-sized column left each one 168px wide, and the

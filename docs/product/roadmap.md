@@ -1,6 +1,6 @@
 # PharmaCore Roadmap
 
-Split out of [the software factory blueprint](../software-factory-blueprint.md) on 2026-11-27 so the blueprint can
+Split out of [the software factory blueprint](software-factory-blueprint.md) on 2026-11-27 so the blueprint can
 stay a specification and this page can carry dates. The blueprint keeps FR/NFR IDs and architecture; this page owns
 sequencing, release scope and exit criteria.
 

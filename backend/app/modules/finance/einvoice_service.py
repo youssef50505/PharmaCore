@@ -1,19 +1,22 @@
 """ETA e-receipt queries and guards: readiness, queue status and the receipt preview behind the routes."""
 from __future__ import annotations
 
+import logging
+
 import json
-from decimal import Decimal
 from typing import Optional
 
 from fastapi import Request
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
+from decimal import Decimal
 from app.core.errors import ApiError
 from app.modules.finance.einvoice import ReceiptBuildError, build_return_receipt, build_sale_receipt, qr_content
 from app.models import EtaOutbox
 from app.modules.finance.einvoice_config import load_config
 from app.modules.finance.einvoice_queue import (
+    issued_identity,
     previous_uuid_for,
     queue_summary,
     reissue,
@@ -90,11 +93,48 @@ def list_queue(db: Session, status: Optional[str], limit: int, branch_id: Option
             {
                 "id": r.id, "kind": r.doc_kind, "sale_id": r.sale_id, "return_id": r.return_id,
                 "receipt_number": r.receipt_number, "uuid": r.uuid, "status": r.status,
+                "identity_frozen": bool(r.identity_frozen),
                 "attempts": r.attempts, "next_attempt_at": r.next_attempt_at.isoformat() if r.next_attempt_at else None,
                 "last_error": r.last_error, "created_at": r.created_at.isoformat() if r.created_at else None,
             }
             for r in rows
         ]
+    }
+
+
+def pending_config_sales(db: Session, page: int, page_size: int, branch_id: Optional[int],
+                         current_user: User) -> dict:
+    """The sales whose receipt has not been built yet because the shop is not configured to send.
+
+    `list_queue` lists `EtaOutbox` rows, and a row is only written once a receipt is built - which cannot happen
+    before the setup is done. So the queue is empty exactly while the most sales are waiting, and `einvoice_status`
+    counted them on `Sale.eta_status` with nothing able to name them. This names them, read-only and paged: the
+    count on the status screen and this total are the same predicate, so they cannot disagree.
+    """
+    eff_branch_id = _resolve_branch(current_user, branch_id)
+    settled = [k for k in ETA_STATUS_BUCKETS if k != "pending_config"]
+    # the same bucket the status counts: no value at all, an empty one, "pending_config", or a value outside the
+    # known buckets (the status folds those into pending_config too)
+    waiting = or_(Sale.eta_status.is_(None), ~func.trim(Sale.eta_status).in_(settled))
+    q = db.query(Sale).filter(waiting)
+    if eff_branch_id is not None:
+        q = q.filter(Sale.branch_id == eff_branch_id)
+    total = q.count()
+    rows = (q.order_by(Sale.created_at.desc(), Sale.id.desc())
+            .offset((page - 1) * page_size).limit(page_size).all())
+    return {
+        "items": [
+            {
+                "sale_id": r.id,
+                "invoice_number": r.invoice_number,
+                "sale_date": r.created_at.date().isoformat() if r.created_at else None,
+                "total_amount": float(r.total_amount or 0),
+            }
+            for r in rows
+        ],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
     }
 
 
@@ -106,7 +146,9 @@ def reissue_receipt(db: Session, outbox_id: int, request: Request, current_user:
     except ReceiptBuildError as exc:
         raise ApiError(422, "einvoice_invalid", {"problems": exc.problems})
     except ValueError as exc:
-        raise ApiError(409, "einvoice_conflict", str(exc))
+        logging.getLogger("pharmacore").warning("receipt re-issue refused: %s", exc, exc_info=True)
+        raise ApiError(409, "einvoice_conflict",
+                       "This receipt cannot be re-issued in its current state. Check it and try again.")
     return {"id": row.id, "uuid": row.uuid, "status": row.status}
 
 
@@ -232,21 +274,9 @@ def return_receipt_eta(db: Session, ret, settings: dict[str, str]) -> Optional[d
     if stored is not None:
         eta.update(stored)
         return eta
-    sale_row = stored_receipt(db, sale_id=sale.id)
-    try:
-        doc = build_return_receipt(
-            ret, sale, cfg, settings,
-            previous_uuid=previous_uuid_for(db, sale, cfg),
-            reference_uuid=(sale_row.uuid if sale_row is not None else "") or "",
-            reference_old_uuid=(getattr(sale_row, "reference_old_uuid", "") or "") if sale_row is not None else "",
-            return_items=return_items_for(ret, sale),
-            receipt_number=f"RET-{ret.id}",
-        )
-    except (ReceiptBuildError, ValueError, KeyError):
-        return eta  # the paper still prints; the identity block says the return is not submitted yet
-    uuid = doc["header"]["uuid"]
-    eta["uuid"] = uuid
-    eta["qr"] = qr_content(cfg, uuid, doc["header"]["dateTimeIssued"], Decimal(str(doc["totalAmount"])))
+    # No stored row: nothing has been queued for this return, so no UUID exists for it. The voucher used to build a
+    # document here and print its UUID, which the ETA run then replaced with one of its own - a printed identity that
+    # exists in no table (#1837). The paper says the return is not submitted instead.
     return eta
 
 
@@ -292,16 +322,22 @@ def sale_payload(db: Session, sale_id: int, request: Request, current_user: User
         return {**base, "state": "missing", "state_detail": ", ".join(missing), "ready": False,
                 "problems": [f"missing setting: {m}" for m in missing],
                 "eta_uuid": "", "payload": None, "qr_content": "", "qr_tlv": ""}
+    # the screen answers with the seller the paper prints (#2593): the identity frozen when the sale was made, not
+    # whatever Settings says while the preview is open
+    issued, _frozen = issued_identity(db, kind="sale", sale_id=sale.id, return_id=None, settings=settings,
+                                      branch=sale.branch)
+    issued_cfg = load_config(issued, sale.branch)
     try:
-        doc = build_sale_receipt(sale, cfg, settings, previous_uuid=previous_uuid_for(db, sale, cfg))
+        doc = build_sale_receipt(sale, issued_cfg, issued, previous_uuid=previous_uuid_for(db, sale, issued_cfg))
     except ReceiptBuildError as exc:
         return {**base, "state": "missing", "state_detail": ", ".join(exc.problems) or "settings",
                 "ready": False, "problems": exc.problems, "eta_uuid": (sale.eta_uuid or "").strip(),
                 "payload": None, "qr_content": "", "qr_tlv": ""}
-    qr = qr_content(cfg, doc["header"]["uuid"], doc["header"]["dateTimeIssued"], Decimal(str(doc["totalAmount"])))
+    qr = qr_content(issued_cfg, doc["header"]["uuid"], doc["header"]["dateTimeIssued"],
+                    Decimal(str(doc["totalAmount"])))
     # A receipt that is not in the outbox yet has no UUID ETA will ever know: the paper prints the notice instead of
     # a QR for a document nobody sent (#1772). Only a queued or accepted row may put a code on the paper.
-    stored = _stored_eta(stored_receipt(db, sale_id=sale.id), cfg)
+    stored = _stored_eta(stored_receipt(db, sale_id=sale.id), issued_cfg)
     if stored is None:
         return {**base, "state": "pending", "state_detail": "", "ready": True,
                 "problems": validate_receipt(doc), "eta_uuid": "",

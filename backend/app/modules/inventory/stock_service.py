@@ -2,11 +2,11 @@
 
 import math
 from datetime import date, timedelta
-from decimal import Decimal
 from typing import List, Optional
 from fastapi import Response
 from sqlalchemy import and_, case, func, or_, update
 from sqlalchemy.orm import Session, joinedload
+from decimal import Decimal
 from app.core import clock
 from app.core.access import require_own_branch
 from app.core.database import WRITE_LOCK
@@ -18,9 +18,12 @@ from app.shared.search import escape_like, fold_match, normalize_query
 from app.shared.services import (
     D, has_batch_rows_expr, is_low_stock, ledger_row, low_stock_expr, money_float, money_round, movement_cost,
     next_sequence_number, sellable_tablets, tablets_per_box, tablets_per_box_expr,
+    money_for_column,
 )
+from app.shared.supplier_returns import tax_share_of_return
 from app.core.errors import ApiError
-from app.modules.inventory import stocktake_approval
+from app.modules.inventory import increase_approval, stocktake_approval
+from app.modules.inventory.transit_value import in_transit_stock
 
 
 def batch_sell_price(b: MedicineBatch):
@@ -41,12 +44,11 @@ def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: 
         conditions.append(MedicineBatch.branch_id == branch_id)
     tpb = tablets_per_box_expr()  # the one pack-size expression, shared with the low-stock rule
     loose_boxes = MedicineBatch.loose_units * 1.0 / tpb
-    units, loose_share, batches, cost, retail = (
+    units, loose_share, batches, retail = (
         db.query(
             func.coalesce(func.sum(MedicineBatch.quantity), 0),
             func.coalesce(func.sum(loose_boxes), 0),
             func.count(MedicineBatch.id),
-            func.coalesce(func.sum((MedicineBatch.quantity + loose_boxes) * MedicineBatch.purchase_price), 0),
             # the batch's own selling price, else the medicine's default (same rule as batch_sell_price)
             func.coalesce(func.sum((MedicineBatch.quantity + loose_boxes) * func.coalesce(MedicineBatch.selling_price, Medicine.selling_price, 0)), 0),
         )
@@ -55,6 +57,34 @@ def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: 
         .filter(*conditions)
         .one()
     )
+    # Cost is counted in three states, not one. Expired stock is still on the books - account 1200 carries it at
+    # cost and nothing takes it out until a pharmacist writes it off on a day, by hand - so a valuation that summed
+    # only the live batches was the screen quietly disagreeing with the ledger, 1,064.00 apart on the demo shop
+    # (#2549). Each state is its own figure and the total is their sum, over every batch holding stock whatever its
+    # status, so the screen can always be read against 1200 and no filter is left that can drop a batch.
+    state = case(
+        (and_(MedicineBatch.status == "active", MedicineBatch.expiry_date > today,
+              Medicine.is_active == True), "active"),  # noqa: E712
+        (or_(MedicineBatch.status == "expired", MedicineBatch.expiry_date <= today), "expired"),
+        else_="not_sellable",  # disposed / returned / recalled lots, and a deleted medicine's leftover stock
+    )
+    holding = [or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0)]
+    if branch_id:
+        holding.append(MedicineBatch.branch_id == branch_id)
+    cost_by_state = {
+        state_name: D(amount or 0)
+        for state_name, amount in (
+            db.query(state, func.coalesce(func.sum((MedicineBatch.quantity + loose_boxes) * MedicineBatch.purchase_price), 0))
+            .select_from(MedicineBatch)
+            .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+            .filter(*holding)
+            .group_by(state)
+            .all()
+        )
+    }
+    cost_active = cost_by_state.get("active", Decimal("0"))
+    cost_expired = cost_by_state.get("expired", Decimal("0"))
+    cost_not_sellable = cost_by_state.get("not_sellable", Decimal("0"))
     valuation = {
         # round before flooring: the per-row float division can sit one ulp under a whole box
         # (7 + 3 loose of 10 sums to 0.9999999999999999) and int() would drop the unit
@@ -66,8 +96,31 @@ def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: 
         "retail_value": money_float(D(retail or 0)),
     }
     if can_see_profit(user):
-        valuation["cost_value"] = money_float(D(cost or 0))
+        valuation["cost_value"] = money_float(cost_active)
+        # its own line, never folded into cost_value and never dropped: the stock a shop cannot sell is still stock
+        valuation["expired_cost_value"] = money_float(cost_expired)
+        valuation["non_sellable_cost_value"] = money_float(cost_not_sellable)
+        # the figure that ties to account 1200: every batch holding stock at cost, in any state
+        valuation["cost_value_total"] = money_float(cost_active + cost_expired + cost_not_sellable)
         valuation["potential_profit"] = money_float(D(valuation["retail_value"]) - D(valuation["cost_value"]))
+    # Goods on a transfer that has been shipped and not yet received exist in no batch row, so everything above
+    # reads low by their value while 1200 still carries it (#2516). They are reported as their own figures, never
+    # folded into cost_value: a caller that wants the figure tying to the ledger adds them, and one that wants the
+    # shelf alone does not.
+    transit = in_transit_stock(db, branch_id)
+    valuation["in_transit_transfers"] = transit["transfers"]
+    # a box equivalent to three decimals, not floored: a ten-tablet transfer of a thirty-tablet box is a third
+    # of a box, and reporting 0 while 13.33 is on the road is the same silence this figure exists to end
+    valuation["in_transit_units"] = round(float(transit["units"]), 3)
+    valuation["in_transit_units_unit"] = "box_equivalent"
+    if can_see_profit(user):
+        valuation["in_transit_cost_value"] = money_float(transit["cost_value"])
+        valuation["cost_value_with_in_transit"] = money_float(
+            D(valuation["cost_value"]) + transit["cost_value"])
+        # the four lines the screen prints, added on the server: this is the figure account 1200 carries, and the
+        # screen reads it rather than adding money fields itself (#2549)
+        valuation["cost_value_total_with_in_transit"] = money_float(
+            D(valuation["cost_value_total"]) + transit["cost_value"])
     return valuation
 
 
@@ -106,12 +159,16 @@ def _best_fields(q: Optional[dict], qty: int) -> dict:
     """Cheapest supplier quote for a reorder line (empty keys when no supplier has a price for it)."""
     if not q:
         return {"best_supplier_id": None, "best_supplier_name_en": None, "best_supplier_name_ar": None,
-                "best_unit_price": None, "best_lead_days": None, "best_min_order_qty": None, "estimated_cost_best": None}
+                "best_unit_price": None, "best_lead_days": None, "best_min_order_qty": None, "estimated_cost_best": None,
+                "best_tablets_per_box": None, "best_unit_price_per_tablet": None}
     qty = max(qty, q["min_order_qty"])  # the supplier will not ship less than its minimum, so price the real order
     return {"best_supplier_id": q["supplier_id"], "best_supplier_name_en": q["supplier_name_en"],
             "best_supplier_name_ar": q["supplier_name_ar"], "best_unit_price": q["unit_price"],
             "best_lead_days": q["lead_days"], "best_min_order_qty": q["min_order_qty"],
-            "estimated_cost_best": money_float(D(qty) * D(q["unit_price"]))}
+            "estimated_cost_best": money_float(D(qty) * D(q["unit_price"])),
+            # the pack and the per-tablet basis ride along, so a suggested order can be compared with the pack the
+            # shop already stocks instead of only with its box price (#1740)
+            "best_tablets_per_box": q.get("tablets_per_box"), "best_unit_price_per_tablet": q.get("unit_price_per_tablet")}
 
 
 def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> list:
@@ -258,12 +315,12 @@ def movement_row(mv: StockMovement) -> dict:
 
 
 def _per_tablet(mv) -> Optional[float]:
-    """What one tablet of this movement cost: the stored tablet cost, or the box price over the row's own pack."""
-    if mv.unit_cost_per_tablet is not None:
-        return float(mv.unit_cost_per_tablet)
-    if mv.unit_cost is not None and mv.units_per_box:
-        return float(round(D(mv.unit_cost) / D(mv.units_per_box), 4))
-    return None
+    """What one tablet of this movement cost: the stored tablet cost, then the box price over the row's own pack, then
+    the batch it came from. The same order the valuation prices the row with, so the screen and the total agree on what
+    a row is worth (#2542)."""
+    from app.modules.finance.ledger import movement_unit_cost  # local: finance.ledger imports this module
+    cost = movement_unit_cost(mv)
+    return None if cost is None else float(round(cost, 4))
 
 
 def _movement_value(mv) -> Optional[float]:
@@ -342,7 +399,7 @@ def inventory_overview(
     suggestions = reorder_suggestions(db, branch_id, today)
     if not can_see_cost(current_user):  # roles that sell without seeing costs do not see supplier quotes either
         for sg in suggestions:
-            for k in ("best_unit_price", "estimated_cost_best"):
+            for k in ("best_unit_price", "estimated_cost_best", "best_unit_price_per_tablet", "best_tablets_per_box"):
                 sg[k] = None
     return {
         "valuation": valuation,
@@ -373,6 +430,11 @@ def _pick_batch(db: Session, payload: StockAdjustmentIn, today: date) -> Optiona
 
 def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User):
     today = clock.today()
+    # The adjustment books its own ledger entry on today's date, so a closed month must refuse it before anything is
+    # written (#2145 G7). Guarded on the movement's own day, like every other writer: a month the owner closed keeps
+    # the figures it was closed with.
+    from app.modules.finance.period_close import assert_expense_day_open  # local: finance.ledger imports this module
+    assert_expense_day_open(db, today, "The accounting month this adjustment is booked in is closed. The owner can reopen it to record it.")
     if payload.movement_type == "return_supplier":
         # A supplier return is not a shelf correction: it owes a credit note against what we still owe that
         # supplier, and this screen knows neither the supplier nor the credit. Booked here it took the stock off
@@ -395,9 +457,33 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
         if batch.medicine_id != payload.medicine_id or batch.branch_id != payload.branch_id:
             raise ApiError(400, "batch_mismatch", "This batch does not belong to that medicine and branch.")
 
+        # An adjustment moves the shelf and the books in one step, and it answered to no limit at all: a pharmacist
+        # could add 200 units and create 26,400.08 of stock and income out of nothing (#1972), or write off 1,320.00
+        # (#1803), with no document and no approval. The stock count screen already answers "how big is too big" with
+        # two owner-settable limits, so this screen asks the same question the same way instead of inventing a third
+        # rule. The owner is never held back; every other role waits for them. Checked before anything is written.
+        if payload.movement_type in ("adjustment_in", "adjustment_out", "damage"):
+            planned = payload.quantity if payload.movement_type == "adjustment_in" else -payload.quantity
+            verdict = stocktake_approval.requires_owner(db, current_user, [
+                (D(batch.quantity), D(batch.quantity + planned), batch.purchase_price),
+            ])
+            if verdict["needs_approval"]:
+                raise ApiError(400, "adjustment_needs_approval",
+                               f"This adjustment moves {verdict['gross_value']:.2f} of stock value, over the owner's "
+                               f"limit. The owner has to record it.")
+
+        # A manual increase is stock with no document behind it, so it also answers the owner's quantity limit:
+        # over it the increase waits for him, and when he does it himself it goes through and leaves a review line
+        # (#1972). Two different limits on the same screen, both checked before any write: the guard above asks what
+        # the adjustment is worth, this one asks how much of the shelf it adds. Neither replaces the other.
+        assessment = None
         if payload.movement_type == "adjustment_in":
             if batch.status in ("expired", "disposed", "returned") or batch.expiry_date <= today:
                 raise ApiError(400, "batch_not_active", "Cannot add stock onto an expired, disposed, or returned batch.")
+            # the quantity limit: over it a non-owner waits, and the owner's own increase goes through and leaves
+            # the review line. Checked before the update, so a refusal leaves the balance exactly as it was.
+            assessment = increase_approval.refuse_if_needed(db, current_user, batch, payload.quantity,
+                                                            allow_large=payload.allow_large_stock_increase)
             delta = payload.quantity
             db.execute(
                 update(MedicineBatch)
@@ -437,7 +523,7 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
                     branch_id=batch.branch_id,
                     category="damage_loss",
                     description=f"Damaged stock write-off ({payload.quantity} units, batch {batch.batch_number})",
-                    amount=money_float(D(payload.quantity) * D(batch.purchase_price)),
+                    amount=money_for_column(Expense.amount, D(payload.quantity) * D(batch.purchase_price)),
                     payment_method="internal",
                     expense_date=today,
                     recorded_by=current_user.id,
@@ -452,6 +538,21 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
             f"{payload.movement_type}: {delta:+d} units on batch {batch.batch_number}",
             user=current_user,
         )
+        if assessment and assessment["over_limit"]:
+            # who, when, from -> to, and the reason when one was given: the line an owner reads when the shelf moved
+            # without a document (#1972)
+            log_audit(
+                db,
+                "STOCK_INCREASE_OVER_LIMIT",
+                "batch",
+                str(batch.id),
+                f"manual increase on batch {batch.batch_number}: {assessment['current_quantity']:.0f} -> "
+                f"{assessment['new_quantity']:.0f} units (+{assessment['increase']:.0f}, over the "
+                f"{assessment['limit_pct']:.0f}% limit, approved above it)"
+                + (f" - reason: {payload.reason}" if payload.reason else ""),
+                user=current_user,
+                severity="warning",
+            )
         db.commit()
         db.refresh(batch)
         return {"status": "ok", "batch_id": batch.id, "new_quantity": batch.quantity}
@@ -461,6 +562,11 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
     results = []
     if not items:
         raise ApiError(400, "stocktake_empty", "Enter a count for at least one batch.")
+    # The count books its net variance into the ledger on the day it happens (ledger.STOCK_LOSS_MOVEMENTS), so a
+    # closed month must refuse it before anything is written (#2145 G8). Guarded on the movement's own day, like the
+    # shelf adjustment: a month the owner closed keeps the figures it was closed with.
+    from app.modules.finance.period_close import assert_expense_day_open  # local: finance.ledger imports this module
+    assert_expense_day_open(db, clock.today(), "The accounting month this count is booked in is closed. The owner can reopen it to record it.")
     seen = {}
     for i in items:  # the same line twice is harmless (dropped); two different counts for one batch cannot both be right
         if i.batch_id in seen and (seen[i.batch_id].physical_quantity, seen[i.batch_id].expected_quantity) != (i.physical_quantity, i.expected_quantity):
@@ -671,6 +777,7 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
         db.query(
             MedicineBatch.id, MedicineBatch.medicine_id, MedicineBatch.batch_number, MedicineBatch.expiry_date,
             MedicineBatch.quantity, MedicineBatch.loose_units, MedicineBatch.purchase_price, MedicineBatch.status,
+            MedicineBatch.supplier_id,
             Medicine.name_en, Medicine.name_ar, Medicine.barcode, Medicine.strips_per_box, Medicine.tablets_per_strip,
             Branch.name_en, Branch.name_ar, Supplier.name_en,
         )
@@ -687,7 +794,7 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
     rows = q.all()
 
     buckets = {"expired": [], "critical_30": [], "warning_90": [], "safe": [], "disposed_or_returned": []}
-    for (bid, med_id, batch_no, expiry, qty, loose, price, status,
+    for (bid, med_id, batch_no, expiry, qty, loose, price, status, sup_id,
          med_en, med_ar, barcode, spb, tps, br_en, br_ar, sup_en) in rows:
         days_left = (expiry - today).days
         tpb = max(1, spb or 1) * max(1, tps or 1)
@@ -700,6 +807,9 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
             "branch_name_en": br_en or "",
             "branch_name_ar": br_ar or "",
             "supplier_name": sup_en or "",
+            # the id, not only the name: a lot with no supplier cannot go back to one, and the page has to know that
+            # before the pharmacist clicks "return" (#1787)
+            "supplier_id": sup_id,
             "batch_number": batch_no,
             "expiry_date": expiry.isoformat(),
             "days_left": days_left,
@@ -735,6 +845,13 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
             raise ApiError(404, "batch_not_found", "Batch not found.")
         if not in_own_branch(current_user, batch.branch_id):
             raise ApiError(404, "batch_not_found", "Batch not found.")  # another branch's stock is not visible to staff
+        if action == "return_supplier" and not batch.supplier_id:
+            # nothing to credit and nobody to credit: the stock left the shelf, the lot was marked returned, and the
+            # only trace was a movement with no reference - 225.00 of value gone with no document (#1787). A lot with
+            # no supplier is ordinary (catalogue opening stock, a branch transfer), and disposal already books the
+            # loss, so the refusal names it instead of pretending a supplier was paid back.
+            raise ApiError(400, "batch_has_no_supplier",
+                           f"Batch {batch.batch_number} has no supplier on it; nothing could be credited. Dispose of it instead, so the loss is recorded.")
         qty = batch.quantity
         loose = batch.loose_units or 0
         # the money below counts the loose tablets of an opened box at a fraction of the box price, so every line
@@ -803,18 +920,21 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                     branch_id=batch.branch_id,
                     category="damage_loss",
                     description=f"Expired batch disposal ({batch.batch_number}, {qty} units{loose_note})",
-                    amount=money_float(loss_val),
+                    amount=money_for_column(Expense.amount, loss_val),
                     payment_method="internal",
                     expense_date=clock.today(),
                     recorded_by=current_user.id,
                 )
             )
         elif sup:
-            # Same money treatment as the supplier-return flow (suppliers_service.return_to_supplier):
-            # the full return value becomes a credit note; only the part covered by the balance we
-            # still owe is applied to it, the rest stays as unapplied credit instead of vanishing.
+            # Same money treatment as the supplier-return flow (suppliers_service.return_to_supplier): the goods AND
+            # the tax the receipt loaded onto them come back, the full return value becomes a credit note, and only
+            # the part covered by the balance we still owe is applied to it, the rest stays as unapplied credit
+            # instead of vanishing. The tax share is the shared rule, never this screen's own arithmetic (#1878).
+            tax_share = tax_share_of_return(db, batch, loss_val)
+            total_back = loss_val + tax_share
             bal = D(sup.balance_due)
-            applied = min(loss_val, bal) if bal > Decimal("0") else Decimal("0")
+            applied = min(total_back, bal) if bal > Decimal("0") else Decimal("0")
             seq_val = next_sequence_number(db, "credit_note", start_at=0)
             db.add(
                 SupplierCreditNote(
@@ -824,8 +944,9 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                     purchase_order_id=batch.purchase_order_id,
                     medicine_id=batch.medicine_id,
                     quantity=qty,
-                    amount=money_float(loss_val),
-                    applied_amount=money_float(applied),
+                    amount=money_for_column(SupplierCreditNote.amount, loss_val),
+                    tax_amount=money_for_column(SupplierCreditNote.tax_amount, tax_share),
+                    applied_amount=money_for_column(SupplierCreditNote.applied_amount, applied),
                     reason=(reason or f"Expired batch {action}") + loose_note,
                     created_by=current_user.id,
                 )

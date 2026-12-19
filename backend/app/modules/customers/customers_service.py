@@ -1,13 +1,14 @@
 """Customers and delivery drivers (rules, queries, transactions; HTTP routes are in `api/customers_api.py`)."""
 import re
+import zlib
 from typing import Optional
 
-from decimal import Decimal
 
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
+from decimal import Decimal
+from app.core.concurrency import PRECONDITION_DETAIL, advisory_write_lock, if_match_ok, make_etag
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role, is_owner
@@ -149,6 +150,22 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
     return [_customer_row(c, totals.get(c.id, (0, 0)), refunds.get(c.id, 0), can_view_clinical) for c in customers]
 
 
+def get_customer(db: Session, current_user: User, customer_id: int) -> dict:
+    """One customer by id, in the shape the list returns, or 404.
+
+    Same visibility as the list: the roles that may read the customers list, and the clinical fields only for
+    the roles that may see them. A card that was set inactive is not listed, so it is not readable here either.
+    """
+    if not has_role(current_user, "admin", "pharmacist", "cashier"):
+        raise ApiError(403, "customer_list_forbidden", "Your role cannot see the customers list.")
+    c = db.query(Customer).filter(Customer.id == customer_id, Customer.is_active == True).first()  # noqa: E712
+    if not c:
+        raise ApiError(404, "customer_not_found", "Customer not found.")
+    totals, refunds = _customer_sale_stats(db, [c.id])
+    can_view_clinical = has_role(current_user, "admin", "pharmacist")
+    return _customer_row(c, totals.get(c.id, (0, 0)), refunds.get(c.id, 0), can_view_clinical)
+
+
 _PHONE_RE = re.compile(r"[\d+\-\s()]{4,40}")
 
 
@@ -203,24 +220,43 @@ def _clean_address(value: Optional[str], min_len: int = 2) -> str:
     return addr
 
 
+def _phone_lock_key(key: str) -> int:
+    """A lock per phone number, so the phone check and the insert cannot be interleaved by another till.
+
+    A lock and not a unique constraint: `Customer.phone` is deliberately not unique, because one family often gives
+    the pharmacy one line (see the comment on the column). The lock serialises the check; it does not forbid the
+    value, so a father and his son can still share a number when the pharmacist says so.
+    """
+    return zlib.crc32(f"customer_phone:{key}".encode()) & 0x7FFFFFFF
+
+
 def create_customer(db: Session, current_user: User, payload: CustomerCreate):
     if not has_role(current_user, "admin", "pharmacist", "cashier"):
         raise ApiError(403, "customer_create_forbidden", "Your role cannot add customers.")
     data = payload.model_dump()
+    # the limit is the owner's to set, on this path as on the update path (#1713): the create call used to drop the
+    # field in silence, so the customer sold on unlimited credit while the caller believed it was capped
+    if data.get("credit_limit") is not None and not is_owner(current_user):
+        raise ApiError(403, "credit_limit_owner_only", "بس المالك يقدر يحدد حد الائتمان بتاع العميل. (Only the owner may set a customer credit limit.)")
     data["name_en"] = _clean_name(data["name_en"])
     data["phone"] = _clean_phone(data["phone"])
     data["address"] = _clean_address(data["address"])
     data.pop("allow_shared_phone", None)
-    owner = _phone_owner(db, data["phone"])
-    if owner and not payload.allow_shared_phone:
-        # the pharmacist is told who already has the number and decides: open that customer, or add this one anyway
-        raise _shared_phone_error(owner)
-    cust = Customer(**data)
-    db.add(cust)
-    db.flush()
-    log_audit(db, "CUSTOMER_CREATED", "customer", str(cust.id), f"Created customer {cust.name_en}", user=current_user)
-    db.commit()
-    db.refresh(cust)
+    # The check and the insert are one step (#2413). Measured before this lock: two tills creating the same number at
+    # the same moment both returned 200 and wrote two rows, while the same request a second later was refused - the
+    # refusal was real but the race walked past it. No IntegrityError to catch here: the column is not unique by
+    # design, so nothing would raise.
+    with advisory_write_lock(db, _phone_lock_key(phone_key(data["phone"]))):
+        owner = _phone_owner(db, data["phone"])
+        if owner and not payload.allow_shared_phone:
+            # the pharmacist is told who already has the number and decides: open that customer, or add this one anyway
+            raise _shared_phone_error(owner)
+        cust = Customer(**data)
+        db.add(cust)
+        db.flush()
+        log_audit(db, "CUSTOMER_CREATED", "customer", str(cust.id), f"Created customer {cust.name_en}", user=current_user)
+        db.commit()
+        db.refresh(cust)
     # same shape as an update (etag included), so a client can If-Match the row it just created without a GET
     return row_with_etag(cust, customer_etag(cust))
 
@@ -297,6 +333,9 @@ def _has_history(db: Session, customer_id: int) -> bool:
     if db.query(CustomerPayment.id).filter(CustomerPayment.customer_id == customer_id).first():
         return True
     if db.query(CustomerPolicy.id).filter(CustomerPolicy.customer_id == customer_id).first():
+        return True
+    # a return that settled part of the balance: the document that explains the card
+    if db.query(SaleReturn.id).filter(SaleReturn.customer_id == customer_id).first():
         return True
     return db.query(PartyOpeningBalance.id).filter_by(kind="customer", party_id=customer_id).first() is not None
 
@@ -377,6 +416,32 @@ def _driver_out(d: Driver) -> dict:
     return {"id": d.id, "name": d.name, "phone": d.phone or "", "is_active": bool(d.is_active)}
 
 
+def _staff_name(u: User) -> str:
+    """The name a driver row carries: Arabic first, then English, trimmed to the column."""
+    return ((u.full_name_ar or "").strip() or (u.full_name_en or "").strip())[:140]
+
+
+def _matching_driver(drivers: list, phone: str, u: User, name: str):
+    """The driver row this staff member already has: the same phone first, else any spelling of his name - both name
+    columns, trimmed and lowercased."""
+    keys = {(u.full_name_ar or "").strip().lower(), (u.full_name_en or "").strip().lower(), name.lower()} - {""}
+    return next((d for d in drivers
+                 if (phone and (d.phone or "").strip() == phone) or (d.name or "").strip().lower() in keys), None)
+
+
+def _link_staff_to_driver(match: Driver, u: User) -> bool:
+    """Give the driver row the login it is missing so the driver sees his own queue - never stealing another user's
+    link - and take a deactivated staff member's driver down with him. Returns True when a row changed."""
+    changed = False
+    if match.user_id is None:
+        match.user_id = u.id
+        changed = True
+    if not u.is_active and match.is_active:
+        match.is_active = False
+        changed = True
+    return changed
+
+
 def _sync_delivery_staff(db: Session) -> None:
     """Delivery-role staff (Staff page) are also POS drivers: give each active one a driver row, matched by phone then name.
     A staff member who is deactivated also deactivates the matching driver. No schema change."""
@@ -386,17 +451,11 @@ def _sync_delivery_staff(db: Session) -> None:
     drivers = db.query(Driver).all()
     changed = False
     for u in staff:
-        name = ((u.full_name_ar or "").strip() or (u.full_name_en or "").strip())[:140]
+        name = _staff_name(u)
         phone = (u.phone or "").strip()[:40]
-        low = {(u.full_name_ar or "").strip().lower(), (u.full_name_en or "").strip().lower(), name.lower()} - {""}
-        match = next((d for d in drivers if (phone and (d.phone or "").strip() == phone) or (d.name or "").strip().lower() in low), None)
+        match = _matching_driver(drivers, phone, u, name)
         if match:
-            # link the login to the driver row so the driver sees his own queue; never steal another user's link
-            if match.user_id is None:
-                match.user_id = u.id
-                changed = True
-            if not u.is_active and match.is_active:
-                match.is_active = False
+            if _link_staff_to_driver(match, u):
                 changed = True
         elif u.is_active and len(name) >= 2:
             d = Driver(name=name, phone=phone, is_active=True, user_id=u.id)

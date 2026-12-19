@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import AuditLog, Expense, Medicine, MedicineBatch, Sale, Shift, ShiftMember, StockMovement, User  # noqa: E402
+from app.models import AuditLog, Expense, Medicine, MedicineBatch, Sale, Shift, ShiftMember, StockMovement, User, WorkSession  # noqa: E402
 from app.core.security import create_access_token  # noqa: E402
 from app.modules.finance.finance_service import EXPENSE_CATEGORIES  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
@@ -197,7 +197,12 @@ class AttributionTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         db = SessionLocal()
         try:
-            self.assertIsNone(db.query(Sale).get(r.json()["id"]).session_id)
+            # #1789: a token without `sid` still sells, and the sale no longer goes unattributed - the first sale
+            # opens the cashier's own session and records it, so Sale.session_id is never null.
+            sale = db.query(Sale).get(r.json()["id"])
+            self.assertIsNotNone(sale.session_id)
+            session = db.get(WorkSession, sale.session_id)
+            self.assertEqual((session.user_id, session.status), (sale.cashier_id, "open"))
         finally:
             db.close()
 

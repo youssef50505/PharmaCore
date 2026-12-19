@@ -125,9 +125,12 @@ class SupplierPaymentExpenseTests(unittest.TestCase):
             self._drop(expense_id)
 
     def test_a_category_with_no_account_of_its_own_is_booked_to_6900_and_the_audit_says_so(self):
-        """'backup' is a real cost the API accepts and the chart has no account for: 6900, and one audit line."""
+        """'other' is a real cost the API accepts and the chart has no account for: 6900, and one audit line.
+
+        This used to be 'backup', which has had an account of its own (6810) since the drawer categories were split,
+        so the row it booked was no longer a default at all."""
         r = self.c.post("/api/finance/expenses", headers=self.h, json={
-            "branch_id": self.branch_id, "category": "backup", "description": "TEST backup",
+            "branch_id": self.branch_id, "category": "other", "description": "TEST other",
             "amount": 30, "payment_method": "cash", "expense_date": self.day.isoformat()})
         self.assertEqual(r.status_code, 200, r.text)
         expense_id = r.json()["id"]

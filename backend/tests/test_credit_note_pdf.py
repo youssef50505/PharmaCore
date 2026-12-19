@@ -113,10 +113,12 @@ class PrintedCreditNoteTests(unittest.TestCase):
         cn = self.note(quantity=3)
         rows = credit_note_document_rows(cn, "ar")
         # the applied figure is the last column: the VAT line sits between it and the credit (#1878)
-        self.assertEqual(rows[0][-1], "لسه ما اتخصمش", rows)
-        self.assertEqual(rows[0][4], "٠٫٠٠", f"a note with no order behind it carries no VAT: {rows}")
+        self.assertEqual(rows[0][-1], "هيتخصم في كشف الحساب الجاي", rows)
+        # a zero in the VAT column is a figure a supplier can file; a note with no order behind it carries none (#2109)
+        self.assertEqual(rows[0][4], "مفيش ضريبة", f"a note with no order behind it carries no VAT: {rows}")
         rows_en = credit_note_document_rows(cn, "en")
-        self.assertEqual(rows_en[0][-1], "not applied yet", rows_en)
+        self.assertEqual(rows_en[0][-1], "deducted on your next statement", rows_en)
+        self.assertEqual(rows_en[0][4], "no VAT", rows_en)
 
     def test_a_note_that_was_deducted_prints_the_amount(self):
         from app.models import Supplier
@@ -212,11 +214,11 @@ class PrintedCreditNoteTests(unittest.TestCase):
         seen = {}
         real = service.build_pdf_report
 
-        def spy(title, subtitle, headers, rows, lang="en"):
+        def spy(title, subtitle, headers, rows, lang="en", **kwargs):
             seen["title"] = title
             seen["headers"] = list(headers)
             seen["rows"] = [list(row) for row in rows]
-            return real(title, subtitle, headers, rows, lang=lang)
+            return real(title, subtitle, headers, rows, lang=lang, **kwargs)
 
         service.build_pdf_report = spy
         try:
@@ -260,3 +262,69 @@ class PrintedCreditNoteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CreditNoteIssuerIdentityTests(unittest.TestCase):
+    """The note is handed to a supplier who is owed money: it has to say which pharmacy issued it (#2109)."""
+
+    def test_the_issuer_block_carries_the_pharmacy_name_and_its_tax_number(self):
+        from app.shared.pdf import shop_identity_extra
+        extra = shop_identity_extra({"pharmacy_name_en": "Nile Pharmacy", "tax_number": "123-456-789"}, "en")
+        text = " ".join(p.getPlainText() for p in extra)
+        self.assertIn("Nile Pharmacy", text, text)
+        self.assertIn("123-456-789", text, text)
+
+    def test_a_missing_tax_number_prints_the_name_without_an_empty_label(self):
+        """Absence is not zero: "Tax registration:" with nothing after it reads as complete and is not."""
+        from app.shared.pdf import shop_identity_extra
+        extra = shop_identity_extra({"pharmacy_name_en": "Nile Pharmacy"}, "en")
+        text = " ".join(p.getPlainText() for p in extra)
+        self.assertIn("Nile Pharmacy", text, text)
+        self.assertNotIn("Tax registration", text, text)
+
+    def test_the_credit_note_document_is_given_the_issuer_block(self):
+        """The block exists and the printed note receives it: a helper nobody calls is not a printed number."""
+        from unittest.mock import patch
+        from app.modules.purchasing import suppliers_service
+        captured = {}
+        real = suppliers_service.build_pdf_report
+
+        def spy(*args, **kwargs):
+            captured.update(kwargs)
+            return real(*args, **kwargs)
+
+        db = SessionLocal()
+        try:
+            sup = (db.query(SupplierCreditNote).order_by(SupplierCreditNote.id.desc()).first())
+            credit_id = sup.id if sup is not None else None
+        finally:
+            db.close()
+        if credit_id is None:
+            self.skipTest("no credit note in this database")
+        with patch.object(suppliers_service, "build_pdf_report", side_effect=spy):
+            r = self.client().get(f"/api/suppliers/{self.supplier_id()}/credit-notes/{credit_id}/pdf",
+                                  headers=self.headers())
+        self.assertEqual(r.status_code, 200, r.text[:200])
+        text = " ".join(p.getPlainText() for p in (captured.get("extra") or []))
+        self.assertIn("Tax registration", text, text)
+
+    def client(self):
+        from fastapi.testclient import TestClient
+        from app.main import app as _app
+        c = TestClient(_app)
+        r = c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self._h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        return c
+
+    def headers(self):
+        return getattr(self, "_h", {})
+
+    def supplier_id(self):
+        from app.models import Supplier
+        db = SessionLocal()
+        try:
+            sup = db.query(Supplier).filter(Supplier.name_en == "Return Supplier").first()
+            return sup.id if sup else 0
+        finally:
+            db.close()

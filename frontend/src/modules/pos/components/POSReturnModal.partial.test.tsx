@@ -51,13 +51,14 @@ describe('POSReturnModal on a box line (partial unit)', () => {
     const q = screen.getByRole('textbox', { name: /Return quantity|كمية المرتجع/ });
     await user.clear(q);
     await user.type(q, '2');
+    await user.selectOptions(screen.getByRole('combobox', { name: /Condition|حالة/ }), 'sellable');
     // two strips is 20 of the 30 tablets: the whole box is 30.00, so 20.00 comes back
     // the server's split for the two strips arrives a beat after the quantity
     expect(await screen.findByTestId('preview-refund')).toHaveTextContent('20.00');
 
     await user.click(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ }));
     expect(posts).toHaveLength(1);
-    expect(posts[0].items).toEqual([{ sale_item_id: 4, quantity: 2, unit: 'strip' }]);
+    expect(posts[0].items).toEqual([{ sale_item_id: 4, quantity: 2, unit: 'strip', condition: 'sellable' }]);
   });
 
   it('clamps to the tablets left in the chosen unit, not to the number of boxes', async () => {

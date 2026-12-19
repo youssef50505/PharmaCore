@@ -1,4 +1,4 @@
-import { test, expect, request, Page } from '@playwright/test';
+import { test, expect, request, Page } from './fixtures';
 import { login } from './helpers';
 
 /**
@@ -41,7 +41,10 @@ async function switchToArabic(page: Page) {
 test.describe('shared device mode', () => {
   test.describe.configure({ mode: 'serial' });
 
-  test.beforeAll(async () => {
+  // beforeEach, not beforeAll: each spec file starts from the demo seed, and that reset runs with the first
+  // test of the file, after a beforeAll would have written these settings (#2333, ./fixtures.ts). Both steps
+  // are idempotent PUTs.
+  test.beforeEach(async () => {
     const admin = await apiToken('admin', 'admin123');
     const r = await apiCall('PUT', '/api/settings', admin, { settings: {
       shared_device_mode: 'true',

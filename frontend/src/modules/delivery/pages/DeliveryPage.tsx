@@ -7,6 +7,9 @@ import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { digitsToAscii } from '@/shared/lib/countInput';
 import { hasAnyRole } from '@/shared/lib/roles';
+import { EmptyState } from '@/shared/ui/EmptyState';
+import { noData } from '@/shared/ui/emptyStateText';
+import { drawerName } from '@/shared/i18n/drawerName';
 
 interface Order {
   id: number; invoice_number: string; total_amount: number; payment_method: string; delivery_status: string; driver_id: number | null; driver_name: string;
@@ -116,7 +119,11 @@ export const DeliveryPage: React.FC = () => {
     <div className="space-y-4">
       <h1 className="text-xl font-extrabold text-slate-800">{pick('Delivery orders', 'طلبات التوصيل')}</h1>
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={3} label={pick('Loading deliveries', 'جاري تحميل الطلبات')} /> : rows.length === 0 ? (
-        <p className="text-sm text-slate-500 p-6 text-center">{pick('No open delivery orders.', 'مفيش طلبات توصيل مفتوحة.')}</p>
+        <EmptyState
+          title={noData(lang, { ar: 'طلبات توصيل مفتوحة', en: 'open delivery orders' })}
+          hint={lang === 'ar' ? 'لما الطلب يتحول للتوصيل من الكاشير هيظهر هنا.' : 'Orders appear here once the register sends them out for delivery.'}
+          data-testid="delivery-empty"
+        />
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
           {rows.map((o) => {
@@ -185,7 +192,7 @@ export const DeliveryPage: React.FC = () => {
                           className="block w-28 mt-1 px-2 py-1.5 rounded-lg border border-slate-200 text-xs tabular-nums" />
                       </label>
                       <button type="button" onClick={() => remit(o)} className={`${btn} bg-emerald-700 text-white`}>{pick('Collect delivery cash', 'تحصيل كاش التوصيل')}</button>
-                      <span className="text-[11px] text-slate-500">{drawer ? pick(`Goes into drawer: ${drawer}`, `هيدخل درج: ${drawer}`) : pick('Goes into your open drawer', 'هيدخل الدرج المفتوح بتاعك')}</span>
+                      <span className="text-[11px] text-slate-500">{drawer ? pick(`Goes into drawer: ${drawerName(drawer, 'en')}`, `هيدخل درج: ${drawerName(drawer, 'ar')}`) : pick('Goes into your open drawer', 'هيدخل الدرج المفتوح بتاعك')}</span>
                     </div>
                   )}
                   {staff && (st === 'assigned' || st === 'failed') && <button type="button" onClick={() => act(o, 'cancel')} className={`${btn} text-rose-700`}>{pick('Cancel order', 'إلغاء الطلب')}</button>}

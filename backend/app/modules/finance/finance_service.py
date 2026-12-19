@@ -1,10 +1,10 @@
 """Finance: summary and expenses (rules and queries; HTTP routes are in `api/finance_api.py`)."""
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
+from decimal import Decimal
 from app.modules.pos.shift_lifecycle import open_drawer_or_none, user_holds_drawer
 from app.modules.finance.period_close import assert_expense_day_open
 from app.modules.finance.payroll_paid import (employer_insurance_parts, employer_insurance_total, paid_payroll,
@@ -13,6 +13,7 @@ from app.modules.pos.shift_read_model import cash_out_threshold as _cash_out_thr
 from app.core import clock
 from app.modules.finance.accounting import sale_effects, totals as acct_totals
 from app.modules.finance import ledger as finance_ledger
+from app.core.i18n import PURCHASE_NEEDS_RECEIPT
 from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
@@ -35,9 +36,11 @@ from app.core.permissions import is_owner
 from app.modules.analytics.report_export import report_period
 from app.schemas import ExpenseCreate
 from app.core.security import in_own_branch, log_audit, log_denied
-from app.shared.services import D, money_float, money_round
+from app.shared.services import D, money_float, money_for_column, money_round
 
-EXPENSE_CATEGORIES = {"rent", "utilities", "salaries", "maintenance", "marketing", "other", "purchase", "backup"}
+# "purchase" is not here on purpose: buying stock is recorded by receiving its purchase order, which creates the batch
+# and moves the inventory. An expense row for it counted the goods as a cost and left the shelf empty.
+EXPENSE_CATEGORIES = {"rent", "utilities", "salaries", "maintenance", "marketing", "other", "backup"}
 # "bank" is a payment straight from the bank account: the expense is booked against 1010 and the drawer is never
 # touched, so the shift's expected cash and the cash reconciliation stay about cash only.
 EXPENSE_PAYMENT_METHODS = {"cash", "bank", "bank_transfer", "instapay", "card", "wallet"}
@@ -256,11 +259,58 @@ def list_expenses(db: Session, branch_id: Optional[int], days: int, date_from: O
     if branch_id:
         q = q.filter(Expense.branch_id == branch_id)
     rows = q.options(joinedload(Expense.branch)).order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
-    return {"expenses": [_expense_row(e) for e in rows], "count": len(rows)}
+    # a row says which drawer counted it, so a reader of the log can tell "no drawer counted this" from "the till
+    # paid it and the day's figures already have it" - the daily closing has always answered that, the log did not
+    from app.modules.pos.shift_read_model import drawer_counted  # local import: finance is a leaf here
+    out = []
+    for e in rows:
+        row = _expense_row(e)
+        row["shift_id"] = e.shift_id
+        row["counted_by_drawer"] = (drawer_counted(db, e.branch_id, e.created_at, e.shift_id)
+                                    if e.payment_method == "cash" else None)
+        out.append(row)
+    elsewhere = expenses_written_elsewhere(db, start, end, branch_id)
+    return {"expenses": out, "count": len(out),
+            # written inside this period and dated another one: the register states it the way the daily closing does,
+            # so a reader who only sees the register learns it rather than meeting the money on a day it does not
+            # belong to (#2146)
+            "written_here_dated_elsewhere": {"count": elsewhere["count"],
+                                             "total": money_float(elsewhere["total"]),
+                                             "cash": money_float(elsewhere["cash"])}}
 
 
-def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional[int] = None) -> None:
-    if payload.category not in EXPENSE_CATEGORIES:
+def written_elsewhere_block(rows: list, start: date, end: date) -> dict:
+    """Of the expenses written inside this window, the ones whose own date falls outside it (#2146).
+
+    One implementation for the two pages that have to say the same thing: the daily closing states the block for its
+    day, the expense register states it for its period, and neither may work it out a second way. The figures a page
+    prints as the period's expenses stay on `expense_date` - the column the register, the profit and loss and the
+    ledger all read - and this block is the cash that left a drawer on the written day and belongs to another one,
+    stated beside them instead of dropped."""
+    out = [e for e in rows if e.expense_date < start or e.expense_date > end]
+    return {"rows": out, "count": len(out),
+            "total": sum((D(e.amount) for e in out), Decimal("0")),
+            "cash": sum((D(e.amount) for e in out if e.payment_method == "cash"), Decimal("0"))}
+
+
+def expenses_written_elsewhere(db: Session, start: date, end: date, branch_id: Optional[int]) -> dict:
+    """The same block, read from the table: the expenses written in `start..end` and dated outside it."""
+    lo = datetime.combine(start, datetime.min.time())
+    hi = datetime.combine(end + timedelta(days=1), datetime.min.time())
+    q = (db.query(Expense)
+         .filter(Expense.created_at >= lo, Expense.created_at < hi, Expense.category != "supplier_payment"))
+    if branch_id:
+        q = q.filter(Expense.branch_id == branch_id)
+    return written_elsewhere_block(q.order_by(Expense.id).all(), start, end)
+
+
+def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional[int] = None,
+                   keep_category: Optional[str] = None) -> None:
+    if payload.category in finance_ledger.PURCHASE_CATEGORIES and payload.category != keep_category:
+        # a row written before this category was refused keeps its category, so its amount or description can still be
+        # corrected; only a new purchase row is turned away, and the answer says where the purchase belongs
+        raise ApiError(400, "purchase_needs_receipt", PURCHASE_NEEDS_RECEIPT)
+    if payload.category not in EXPENSE_CATEGORIES and payload.category != keep_category:
         raise ApiError(400, "expense_category_invalid", "Unknown expense category")
     if payload.payment_method not in EXPENSE_PAYMENT_METHODS:
         # its own code: the sales line's wording names the methods a sale accepts, and an expense accepts bank
@@ -337,7 +387,7 @@ def create_expense(db: Session, current_user: User, payload: ExpenseCreate) -> d
             shift_id=drawer.id if drawer else None,
             category=payload.category,
             description=payload.description.strip(),
-            amount=money_float(D(payload.amount)),
+            amount=money_for_column(Expense.amount, D(payload.amount)),
             payment_method=payload.payment_method,
             expense_date=payload.expense_date or clock.today(),
             reference_no=payload.reference_no,
@@ -406,7 +456,7 @@ def _update_expense_locked(expense_id, payload, db, current_user, if_match, requ
         raise ApiError(404, "expense_not_found", "Expense not found")
     if not if_match_ok(if_match, expense_etag(exp)):
         raise ApiError(412, "expense_changed_elsewhere", PRECONDITION_DETAIL)
-    _check_expense(db, payload, keep_branch_id=exp.branch_id)
+    _check_expense(db, payload, keep_branch_id=exp.branch_id, keep_category=exp.category)
     _assert_not_payroll_expense(db, exp)
     _assert_drawer_open(db, exp, payload.payment_method)
     assert_expense_day_open(db, exp.expense_date)  # the old date and the new one must both be in open months

@@ -7,13 +7,14 @@
 3. Cost of goods follows the same days: a refund takes the cost back out on the refund day.
 Money is Decimal; floats only appear in the API output."""
 from datetime import date, datetime
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import case, func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
-from app.models import DeliveryRemittance, Medicine, Sale, SaleClaim, SaleItem, SaleReturn, StockMovement
+from decimal import Decimal
+from app.models import DeliveryRemittance, Medicine, Sale, SaleClaim, SaleItem, SaleReturn
+from app.shared.refund_days import first_refund_subquery, not_settled_by_returns, refund_day
 from app.shared.services import D, money_round, unit_cost_share
 from app.shared.values import paid_by_line, refund_tax, refund_tax_share_amount
 
@@ -68,20 +69,15 @@ def sale_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
             row["day"] = _as_day(d[0])
         out.append(row)
 
-    first_refund = (
-        db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
-        .filter(StockMovement.reference_type == "REFUND")
-        .group_by(StockMovement.reference_id)
-        .subquery()
-    )
-    day = func.coalesce(first_refund.c.at, Sale.created_at)
+    first_refund = first_refund_subquery(db)
+    day = refund_day(first_refund)
     rq = (
         db.query(Sale.branch_id, Sale.payment_method, Sale.total_amount, Sale.tax_amount, Sale.total_cost, day.label("refund_day"), Sale.amount_paid,
                  Sale.id, Sale.cash_at_door, Sale.delivery_status, Sale.delivery_collected, Sale.refund_debt_cancelled)
         .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
         .filter(Sale.status == "refunded", day >= lo, day < hi)
         # an invoice settled through returns is booked per return below (refund day = the day of each return)
-        .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists())
+        .filter(not_settled_by_returns(db))
     )
     if branch_id:
         rq = rq.filter(Sale.branch_id == branch_id)
@@ -116,14 +112,18 @@ def sale_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
 def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int], by_day: bool = False) -> list[dict]:
     """One negative row per branch and payment method for the returns made in [lo, hi).
     Tax is the returned share of the sale's tax; cost is what the returned items cost."""
-    q = db.query(SaleReturn).filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
+    # the return lines, and the sale lines they came off, are read with the returns: touching them one return at a
+    # time was one lazy SELECT per return (1,143 of them in one month's dashboard) for rows a join already has
+    q = (db.query(SaleReturn).options(selectinload(SaleReturn.items))
+         .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi))
     if branch_id:
         q = q.filter(SaleReturn.branch_id == branch_id)
     agg: dict[tuple, dict] = {}
     returns = q.all()
     # three lookups for all the returns instead of one to three queries per return
     sale_ids = {r.sale_id for r in returns if r.sale_id}
-    sales = {s.id: s for s in db.query(Sale).filter(Sale.id.in_(sale_ids)).all()} if sale_ids else {}
+    sales = ({s.id: s for s in db.query(Sale).options(selectinload(Sale.items))
+              .filter(Sale.id.in_(sale_ids)).all()} if sale_ids else {})
     items_in = {ri.sale_item_id for r in returns for ri in r.items if ri.sale_item_id}
     sale_items = {i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(items_in)).all()} if items_in else {}
     # every returned medicine, tied to an invoice line or not: a strip off a box line is priced against its box
@@ -132,6 +132,11 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
     from app.modules.pos.shift_read_model import credit_debt_part, return_rails  # local import: pos imports finance
 
     prior_by_sale: dict[int, Decimal] = {}  # refunds of the same sale made before each return, in id order
+    credit_sale_ids = {r.sale_id for r in returns if r.sale_id and r.refund_method == "credit" and r.debt_part is None}
+    refunds_by_sale: dict[int, list] = {}
+    if credit_sale_ids:  # one read for every prior refund, instead of a SELECT per credit return
+        for r in db.query(SaleReturn).filter(SaleReturn.sale_id.in_(credit_sale_ids)).all():
+            refunds_by_sale.setdefault(r.sale_id, []).append(r)
     # pay-at-the-door invoices: the part the driver still holds (1050) is given back out of that account, not out of cash
     door_sales = [s.id for s in sales.values() if getattr(s, "cash_at_door", False) and s.payment_method == "cash"]
     door_remitted: dict[int, Decimal] = {}
@@ -147,8 +152,8 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
             debt = D(str(ret.debt_part))
         elif sale is not None and ret.refund_method == "credit":
             if ret.sale_id not in prior_by_sale:
-                prior_by_sale[ret.sale_id] = sum((D(str(r.refund_amount)) for r in db.query(SaleReturn).filter(
-                    SaleReturn.sale_id == ret.sale_id, SaleReturn.id < ret.id).all()), ZERO)
+                prior_by_sale[ret.sale_id] = sum((D(str(r.refund_amount)) for r in refunds_by_sale.get(ret.sale_id, [])
+                                                  if r.id < ret.id), ZERO)
             debt = credit_debt_part(sale, amount, prior_by_sale[ret.sale_id])
             prior_by_sale[ret.sale_id] += amount
         door_out = ZERO
@@ -160,7 +165,9 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
                 debt = ZERO  # nothing was collected and no debt exists: the whole refund leaves custody
             door_out = min(max(ZERO, amount - debt), held)
             door_released[sale.id] = door_released.get(sale.id, ZERO) + door_out
-        tax = refund_tax(ret, sale, sale_items)
+        # a stand-alone return invoice has no sale to read a line tax from, so the tax it hands back is the figure
+        # stored on the return itself: one place, and the ledger cannot book a VAT the till did not refund (#2074)
+        tax = refund_tax(ret, sale, sale_items) if sale is not None else D(ret.tax_amount or 0)
         cost = _return_cost(ret, sale_items, meds)
         method = ret.refund_method or "cash"
         d_ = ret.created_at.date() if by_day else None
@@ -190,9 +197,15 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
 
 def _return_cost(ret: SaleReturn, sale_items: dict, meds: dict) -> Decimal:
     """What the items of one return cost: a strip or tablet handed back off a box line is a share of the box,
-    priced against the pack the line was sold under (unit_cost_share)."""
+    priced against the pack the line was sold under (unit_cost_share).
+
+    Only goods that came back sellable reverse their cost. A damaged, expired or opened unit did not return to
+    inventory, so the refund entry must not credit 1200 for it: its cost stays where the sale put it, which is what
+    the loss is (#2014). A row written before the condition column was restocked, so NULL reads as sellable."""
     cost = ZERO
     for ri in ret.items:
+        if (ri.condition or "sellable") != "sellable":
+            continue
         if ri.sale_item_id:
             it = sale_items.get(ri.sale_item_id)
             med = meds.get(ri.medicine_id or (it.medicine_id if it else None))
@@ -216,10 +229,11 @@ def returned_profit_by_sale(db: Session, sale_ids: list) -> dict[int, dict]:
     ids = [i for i in sale_ids if i is not None]
     for start in range(0, len(ids), 500):
         chunk = ids[start:start + 500]
-        returns = db.query(SaleReturn).filter(SaleReturn.sale_id.in_(chunk)).all()
+        returns = db.query(SaleReturn).options(selectinload(SaleReturn.items)).filter(
+            SaleReturn.sale_id.in_(chunk)).all()
         if not returns:
             continue
-        sales = {s.id: s for s in db.query(Sale).filter(Sale.id.in_(chunk)).all()}
+        sales = {s.id: s for s in db.query(Sale).options(selectinload(Sale.items)).filter(Sale.id.in_(chunk)).all()}
         items_in = {ri.sale_item_id for r in returns for ri in r.items if ri.sale_item_id}
         sale_items = {i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(items_in)).all()} if items_in else {}
         meds_in = {ri.medicine_id for r in returns for ri in r.items if ri.medicine_id}
@@ -250,12 +264,13 @@ def return_profit_effects(db: Session, lo: Optional[datetime], hi: Optional[date
         q = q.filter(SaleReturn.created_at < hi)
     if branch_id:
         q = q.filter(SaleReturn.branch_id == branch_id)
-    returns = q.all()
+    returns = q.options(selectinload(SaleReturn.items)).all()
     out: dict = {}
     if not returns:
         return out
     sale_ids = {r.sale_id for r in returns if r.sale_id}
-    sales = {s.id: s for s in db.query(Sale).filter(Sale.id.in_(sale_ids)).all()} if sale_ids else {}
+    sales = ({s.id: s for s in db.query(Sale).options(selectinload(Sale.items))
+              .filter(Sale.id.in_(sale_ids)).all()} if sale_ids else {})
     items_in = {ri.sale_item_id for r in returns for ri in r.items if ri.sale_item_id}
     sale_items = {i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(items_in)).all()} if items_in else {}
     meds_in = {ri.medicine_id for r in returns for ri in r.items if ri.medicine_id}
@@ -290,16 +305,13 @@ def cashier_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
         r["count"] += int(n)
         r["total"] += D(str(total))
 
-    first_refund = (
-        db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
-        .filter(StockMovement.reference_type == "REFUND").group_by(StockMovement.reference_id).subquery()
-    )
-    day = func.coalesce(first_refund.c.at, Sale.created_at)
+    first_refund = first_refund_subquery(db)
+    day = refund_day(first_refund)
     rq = (
         db.query(Sale.cashier_id, Sale.total_amount)
         .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
         .filter(Sale.status == "refunded", day >= lo, day < hi)
-        .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists())
+        .filter(not_settled_by_returns(db))
     )
     if branch_id:
         rq = rq.filter(Sale.branch_id == branch_id)

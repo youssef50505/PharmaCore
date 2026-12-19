@@ -56,6 +56,16 @@ describe('HeldInvoicesPanel', () => {
     expect(text).toContain('parked by Omar');
   });
 
+  it('marks a row whose parked total no longer holds, and leaves the others alone', () => {
+    renderPanel({ rows: [ROW, { ...ROW, id: 13, estimate_stale: true }] });
+    // the total on the row is still the one the customer was told: the marker is the warning, not a new number
+    const stale = document.querySelector('[data-held-stale="13"]');
+    expect(stale).not.toBeNull();
+    expect(stale?.textContent).toContain('total moved');
+    expect(document.querySelector('[data-held-stale="12"]')).toBeNull();
+    expect(screen.getByTestId('held-panel').textContent).toContain('EGP 84.50');
+  });
+
   it('resumes the cart that was clicked', async () => {
     const props = renderPanel();
     await userEvent.click(screen.getByRole('button', { name: /Resume/ }));

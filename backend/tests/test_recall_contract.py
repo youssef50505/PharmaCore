@@ -119,7 +119,8 @@ class RecallContractTests(_Lot):
         med, ids, br, _ = self.lot("RK9")
         rid = self.open_recall(med).json()["id"]
         d = self.call("admin", "GET", f"/api/recalls/{rid}").json()
-        self.assertEqual(set(d), HEAD_KEYS | {"batches", "sold_from_lot", "sold_from_lot_truncated", "lot_totals"})
+        self.assertEqual(set(d), HEAD_KEYS | {"batches", "sold_from_lot", "sold_from_lot_truncated", "lot_totals",
+                                   "in_transit", "units_in_transit", "units_accounted_now"})
         self.assertEqual(sorted(d["batches"][0]), sorted(
             ["batch_id", "branch_id", "branch_name_en", "branch_name_ar", "quantity_at_recall", "quantity_now",
              "loose_at_recall", "loose_now", "batch_status"]))

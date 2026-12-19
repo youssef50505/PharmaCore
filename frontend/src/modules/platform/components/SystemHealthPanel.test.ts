@@ -10,7 +10,7 @@ describe('System Health helpers', () => {
     expect(backupTone(mk(null))).toBe('bad');
   });
   it('words the age in both languages', () => {
-    expect(backupAgeText(null, true)).toContain('مفيش');
+    expect(backupAgeText(null, true)).toBe('لا توجد نسخة احتياطية لحد دلوقتي');
     expect(backupAgeText(0.3, false)).toBe('less than an hour ago');
     expect(backupAgeText(5, true)).toBe('من ٥ ساعات');
     expect(backupAgeText(2, true)).toBe('من ساعتين');

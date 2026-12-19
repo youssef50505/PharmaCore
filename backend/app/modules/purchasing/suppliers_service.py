@@ -1,10 +1,10 @@
 """Suppliers: master data, statements, payments against balances and purchase orders, returns to supplier."""
 
 import logging
-from decimal import Decimal
 from typing import Optional
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
+from decimal import Decimal
 from app.modules.pos.shift_lifecycle import open_drawer_or_none
 from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_query, phone_digits_column, phone_like_patterns
 from app.core import clock
@@ -27,13 +27,16 @@ from app.core.permissions import has_role
 from app.schemas import SupplierCreate, SupplierPaymentIn, SupplierReturnIn, SupplierUpdate
 from app.core.security import log_audit
 from app.shared.services import (
-    D, build_pdf_report, count_en, ledger_row, money_float, money_round, movement_cost, next_sequence_number,
-    tablets_per_box, unit_qty,
+    D, build_pdf_report, count_en, get_settings_dict, ledger_row, money_float, money_round, movement_cost,
+    next_sequence_number, shop_identity_extra, tablets_per_box, unit_qty,
+    money_for_column,
 )
-from app.modules.purchasing.supplier_credit import unapplied_credit
+from app.modules.purchasing.supplier_credit import unapplied_credit, unapplied_credit_by_supplier
 from app.modules.purchasing.purchases_service import po_owed_value as _po_owed_value
 from app.core.errors import ApiError
 from app.shared.print_format import document_date, document_money
+from app.shared.document_identity import SUPPLIER_CREDIT_NOTE, freeze_identity, paper_identity
+from app.shared.supplier_returns import tax_share_of_return
 from fastapi import Response
 
 logger = logging.getLogger(__name__)
@@ -64,6 +67,42 @@ def _lookup(db: Session, model, ids) -> dict:
 
 DEFAULT_LIMIT = 200
 MAX_LIMIT = 1000
+
+
+def _supplier_row(s: Supplier, po_count: int, total_purchased) -> dict:
+    """One supplier as the list shows them, with its purchase-order roll-up."""
+    return {
+        "id": s.id,
+        "etag": supplier_etag(s),
+        "name_en": s.name_en,
+        "name_ar": s.name_ar,
+        "contact_person": s.contact_person,
+        "phone": s.phone,
+        "email": s.email,
+        "address": s.address,
+        "tax_id": s.tax_id,
+        "payment_terms": s.payment_terms,
+        "is_active": s.is_active,
+        "balance_due": money_float(D(s.balance_due)),
+        "po_count": po_count,
+        "total_purchased": money_float(D(total_purchased)),
+    }
+
+
+def get_supplier(supplier_id: int, db: Session, current_user: User) -> dict:
+    """One supplier by id, in the shape the list returns, or 404."""
+    s = db.get(Supplier, supplier_id)
+    if not s:
+        raise ApiError(404, "supplier_not_found", "Supplier not found.")
+    po_count, total_purchased = (
+        db.query(
+            func.count(PurchaseOrder.id),
+            func.coalesce(func.sum(case((PurchaseOrder.status != "cancelled", PurchaseOrder.total_amount), else_=0)), 0),
+        )
+        .filter(PurchaseOrder.supplier_id == s.id)
+        .one()
+    )
+    return _supplier_row(s, int(po_count or 0), total_purchased)
 
 
 def list_suppliers(include_inactive: bool, db: Session, current_user: User,
@@ -114,27 +153,7 @@ def list_suppliers(include_inactive: bool, db: Session, current_user: User,
             .all()
         ):
             po_stats[sid] = (cnt or 0, tot)
-    out = []
-    for s in suppliers:
-        po_count, total_purchased = po_stats.get(s.id, (0, 0))
-        out.append(
-            {
-                "id": s.id,
-                "etag": supplier_etag(s),
-                "name_en": s.name_en,
-                "name_ar": s.name_ar,
-                "contact_person": s.contact_person,
-                "phone": s.phone,
-                "email": s.email,
-                "address": s.address,
-                "tax_id": s.tax_id,
-                "payment_terms": s.payment_terms,
-                "is_active": s.is_active,
-                "balance_due": money_float(D(s.balance_due)),
-                "po_count": po_count,
-                "total_purchased": money_float(D(total_purchased)),
-            }
-        )
+    out = [_supplier_row(s, *po_stats.get(s.id, (0, 0))) for s in suppliers]
     return out, total
 
 
@@ -143,13 +162,21 @@ def payables_summary(db: Session) -> dict:
 
     The suppliers page shows a total payables figure; summing the rows it happened to load made that figure
     shrink as soon as the list was paged. One aggregate query answers both numbers.
-    """
-    count, total = (
-        db.query(func.count(Supplier.id), func.coalesce(func.sum(Supplier.balance_due), 0))
-        .filter(Supplier.is_active == True, Supplier.balance_due > 0)  # noqa: E712
-        .one()
-    )
-    return {"suppliers_with_balance": int(count or 0), "total_outstanding": money_float(D(total or 0))}
+
+    A supplier in credit (a credit note larger than what was still payable) counts here with their net position, what
+    we owe less the unapplied part of their notes, and is included in the signed total, because leaving them out made
+    this say 0.00 while account 2000 carried 1,000.00 in our favour (#2082). `suppliers_in_credit` and `credit_total`
+    state that part in words so a negative total is not read as a mistake."""
+    credits = unapplied_credit_by_supplier(db)
+    net = []
+    for s in db.query(Supplier).filter(Supplier.is_active == True).all():  # noqa: E712
+        position = D(s.balance_due) - credits.get(s.id, Decimal("0"))
+        if position != Decimal("0"):
+            net.append(position)
+    total = sum(net, Decimal("0"))
+    in_credit = [v for v in net if v < 0]
+    return {"suppliers_with_balance": len(net), "total_outstanding": money_float(total),
+            "suppliers_in_credit": len(in_credit), "credit_total": money_float(-sum(in_credit, Decimal("0")))}
 
 
 def _name_pair_taken(db: Session, name_en: str, name_ar: str, exclude_id: Optional[int] = None) -> bool:
@@ -271,7 +298,7 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
         returned_tablets, amount = _take_from_batch(batch, payload, pack)
         bal = D(sup.balance_due)
         # what the return takes off the payable is the goods AND their tax: the receipt added both
-        tax_share = _tax_share_of_return(db, batch, amount)
+        tax_share = tax_share_of_return(db, batch, amount)
         total_back = D(amount) + tax_share
         applied = min(total_back, bal) if bal > Decimal("0") else Decimal("0")
         # 'returned' only when NOTHING sellable is left: an opened box's loose tablets stay with the
@@ -281,6 +308,8 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
         seq_val = next_sequence_number(db, "credit_note", start_at=0)
         cn = _credit_note(sup, batch, payload, amount, applied, seq_val, current_user, tax_share)
         db.add(cn)
+        db.flush()  # the note needs its id: the identity it is issued under is frozen against it, in this transaction
+        freeze_identity(db, SUPPLIER_CREDIT_NOTE, cn.id, get_settings_dict(db), batch.branch)
         db.add(_return_movement(sup, batch, payload, returned_tablets, pack, current_user))
         sup.balance_due = money_float(bal - applied)
         log_audit(
@@ -295,6 +324,10 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
         )
         db.commit()
         return {
+            # the note the return created, by identity and by number: a caller that has to fetch the note to find out
+            # what it just made cannot print the document it is holding (#2082)
+            "id": cn.id,
+            "credit_note_number": cn.credit_number,
             "credit_number": cn.credit_number,
             "amount": money_float(amount),
             "applied_to_balance": money_float(applied),
@@ -351,43 +384,6 @@ def _take_from_batch(batch: MedicineBatch, payload: SupplierReturnIn, pack: int)
     return returned_tablets, amount
 
 
-def _tax_share_of_return(db: Session, batch: MedicineBatch, amount) -> Decimal:
-    """The VAT that comes off when part of an order goes back to the supplier (issue 242, #1878).
-
-    The order carries one tax figure for the whole invoice (`po.tax_amount`) and the receipts load it as the goods
-    arrive, so a return gives back the tax of the goods that went back at the same proportion: the base is the whole
-    order, never what has arrived so far. Dividing by what arrived made the same box carry a different tax depending
-    on when the rest of the order landed, and it charged the pharmacy for VAT it never claimed.
-
-    The share is the tax's proportion of the returned value out of the order's value - the same proportion as the
-    quantity, measured in money so a return of loose tablets is priced exactly. `left` is a safety barrier, not the
-    rule: the rule keeps the total at or under the order's tax by itself, so reaching the barrier means the returned
-    quantities and the money disagree upstream. It speaks instead of quietly trimming the figure.
-    """
-    if not batch.purchase_order_id:
-        return Decimal("0")
-    po = db.query(PurchaseOrder).filter(PurchaseOrder.id == batch.purchase_order_id).first()
-    if not po or not po.tax_amount:
-        return Decimal("0")
-    order_value = sum((D(i.quantity_ordered or 0) * D(i.unit_cost or 0)) for i in (po.items or []))
-    if order_value <= 0:
-        return Decimal("0")
-    share = money_round(D(po.tax_amount) * D(amount) / order_value)
-    already = sum(
-        (D(n.tax_amount or 0) for n in db.query(SupplierCreditNote)
-         .filter(SupplierCreditNote.purchase_order_id == po.id).all()),
-        Decimal("0"),
-    )
-    left = D(po.tax_amount) - already
-    if share > left:
-        logger.warning(
-            "credit note tax %s exceeds the %s left on order %s: the returned value is more than the order's goods",
-            share, left, po.po_number,
-        )
-        return money_round(max(Decimal("0"), left))
-    return share
-
-
 def _credit_note(sup: Supplier, batch: MedicineBatch, payload: SupplierReturnIn, amount, applied, seq_val: int,
                  current_user: User, tax_amount=Decimal("0")) -> SupplierCreditNote:
     """The credit note this return books against the supplier."""
@@ -399,9 +395,9 @@ def _credit_note(sup: Supplier, batch: MedicineBatch, payload: SupplierReturnIn,
         medicine_id=batch.medicine_id,
         quantity=payload.quantity,
         unit=payload.unit,
-        amount=money_float(amount),
-        tax_amount=money_float(tax_amount),
-        applied_amount=money_float(applied),
+        amount=money_for_column(SupplierCreditNote.amount, amount),
+        tax_amount=money_for_column(SupplierCreditNote.tax_amount, tax_amount),
+        applied_amount=money_for_column(SupplierCreditNote.applied_amount, applied),
         reason=payload.reason.strip(),
         created_by=current_user.id,
     )
@@ -460,11 +456,21 @@ def credit_note_document_rows(note, lang: str = "en"):
         qty_cell = unit_qty(quantity, unit)
     applied = D(note.applied_amount or 0)
     # 0 applied is not the same statement as "nothing was deducted": a note against a supplier with no balance due
-    # stays whole as unapplied credit, and printing 0.00 reads as if it had been settled
-    applied_cell = _cn_text(applied, lang) if applied > 0 else ("لسه ما اتخصمش" if lang == "ar" else "not applied yet")
+    # stays whole as unapplied credit, and printing 0.00 reads as if it had been settled. The sentence says what
+    # happens to the money in the words a supplier reads; a state name from the database ("not applied yet") left the
+    # supplier with a word they cannot act on (#2109).
+    applied_cell = (_cn_text(applied, lang) if applied > 0
+                    else ("هيتخصم في كشف الحساب الجاي" if lang == "ar" else "deducted on your next statement"))
     # the tax is its own column: "credit 500, applied 570" with nothing between them reads as 570 of goods, and the
-    # supplier cannot see what was given back for VAT (#1878)
-    tax_cell = _cn_text(D(getattr(note, "tax_amount", 0) or 0), lang)
+    # supplier cannot see what was given back for VAT (#1878). A note that carries no VAT says so instead of printing
+    # 0.00: a zero in a tax column reads as a tax figure the supplier can file, and this one is the absence of tax.
+    tax_value = D(getattr(note, "tax_amount", 0) or 0)
+    if tax_value > 0:
+        tax_cell = _cn_text(tax_value, lang)
+    elif getattr(note, "purchase_order_id", None):
+        tax_cell = "مفيش ضريبة على أمر الشراء ده" if lang == "ar" else "no VAT on this order"
+    else:
+        tax_cell = "مفيش ضريبة" if lang == "ar" else "no VAT"
     return [[
         name,
         (getattr(note, "batch", None).batch_number if getattr(note, "batch", None) is not None else "-"),
@@ -502,12 +508,18 @@ def download_credit_note_pdf(supplier_id: int, credit_id: int, lang: str, db: Se
     created = document_date(note.created_at, lang)
     subtitle = " · ".join([x for x in (sup_name, note.reason or "", created) if x])
     title = (f"إشعار دائن {note.credit_number}" if lang == "ar" else f"Credit note {note.credit_number}")
+    # the supplier has to see which pharmacy issued the note and its tax registration: without them the paper names
+    # the goods and the money but not the company asking to be paid (#2109)
+    # The identity is the one frozen with the note (#2462), and a note that predates the row says its identity is the
+    # current one instead of pretending otherwise.
+    paper_settings, identity_note = paper_identity(db, SUPPLIER_CREDIT_NOTE, note.id, get_settings_dict(db), lang=lang)
     pdf_bytes = build_pdf_report(
         title,
         subtitle,
         credit_note_document_headers(lang),
         credit_note_document_rows(note, lang),
         lang=lang,
+        extra=shop_identity_extra(paper_settings, lang, identity_note=identity_note),
     )
     return Response(
         content=pdf_bytes,
@@ -581,6 +593,31 @@ def list_credit_notes(supplier_id: int, db: Session, current_user: User):
     return out
 
 
+def balance_gap(db: Session, sup: Supplier) -> Decimal:
+    """The part of a supplier's `balance_due` that their own documents do not explain.
+
+    What we received (plus its VAT), what we paid, the opening balance typed on the card and the part of a return's
+    credit note we applied all move the balance. What is left over is a figure nothing on file accounts for: a balance
+    typed by hand, or documents that were deleted while the balance stayed (issue #1449).
+
+    The supplier statement reports the same remainder as `other_adjustments`, but keeps an applied credit note inside it
+    rather than subtracting it; here a note is a document, so it explains the balance it moved.
+
+    A note is branch-scoped like everything else here: it hangs off the batch it took stock from (`batch_id`) and the
+    order it came with (`purchase_order_id`), so a branch purge deletes it. That is why the purge guard counts the
+    applied part of a purged note as a document it is taking away, and why this function, which counts it as an
+    explanation, is the number for a supplier whose documents are all still there."""
+    pos = db.query(PurchaseOrder).filter(PurchaseOrder.supplier_id == sup.id).all()
+    purchased = sum((_po_owed_value(p) for p in pos if p.status in ("received", "partial")), Decimal("0"))
+    paid = sum((D(p.amount) for p in db.query(SupplierPayment).filter(SupplierPayment.supplier_id == sup.id).all()),
+               Decimal("0"))
+    applied = sum((D(n.applied_amount) for n in db.query(SupplierCreditNote).filter(SupplierCreditNote.supplier_id == sup.id).all()),
+                  Decimal("0"))
+    opening = db.query(PartyOpeningBalance).filter_by(kind="supplier", party_id=sup.id).first()
+    opening_balance = D(opening.amount) if opening else Decimal("0")
+    return D(sup.balance_due) - (opening_balance + purchased - paid - applied)
+
+
 def supplier_statement(supplier_id: int, db: Session, current_user: User):
     sup = db.query(Supplier).filter(Supplier.id == supplier_id).first()
     if not sup:
@@ -589,7 +626,10 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
         db.query(PurchaseOrder)
         .options(joinedload(PurchaseOrder.items))
         .filter(PurchaseOrder.supplier_id == supplier_id)
-        .order_by(PurchaseOrder.created_at.desc())
+        # by the date the sheet prints, not by when the row was typed: a backdated order entered yesterday used to
+        # print above an order dated later, and the supplier's ledger is kept by document date.
+        # The order list screen already reads the same way (`/purchase-orders`: order_date desc, id desc).
+        .order_by(PurchaseOrder.order_date.desc(), PurchaseOrder.id.desc())
         .all()
     )
     pays = (
@@ -617,8 +657,12 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
         .order_by(SupplierCreditNote.created_at.asc(), SupplierCreditNote.id.asc())
         .all()
     )
-    credit_notes = [c for c in credits if D(c.applied_amount or 0) > 0]
-    credits_applied = sum((D(c.applied_amount or 0) for c in credit_notes), Decimal("0"))
+    credit_notes = credits
+    credits_applied = sum((D(c.applied_amount or 0) for c in credits), Decimal("0"))
+    # The part of a credit note nothing was owed against is money in our favour, and it is the reason the net position
+    # can be negative. It is a row on the statement with its own number, so the sheet explains the figure instead of
+    # showing a balance due of 0.00 next to a credit_available of 1,000.00 (#2082).
+    credits_unapplied = sum((D(c.amount) - D(c.applied_amount or 0) for c in credits), Decimal("0"))
     # An opening row is the only thing called an opening balance. A balance typed on the card with no row behind it
     # stays in the adjustments line, where it already was named (#1066) - this change only stops that line from also
     # swallowing the credit notes.
@@ -631,11 +675,16 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
         "payment_terms": sup.payment_terms,
         "is_active": sup.is_active,
         "balance_due": money_float(balance_due),
+        # the position the supplier and we actually stand in once the unapplied credit notes are read: this is the
+        # figure that ties to account 2000, and it is negative when the supplier owes us money (#2082)
+        "net_balance": money_float(balance_due - credits_unapplied),
         "opening_balance": money_float(opening_balance),
         "credits_applied": money_float(credits_applied),
+        "credits_unapplied": money_float(credits_unapplied),
         "credit_notes": [
             {"id": c.id, "credit_number": c.credit_number, "amount": money_float(D(c.amount)),
              "applied_amount": money_float(D(c.applied_amount or 0)),
+             "unapplied_amount": money_float(D(c.amount) - D(c.applied_amount or 0)),
              "created_at": c.created_at.isoformat() if c.created_at else None}
             for c in credit_notes
         ],
@@ -650,6 +699,9 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
                 "status": p.status,
                 "order_date": p.order_date.isoformat() if p.order_date else None,
                 "total_amount": money_float(D(p.total_amount)),
+                # what the order is actually billed at: the goods plus the tax the receipt books onto the account
+                "tax_amount": money_float(D(p.tax_amount or 0)),
+                "total_with_tax": money_float(D(p.total_amount) + D(p.tax_amount or 0)),
                 "paid_amount": money_float(D(p.paid_amount)),
             }
             for p in pos
@@ -745,7 +797,7 @@ def record_supplier_payment(payload: SupplierPaymentIn, db: Session, current_use
             shift_id=pay_drawer.id if pay_drawer else None,
             supplier_id=payload.supplier_id,
             purchase_order_id=payload.purchase_order_id,
-            amount=money_float(amt),
+            amount=money_for_column(SupplierPayment.amount, amt),
             payment_method=payload.payment_method,
             reference_no=payload.reference_no,
             notes=payload.notes,
