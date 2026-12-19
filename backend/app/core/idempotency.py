@@ -46,7 +46,8 @@ STALE_RUNNING = timedelta(minutes=5)
 MAX_BODY = 1_000_000
 
 # One entry per POST that creates money, moves stock, or creates/decides the document those are read from. The list is
-# read by tests/test_idempotency_money_paths.py, so a money route added without a line here fails there.
+# read by tests/test_idempotency_route_coverage.py, which walks the app's own route table: a money route added without
+# a line here fails there, and a line here with no route behind it fails too (#2373).
 #
 # What is deliberately absent: edits of an existing document (PUT/PATCH) and deletes are idempotent by nature - sending
 # the same edit twice leaves the same row - and the middleware only intercepts POST. Reads and documents that carry no
