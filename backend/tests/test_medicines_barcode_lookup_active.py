@@ -3,7 +3,12 @@
 The studio dropdown and the medicines list hide inactive medicines, and the parse-gs1
 endpoint matches only active rows; the barcode lookup route answered 200 for a deactivated
 barcode, so a scan in the Barcode & QR Studio surfaced a medicine the page itself refuses
-to list (and its "Send to POS" handoff then matched nothing)."""
+to list (and its "Send to POS" handoff then matched nothing).
+
+The property this file guards is that a deactivated medicine is never handed back as a sellable row. It is
+now refused by name - 400 `medicine_inactive` naming the medicine - instead of reading as an unknown barcode
+(#1493): the cashier retyped a code the catalogue does have, and "not found" sent them looking for another
+card. The row is still never returned, so the handoff still matches nothing, which is what this file is for."""
 import os
 import sys
 import tempfile
@@ -54,10 +59,13 @@ class BarcodeLookupActiveTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["barcode"], "6221001777006")
 
-    def test_deactivated_medicine_is_not_found(self):
+    def test_deactivated_medicine_is_refused_by_name(self):
+        # #1493: the refusal is a named one now, not an unknown barcode. What must not happen is the row coming
+        # back as if it were sellable, and it does not.
         r = self.client.get("/api/medicines/barcode/6221001777005", headers=self.auth)
-        self.assertEqual(r.status_code, 404)
-        self.assertEqual(r.json()["code"], "medicine_barcode_not_found")
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "medicine_inactive")
+        self.assertIn("Retired Med", r.text, "the refusal names the medicine, so the cashier knows which card they scanned")
 
     def test_unknown_barcode_is_still_not_found(self):
         r = self.client.get("/api/medicines/barcode/0000000000000", headers=self.auth)
