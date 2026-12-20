@@ -1,4 +1,4 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, Page } from './fixtures';
 
 // Arabic is the product default locale (#289). helpers.login() pins English for the
 // legacy specs; this spec logs in inline and covers the core owner flow in Arabic RTL.
@@ -50,7 +50,7 @@ test('open and close a shift in Arabic', async ({ page }) => {
 
   // the banner, not a text locator: the toast and the banner carried the same sentence and matched together
   await expect(page.getByTestId('close-summary')).toContainText(/تم قفل الشفت/, { timeout: 15_000 });
-  await expect(page.getByText('مفيش شفت مفتوح')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('لا يوجد شفت مفتوح')).toBeVisible({ timeout: 15_000 });
 });
 
 test('owner digest renders in Arabic', async ({ page }) => {

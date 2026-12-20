@@ -10,11 +10,14 @@ anywhere by the app itself.
 
 ## Receiving an upload (later)
 
-`POST /api/diagnostics/inbox` receives a bundle over HTTP, but only when `PHARMACORE_DIAGNOSTICS_INBOX_DIR` is set -
-otherwise it answers 404 like any unknown route and a normal install exposes nothing new. It accepts only the strict
-bundle shape (JSON object with the fixed sections, at most 5 MB), stores the file in the inbox directory and returns
-`{"ok": true}`. This is the receiver a future support deployment (or a troubleshooting laptop on the LAN) enables;
-the pharmacy app never sends anything on its own.
+`POST /api/diagnostics/inbox` receives a bundle over HTTP, and only an admin's bearer token is accepted: anonymous
+callers get 401 and other roles get 403, before anything is written. The receiver is still off unless
+`PHARMACORE_DIAGNOSTICS_INBOX_DIR` is set - a signed-in admin gets 404 like any unknown route while it is unset, and a
+normal install exposes nothing new. It accepts only the strict bundle shape (JSON object with the fixed sections, at
+most 5 MB), stores the file in the inbox directory under a unique name and returns `{"ok": true, "received": "<name>"}`.
+The inbox is capped at 100 bundle files and 100 MB in total; when a new bundle pushes it over either cap the oldest
+bundles are removed first, and files that are not bundles are never touched. This is the receiver a future support
+deployment (or a troubleshooting laptop on the LAN) enables; the pharmacy app never sends anything on its own.
 
 | Section | Content |
 | --- | --- |

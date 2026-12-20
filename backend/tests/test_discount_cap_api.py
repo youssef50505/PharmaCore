@@ -63,6 +63,19 @@ class DiscountCapTests(unittest.TestCase):
             "discount_amount": invoice_discount, "items": items,
         })
 
+    def test_a_discount_above_the_invoice_value_is_refused_even_for_the_owner(self):
+        """Nobody gives back more than the bill is worth: 20.40 off a 13.60 bill is not a bigger discount, it is change.
+
+        The cap is on the invoice before tax, so a discount equal to the bill (a giveaway) is still a sale at zero and
+        anything past it is refused - the till would otherwise hand out cash as a "discount"."""
+        refused = self._sale("admin", 20.40)
+        self.assertEqual(400, refused.status_code, refused.text)
+        self.assertEqual("discount_exceeds_total", refused.json().get("code"))
+
+        giveaway = self._sale("admin", 13.60)
+        self.assertEqual(200, giveaway.status_code, giveaway.text)
+        self.assertAlmostEqual(giveaway.json()["total_amount"], 0.0, places=2)
+
     def test_a_cashier_cannot_take_more_than_ten_per_cent_through_the_api(self):
         refused = self._sale("cashier", 1.37)  # 10.07% of 13.60
         self.assertEqual(403, refused.status_code, refused.text)

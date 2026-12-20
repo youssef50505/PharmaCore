@@ -6,6 +6,7 @@ replays (must not double-apply), debt payments and shift close/reopen (return af
 After every accepted return it checks the invariants from the database; at full return it checks
 money, points, debt and stock conservation exactly.
 """
+import copy
 import os
 import random
 import threading
@@ -163,7 +164,7 @@ class ReturnFuzz(unittest.TestCase):
         paid_total = D(sale["total_amount"])
         earned = int(sale.get("loyalty_points_earned") or 0)
 
-        refunds_ok = []          # accepted return ids
+        refunds_ok = []          # (return id, key, the body that wrote it): a replay sends that body back verbatim
         cash_out = D(0)          # sum of (refund - debt_part): money actually handed back
         keys = 0
 
@@ -208,23 +209,28 @@ class ReturnFuzz(unittest.TestCase):
                 qty = rng.randint(1, items[iid]["quantity"] + (3 if over else 0))
                 keys += 1
                 key = f"fuzz-{seed}-{keys}"
+                body = {"items": [{"sale_item_id": iid, "quantity": qty}], "reason": "fuzz"}
                 r = self.c.post(f"/api/sales/{sale['id']}/returns", headers={**self.h, "Idempotency-Key": key},
-                                json={"items": [{"sale_item_id": iid, "quantity": qty}], "reason": "fuzz"})
+                                json=body)
                 if r.status_code == 200:
-                    refunds_ok.append((r.json()["id"], key))
+                    refunds_ok.append((r.json()["id"], key, body))
                     cash_out += D(r.json()["refund_amount"]) - D(r.json()["debt_part"] or 0)
                     check_invariants()
                 else:
                     self.assertEqual(r.status_code, 400, r.text)
                     self.assertIn(r.json()["code"], ("return_quantity_exceeds", "sale_not_completed"), r.text)
             elif op < 0.7 and refunds_ok:
-                # replay an accepted key: same return back, nothing double-applies
-                rid, key = rng.choice(refunds_ok)
+                # replay an accepted key with the very body that wrote it: the same return comes back, nothing
+                # double-applies, and the answer says it is a replay. A key names one request, so another body under
+                # the same key is another request and is refused with 422 - the rule this file has to respect.
+                rid, key, body = rng.choice(refunds_ok)
                 before, _ = state()
                 r = self.c.post(f"/api/sales/{sale['id']}/returns", headers={**self.h, "Idempotency-Key": key},
-                                json={"items": [{"sale_item_id": list(items)[0], "quantity": 1}], "reason": "replay"})
+                                json=copy.deepcopy(body))
                 self.assertEqual(r.status_code, 200, r.text)
                 self.assertEqual(r.json()["id"], rid)
+                self.assertEqual("true", r.headers.get("Idempotent-Replayed"),
+                                 "a replay has to say it is a replay, not only answer with the same document")
                 after, _ = state()
                 self.assertEqual(len(before), len(after), "a replay created a second return")
             elif op < 0.85 and credit:
@@ -238,10 +244,12 @@ class ReturnFuzz(unittest.TestCase):
                 new_shift = self.open_shift_now()
                 iid = rng.choice(list(items))
                 keys += 1
-                r = self.c.post(f"/api/sales/{sale['id']}/returns", headers={**self.h, "Idempotency-Key": f"fuzz-{seed}-{keys}"},
-                                json={"items": [{"sale_item_id": iid, "quantity": 1}], "reason": "after close"})
+                key = f"fuzz-{seed}-{keys}"
+                body = {"items": [{"sale_item_id": iid, "quantity": 1}], "reason": "after close"}
+                r = self.c.post(f"/api/sales/{sale['id']}/returns", headers={**self.h, "Idempotency-Key": key},
+                                json=body)
                 if r.status_code == 200:
-                    refunds_ok.append((r.json()["id"], f"fuzz-{seed}-{keys}"))
+                    refunds_ok.append((r.json()["id"], key, body))
                     cash_out += D(r.json()["refund_amount"]) - D(r.json()["debt_part"] or 0)
                     db = self.db()
                     try:

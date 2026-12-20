@@ -139,7 +139,15 @@ class ReturnReceiptLanguageTests(unittest.TestCase):
         self.assertEqual(200, default.status_code, default.text)
         self.assertNotEqual(self.receipt("?lang=en").content, default.content,
                             "a shop set to Arabic printed the English receipt")
-        self.assertEqual(asked.content, default.content,
+        # reportlab stamps every build with a fresh /ID pair and the wall clock, so two prints of the same words are
+        # never byte-identical - and two prints a second apart differ only in that clock, which made this test pass or
+        # fail depending on how long the first one took. Take the volatile tokens out and the two Arabic papers have
+        # to match exactly.
+        def without_document_id(paper: bytes) -> bytes:
+            paper = re.sub(rb"/ID\s*\[<[0-9a-fA-F]+>\s*<[0-9a-fA-F]+>\]", b"/ID []", paper)
+            return re.sub(rb"/(?:Creation|Mod)Date\s*\([^)]*\)", b"/Date ()", paper)
+
+        self.assertEqual(without_document_id(asked.content), without_document_id(default.content),
                          "the shop's default language and an explicit ?lang=ar printed two different receipts")
 
 

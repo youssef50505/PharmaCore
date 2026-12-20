@@ -14,6 +14,7 @@ import { SessionHoursPanel } from '@/modules/hr/components/SessionHoursPanel';
 import { localIsoMonth } from '@/shared/i18n/localDate';
 import { parseMoney } from '@/shared/lib/countInput';
 import { isOwnerRole } from '@/shared/lib/roles';
+import { MonthField } from '@/shared/ui/MonthField';
 
 interface HoursData {
   month: string;
@@ -28,8 +29,11 @@ const dayAr = (v: string) => (v || 'Friday').split(',').map((p) => DAY_AR[p.trim
 const SCHEDULE_AR: [RegExp, string][] = [[/^Full Day/, 'دوام كامل'], [/^Morning/, 'صباحي'], [/^Evening/, 'مسائي']];
 const scheduleLabel = (v: string, ar: boolean) => {
   if (!ar) return v;
-  for (const [re, arWord] of SCHEDULE_AR) if (re.test(v)) return v.replace(re, arWord);
-  return v;
+  // The shift name is translated; the clock range beside it is shown the way the rest of the Arabic screen shows
+  // numbers, so "صباحي (09:00 - 17:00)" does not sit with Latin digits in an Arabic sentence.
+  const withDigits = (text: string) => text.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+  for (const [re, arWord] of SCHEDULE_AR) if (re.test(v)) return withDigits(v.replace(re, arWord));
+  return withDigits(v);
 };
 
 export const HoursPage: React.FC = () => {
@@ -114,11 +118,11 @@ export const HoursPage: React.FC = () => {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h3 className="font-bold text-slate-900 flex items-center gap-2"><Clock className="w-5 h-5 text-teal-700" />{ar ? 'ساعات عملي' : 'My Hours'}</h3>
-          <p className="text-xs text-slate-500">{user ? `${user.username} • ${t(`role_${user.role}`)}` : ''}</p>
+          <p className="text-xs text-slate-500">{user ? `${(lang === 'ar' ? user.full_name_ar || user.full_name_en : user.full_name_en || user.full_name_ar) || user.username} • ${t(`role_${user.role}`)}` : ''}</p>
         </div>
 <div className="flex items-center flex-wrap gap-2 max-w-full">
           {isOwnerRole(user?.role) && <PayslipButton month={month} />}
-                  <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => { setMonth(e.target.value); setLive(false); }} className="min-w-0 max-w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+                  <MonthField ariaLabel={ar ? 'الشهر' : 'Month'} value={month} onChange={(v) => { setMonth(v); setLive(false); }} className="min-w-0 max-w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </div>
       </div>
 
@@ -165,7 +169,7 @@ export const HoursPage: React.FC = () => {
               </tr>
             ))}
             {data && data.records.length === 0 && (
-              <tr><td colSpan={4} className="px-4 py-6 text-center text-slate-500">{ar ? 'مفيش تسجيلات الشهر ده' : 'No records this month'}</td></tr>
+              <tr><td colSpan={4} className="px-4 py-6 text-center text-slate-500">{ar ? 'لا توجد تسجيلات الشهر ده' : 'No records this month'}</td></tr>
             )}
           </tbody>
         </table>

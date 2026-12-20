@@ -104,7 +104,7 @@ class OpeningStockTests(unittest.TestCase):
 
     def test_old_importer_existing_medicine_gets_no_stock_unless_asked(self):
         self.assertEqual(self.old("barcode,name_en,name_ar,purchase_price,selling_price\nOS-EX1,Old,قديم,1,2\n").status_code, 200)
-        r = self.old(HD + f"OS-EX1,Old,قديم,1,2,25,{FUT},\n")
+        r = self.old(HD + f"OS-EX1,Old,قديم,1,2,25,{FUT},OLD-LOT\n")
         self.assertEqual(r.json()["stock_skipped_existing"], 1)
         self.assertEqual(self.stock("OS-EX1")["batches"], [])
         r = self.old(HD + f"OS-EX1,Old,قديم,1,2,25,{FUT},NEWLOT\n", add_stock_to_existing="true")
@@ -113,7 +113,8 @@ class OpeningStockTests(unittest.TestCase):
 
     def test_old_importer_arabic_headers_and_day_first_date(self):
         d = date.today() + timedelta(days=500)
-        text = "barcode,name_en,name_ar,purchase_price,selling_price,الكمية,تاريخ الصلاحية\n" + f"OS-AR1,Arab,عربي,1,2,12,{d.day:02d}/{d.month:02d}/{d.year}\n"
+        text = ("barcode,name_en,name_ar,purchase_price,selling_price,الكمية,تاريخ الصلاحية,رقم التشغيلة\n"
+                + f"OS-AR1,Arab,عربي,1,2,12,{d.day:02d}/{d.month:02d}/{d.year},AR-LOT\n")
         self.assertEqual(self.old(text).status_code, 200)
         self.assertEqual(self.stock("OS-AR1")["batches"][0][:2], (12, d.isoformat()))
 
@@ -126,12 +127,12 @@ class OpeningStockTests(unittest.TestCase):
         self.assertEqual(self.stock("OS-NEW1"), {"batches": [(60, FUT, "B1", "active")], "moves": [("adjustment_in", 60)]})
 
     def test_catalog_import_preview_shows_units_and_writes_nothing(self):
-        rep = self.new("preview", HD + f"OS-NEW2,Preview,معاينة,5,8,30,{FUT},\n").json()
+        rep = self.new("preview", HD + f"OS-NEW2,Preview,معاينة,5,8,30,{FUT},L1\n").json()
         self.assertEqual(rep["items"][0]["opening_stock"], {"units": 30, "lots": 1})
         self.assertIsNone(self.stock("OS-NEW2"))
 
     def test_catalog_import_quantity_without_expiry_is_a_row_error_and_other_rows_still_import(self):
-        text = HD + f"OS-GOOD,Good,جيد,1,2,5,{FUT},\nOS-BAD,Bad,سيء,1,2,9,,\n"
+        text = HD + f"OS-GOOD,Good,جيد,1,2,5,{FUT},L1\nOS-BAD,Bad,سيء,1,2,9,,\n"
         rep = self.new("preview", text).json()
         bad = [i for i in rep["items"] if i["action"] == "error"]
         self.assertEqual(len(bad), 1)
@@ -149,10 +150,10 @@ class OpeningStockTests(unittest.TestCase):
 
     def test_catalog_import_existing_medicine_gets_no_stock_by_default_and_a_warning(self):
         self.assertEqual(self.new_apply("barcode,name_en,name_ar,official_price\nOS-EX2,Exists,موجود,10\n").status_code, 200)
-        rep = self.new("preview", HD + f"OS-EX2,Exists,موجود,5,8,40,{FUT},\n").json()
+        rep = self.new("preview", HD + f"OS-EX2,Exists,موجود,5,8,40,{FUT},E1\n").json()
         codes = [i["code"] for it in rep["items"] for i in it["issues"]]
         self.assertIn("stock_not_added", codes)
-        self.new("apply", HD + f"OS-EX2,Exists,موجود,5,8,40,{FUT},\n", expected_sha256=rep["file_sha256"])
+        self.new("apply", HD + f"OS-EX2,Exists,موجود,5,8,40,{FUT},E1\n", expected_sha256=rep["file_sha256"])
         self.assertEqual(self.stock("OS-EX2")["batches"], [])
 
     def test_catalog_import_existing_medicine_gets_a_new_batch_when_ticked(self):
@@ -169,9 +170,9 @@ class OpeningStockTests(unittest.TestCase):
 
     def test_catalog_import_past_expiry_is_stored_expired_with_a_warning(self):
         past = (date.today() - timedelta(days=30)).isoformat()
-        rep = self.new("preview", HD + f"OS-OLDX,Old,قديم,5,8,10,{past},\n").json()
+        rep = self.new("preview", HD + f"OS-OLDX,Old,قديم,5,8,10,{past},P1\n").json()
         self.assertIn("expiry_in_past", [i["code"] for it in rep["items"] for i in it["issues"]])
-        self.new("apply", HD + f"OS-OLDX,Old,قديم,5,8,10,{past},\n", expected_sha256=rep["file_sha256"])
+        self.new("apply", HD + f"OS-OLDX,Old,قديم,5,8,10,{past},P1\n", expected_sha256=rep["file_sha256"])
         self.assertEqual(self.stock("OS-OLDX")["batches"][0][3], "expired")
 
     def test_same_file_twice_is_warned_and_refused_until_confirmed(self):

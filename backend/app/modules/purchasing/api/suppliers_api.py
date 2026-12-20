@@ -166,3 +166,14 @@ def record_supplier_payment(
     current_user: User = Depends(require_roles(["admin"])),  # supplier money stays owner-only (owner decision)
 ):
     return suppliers_service.record_supplier_payment(payload=payload, db=db, current_user=current_user)
+
+
+@router.get("/api/suppliers/{supplier_id}")
+def get_supplier(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_page("suppliers")),
+):
+    """One supplier by id, or 404. Declared after /payables-summary so that path still wins."""
+    return suppliers_service.get_supplier(supplier_id, db, current_user)
+

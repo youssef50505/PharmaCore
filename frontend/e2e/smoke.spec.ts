@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 import { login, navItem } from './helpers';
 
 test('login as admin shows the full menu', async ({ page }) => {

@@ -36,6 +36,14 @@ class Medicine(Base):
     brand_name = Column(String(120), default="")
     active_ingredient = Column(String(180), default="", index=True)
     barcode = Column(String(80), unique=True, nullable=False, index=True)
+    # Where the barcode came from: "printed" is the GTIN on the pack, "in_store" is one this app generated for a pack
+    # that carries none (EAN-13 prefix 2, GS1 restricted circulation). Stored, not inferred from the prefix, because a
+    # generated code must never be indistinguishable from a printed one when a recall looks a barcode up (#1737).
+    barcode_kind = Column(String(16), nullable=False, default="printed", server_default="printed")
+    # The owner's decision on a barcode that fails the GS1 check digit (#1737). Marking it resolved never rewrites the
+    # number by itself: "kept" leaves it, "replaced" generates an in-store one. The screen lists the unresolved ones.
+    barcode_reviewed_at = Column(DateTime, nullable=True)
+    barcode_review_action = Column(String(16), nullable=True)
     category = Column(String(80), default="General", index=True)
     manufacturer = Column(String(120), default="")
     dosage_form = Column(String(60), default="Tablet")
@@ -55,6 +63,12 @@ class Medicine(Base):
     strips_per_box = Column(Integer, default=1)      # strips in one box (1 = not sold by strip)
     tablets_per_strip = Column(Integer, default=1)   # tablets/capsules in one strip (tablets per box if strips_per_box = 1)
     egs_tax_code = Column(String(60), default="")    # ETA EGS/GS1 tax code (e.g. EG-100001-...)
+    # VAT treatment of this item (#1683): 'shop' follows the shop's rate, 'exempt' is not taxable supply, 'zero' is
+    # taxable at 0% - two different returns, never one 0% column. The reason is a closed set so an auditor reads one
+    # of four categories; the note is the owner's reference and is never printed on a receipt.
+    tax_treatment = Column(String(8), nullable=False, default="shop", server_default="shop")
+    tax_reason_code = Column(String(32), nullable=False, default="shop_default", server_default="shop_default")
+    tax_note = Column(String(200), nullable=False, default="", server_default="")
     gtin = Column(String(14), nullable=True)   # GS1 GTIN-14 (zero padded) when the box has one; NULL otherwise
     official_price = Column(Price, nullable=True)           # official public price (سعر الجمهور) from the price list; NULL = never loaded
     official_price_updated_at = Column(DateTime, nullable=True)
@@ -98,6 +112,7 @@ class MedicinePriceHistory(Base):
     old_value = Column(Price, nullable=True)
     new_value = Column(Price, nullable=False)
     rule = Column(String(20), default="")                         # set | follows | capped | file
+    source = Column(String(20), nullable=True)                    # form | import | receive: where the move came from
     run_id = Column(Integer, ForeignKey("catalog_import_runs.id", ondelete="SET NULL"), nullable=True, index=True)
     effective_date = Column(Date, nullable=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)

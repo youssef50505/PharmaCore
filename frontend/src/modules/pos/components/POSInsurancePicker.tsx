@@ -51,23 +51,27 @@ export function useEligiblePolicies(customerId: number | ''): { policies: Eligib
   return { policies: rows, ready: customerId !== '' && readyFor === customerId };
 }
 
-export const POSInsurancePicker: React.FC<{ policies: EligiblePolicy[]; value: number | ''; onChange: (id: number | '') => void; total: number; selectRef?: React.RefObject<HTMLSelectElement | null> }> = ({ policies, value, onChange, total, selectRef }) => {
+export const POSInsurancePicker: React.FC<{ policies: EligiblePolicy[]; value: number | ''; onChange: (id: number | '') => void; total: number; selectRef?: React.RefObject<HTMLSelectElement | null>; compact?: boolean }> = ({ policies, value, onChange, total, selectRef, compact = false }) => {
   const { lang, pick, money } = useApp();
   if (policies.length === 0) return null;
   const chosen = policies.find((p) => p.id === value);
   const share = estimateShare(total, chosen);
+  // Short register (#2535): the picker keeps its own frame above the threshold; below it the row carries the same
+  // four facts on one line - insurer, percentage, company share, customer share - with no card of its own.
   return (
-    <div className="bg-sky-50 border border-sky-200 rounded-2xl p-3 flex flex-wrap items-center gap-3 text-xs">
-      <label className="font-bold text-sky-900 flex items-center gap-2">{pick('Insurance', 'التأمين')}
-        <select ref={selectRef} aria-label={pick('Insurance policy', 'البوليصة')} value={value} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : '')} className="px-2 py-1.5 rounded-lg border border-sky-200 bg-white text-xs font-normal">
+    <div className={compact
+      ? 'flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs'
+      : 'bg-sky-50 border border-sky-200 rounded-2xl p-3 flex flex-wrap items-center gap-3 text-xs'}>
+      <label className={`font-bold text-sky-900 flex items-center ${compact ? 'gap-1' : 'gap-2'}`}>{pick('Insurance', 'التأمين')}
+        <select ref={selectRef} aria-label={pick('Insurance policy', 'البوليصة')} value={value} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : '')} className={`px-2 rounded-lg border border-sky-200 bg-white text-xs font-normal ${compact ? 'py-0.5 max-w-[520px] min-w-0' : 'py-1.5'}`}>
           <option value="">{pick('No insurance', 'بدون تأمين')}</option>
           {policies.map((p) => <option key={p.id} value={p.id}>{p.label} · {p.member_no} · {formatPct(p.pct, lang)}</option>)}
         </select>
       </label>
       {chosen && total > 0 && (
-        <span className="tabular-nums text-sky-900">
+        <span className={`tabular-nums text-sky-900 ${compact ? 'whitespace-nowrap' : ''}`}>
           {pick('Company pays', 'الشركة بتدفع')} <b>{money(share)}</b> · {pick('Customer pays', 'العميل بيدفع')} <b>{money(Math.round((total - share) * 100) / 100)}</b>
-          <span className="text-sky-700"> ({pick('estimate, the system confirms it at checkout', 'تقدير، والنظام بيأكده عند البيع')})</span>
+          {!compact && <span className="text-sky-700"> ({pick('estimate, the system confirms it at checkout', 'تقدير، والنظام بيأكده عند البيع')})</span>}
         </span>
       )}
     </div>

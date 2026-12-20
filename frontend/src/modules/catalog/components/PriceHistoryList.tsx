@@ -34,7 +34,7 @@ export const PriceHistoryList: React.FC<{ medicineId: number }> = ({ medicineId 
 
   if (failed) return <div className="text-xs text-rose-600">{pick('Could not load the price history.', 'مقدرناش نحمّل سجل الأسعار.')}</div>;
   if (rows === null) return <div className="text-xs text-slate-400">{pick('Loading...', 'جاري التحميل...')}</div>;
-  if (rows.length === 0) return <div className="text-xs text-slate-400">{pick('No price changes recorded yet.', 'مفيش تغييرات أسعار متسجلة لسه.')}</div>;
+  if (rows.length === 0) return <div className="text-xs text-slate-400">{pick('No price changes recorded yet.', 'لا توجد تغييرات أسعار مسجلة بعد.')}</div>;
 
   return (
     <div className="space-y-1.5 max-h-60 overflow-y-auto" data-testid="price-history">

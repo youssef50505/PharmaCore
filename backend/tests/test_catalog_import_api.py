@@ -96,7 +96,7 @@ class CatalogImportApiTests(unittest.TestCase):
 
     def apply(self, data, sha=None, **kw):
         if sha is None:
-            sha = self.preview(data, **{k: v for k, v in kw.items() if k in ("kind", "overwrite", "allow_large_price_changes", "generate_missing_barcodes")})["file_sha256"]
+            sha = self.preview(data, **{k: v for k, v in kw.items() if k in ("kind", "overwrite", "allow_large_price_changes", "generate_missing_barcodes", "max_price_change_pct")})["file_sha256"]
         return self.post("apply", data, expected_sha256=sha, **kw)
 
     def med(self, barcode):
@@ -293,9 +293,12 @@ class CatalogImportApiTests(unittest.TestCase):
 
     def test_price_list_discount_stays_and_cap_applies_on_a_cut(self):
         self.load_prices(official="10", selling="9")
-        self.assertEqual(self.apply(f"gtin,official_price\n{gtin13(1)},12\n", kind="price_list").status_code, 200)
+        # the limit is stated here, not inherited from the shop default: 12.00 -> 8.00 is -33%, inside 50
+        self.assertEqual(self.apply(f"gtin,official_price\n{gtin13(1)},12\n", kind="price_list",
+                                    max_price_change_pct="50").status_code, 200)
         self.assertEqual(self.med(gtin13(1)).selling_price, 9.0)             # discount kept on a rise
-        self.assertEqual(self.apply(f"gtin,official_price\n{gtin13(1)},8\n", kind="price_list").status_code, 200)
+        self.assertEqual(self.apply(f"gtin,official_price\n{gtin13(1)},8\n", kind="price_list",
+                                    max_price_change_pct="50").status_code, 200)
         self.assertEqual(self.med(gtin13(1)).selling_price, 8.0)             # capped on a cut
 
     def test_price_cut_caps_batches_on_the_shelf_and_a_rise_leaves_them(self):

@@ -52,6 +52,8 @@ const typeQty = async (n: string) => {
   const q = screen.getByRole('textbox', { name: /Return quantity|كمية المرتجع/ });
   await user.clear(q);
   await user.type(q, n);
+  // the counter says what condition the goods came back in before anything can be confirmed (#2014)
+  await user.selectOptions(screen.getByRole('combobox', { name: /Condition|حالة/ }), 'sellable');
 };
 
 describe('POSReturnModal shows the split the return will record', () => {

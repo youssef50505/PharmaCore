@@ -134,3 +134,19 @@ describe('discoverLanServers', () => {
     expect(await discoverLanServers(8000, { networks: [] })).toEqual([]);
   });
 });
+
+describe('readHealth version', () => {
+  it('carries the version the server declares as its own field', () => {
+    const body = JSON.stringify({ status: 'ok', database: 'ok', system: 'PharmaCore v2.0.11', version: '2.0.11' });
+    expect(readHealth(200, body)).toMatchObject({ isPharmaCore: true, healthy: true, version: '2.0.11' });
+  });
+  it('a server that declares no version leaves it empty instead of parsing the sentence', () => {
+    expect(readHealth(200, GOOD).version).toBeUndefined();
+  });
+  it('ignores a version that is not a plain string', () => {
+    for (const bad of [3, null, {}, ['2.0.11'], '']) {
+      const body = JSON.stringify({ status: 'ok', system: 'PharmaCore v2.0.11', version: bad });
+      expect(readHealth(200, body).version).toBeUndefined();
+    }
+  });
+});
