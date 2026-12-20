@@ -80,7 +80,9 @@ jobs:
     # database while uvicorn is serving it. The books are recorded before the snapshot, the live database is moved
     # after it, and every number has to come back through the app's own route. The --tamper run proves the
     # comparison can fail, so a green run here means something.
-    runs-on: ubuntu-latest
+    # ubuntu-24.04: this drill dumps and restores through the app with the runner's own pg_dump/pg_restore, and
+    # the production image pins postgresql-client-16 against a postgres:16 database. ubuntu-latest is 26.04 (18.7).
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -138,7 +140,8 @@ jobs:
         run: docker logs --tail 60 pgrestore
 
   large-database-backup-restore:
-    runs-on: ubuntu-latest
+    # ubuntu-24.04: same reason as postgres-restore-inplace. The runner's client must be 16.x, not 26.04's 18.7.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4

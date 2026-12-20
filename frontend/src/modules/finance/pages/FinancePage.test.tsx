@@ -39,14 +39,14 @@ describe('FinancePage expenses (Arabic)', () => {
 
   it('shows the first-run empty state when there are no expenses at all', async () => {
     setup([]);
-    expect(await screen.findByText(/لسه مفيش مصروفات/)).toBeInTheDocument();
+    expect(await screen.findByText(/لا توجد مصروفات في الفترة دي/)).toBeInTheDocument();
   });
 
   it('shows a filter-specific empty state with a clear button', async () => {
     setup([EXP]);
     await screen.findByText('إيجار نوفمبر');
     await userEvent.type(screen.getByLabelText('بحث في الوصف'), 'لا يوجد');
-    expect(await screen.findByText('مفيش مصروفات مطابقة للفلتر ده')).toBeInTheDocument();
+    expect(await screen.findByText('لا توجد مصروفات مطابقة للفلتر ده')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'مسح الفلتر' }));
     expect(await screen.findByText('إيجار نوفمبر')).toBeInTheDocument();
   });

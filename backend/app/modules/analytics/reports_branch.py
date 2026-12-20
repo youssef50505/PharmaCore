@@ -5,11 +5,11 @@ Moved out of reports_service.py without a change of behaviour. The service impor
 anything that imported or patched them on the service still resolves.
 """
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core.permissions import can_see_profit
 from app.models import Branch, User
 from app.modules.analytics.report_export import pct_of, report_period

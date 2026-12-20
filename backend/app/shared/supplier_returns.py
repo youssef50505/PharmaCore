@@ -7,10 +7,10 @@ tax: the pharmacy claimed input VAT on goods it had given back and owed a suppli
 """
 
 import logging
-from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.models import MedicineBatch, PurchaseOrder, SupplierCreditNote
 from app.shared.values import D, money_round
 

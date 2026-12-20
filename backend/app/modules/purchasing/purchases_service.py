@@ -30,16 +30,19 @@ from app.shared.services import (
     get_settings_dict,
     ledger_row,
     money_float,
+    money_for_column,
     money_round,
     next_sequence_number,
     payment_terms_days,
     unit_qty,
     movement_cost,
+    seller_block,
 )
+from app.shared.document_identity import PURCHASE_ORDER, paper_identity
 from app.core.access import require_own_branch
 from app.core.errors import ApiError
 from app.modules.catalog import price_change_guard
-from app.modules.purchasing.supplier_credit import give_back_credit, use_credit_for_balance
+from app.modules.purchasing.supplier_credit import give_back_credit, unapplied_credit_by_supplier, use_credit_for_balance
 from app.shared.print_format import document_date, document_digits, document_money
 
 
@@ -85,6 +88,19 @@ def _po_qty_cell(quantity, unit, lang: str) -> str:
     return unit_qty(quantity, unit)
 
 
+def po_document_totals(po):
+    """The three figures the printed order ends with: the goods, the VAT the supplier invoices on them, and the
+    total the supplier is paid.
+
+    The page used to end on the goods alone, so an order of 500.00 carrying 70.00 of tax printed "Total 500.00"
+    while the receipt booked 570.00 onto the supplier and the statement asked for 570.00 (#2515). The order is the
+    paper the supplier packs and bills against, so it has to carry the same total as the receipt and the payable.
+    """
+    goods = po_order_value(po)
+    tax = D(po.tax_amount or 0)
+    return {"goods": goods, "tax": tax, "total": goods + tax}
+
+
 def po_document_rows(po, lang: str = "en"):
     """The printed order's table rows (the PDF and the tests share them).
 
@@ -102,7 +118,11 @@ def po_document_rows(po, lang: str = "en"):
             _po_number(it.unit_cost, lang),
             _po_number(D(it.quantity_ordered) * D(it.unit_cost), lang),
         ])
-    rows.append(["", "", "الإجمالي" if lang == "ar" else "Total", _po_number(D(po.total_amount), lang)])
+    totals = po_document_totals(po)
+    rows.append(["", "", "الإجمالي قبل الضريبة" if lang == "ar" else "Subtotal", _po_number(totals["goods"], lang)])
+    if totals["tax"]:
+        rows.append(["", "", "الضريبة" if lang == "ar" else "Tax", _po_number(totals["tax"], lang)])
+    rows.append(["", "", "الإجمالي" if lang == "ar" else "Total", _po_number(totals["total"], lang)])
     return rows
 
 
@@ -130,7 +150,7 @@ def po_document_subtitle(po, lang: str = "en") -> str:
 
 
 def download_purchase_order_pdf(po_id: int, lang: str, db: Session, current_user: User):
-    """The order as the supplier receives it: each line with its unit, and the total the order is stored with."""
+    """The order as the supplier receives it: each line with its unit, the goods, the tax, and the total billed."""
     po = (
         db.query(PurchaseOrder)
         .options(
@@ -144,12 +164,18 @@ def download_purchase_order_pdf(po_id: int, lang: str, db: Session, current_user
     if not po:
         raise ApiError(404, "purchase_order_not_found", "Purchase order not found.")
     require_own_branch(current_user, po.branch_id)
+    # The supplier holding this order has to be able to tell which registered shop sent it (#2594). A purchase order
+    # is not a tax document and freezes no identity, so the reader hands back today's settings and the sentence that
+    # says they are the ones current at the print date.
+    settings = get_settings_dict(db)
+    paper_settings, identity_note = paper_identity(db, PURCHASE_ORDER, po.id, settings, po.branch, lang)
     pdf_bytes = build_pdf_report(
         po_document_title(po, lang),
         po_document_subtitle(po, lang),
         po_document_headers(lang),
         po_document_rows(po, lang),
         lang=lang,
+        extra=seller_block(paper_settings, identity_note, lang, po.branch),
     )
     return Response(
         content=pdf_bytes,
@@ -214,11 +240,19 @@ def po_owed_value(po, items=None) -> Decimal:
 
 def compute_payables_aging(db: Session) -> list:
     """Per-supplier payable buckets by due date (receipt date + payment terms).
-    On-account payments are allocated to the oldest open POs first (FIFO)."""
+    On-account payments are allocated to the oldest open POs first (FIFO).
+
+    A supplier whose balance is negative is in credit: we owe them nothing and they owe us money, because a credit note
+    for returned goods was larger than what was still payable (#2082). Their position here is what we owe less what is
+    unapplied on their credit notes, so they appear with that negative balance and the credit sits in `current`,
+    because no open order explains it: the buckets still add up to the balance and the aging total still ties to
+    account 2000 instead of the supplier disappearing from the report."""
     today = clock.today()
     out = []
     # inactive suppliers stay in: a PO ordered before deactivation can still be received and then owes money
-    owing = [sup for sup in db.query(Supplier).all() if D(sup.balance_due) > Decimal("0")]
+    credits = unapplied_credit_by_supplier(db)
+    owing = [sup for sup in db.query(Supplier).all()
+             if D(sup.balance_due) - credits.get(sup.id, Decimal("0")) != Decimal("0")]
     # one query for every owing supplier's received/partial POs and one for their first receipts (was 2 queries per supplier)
     pos_by_supplier: dict[int, list] = {}
     if owing:
@@ -255,7 +289,7 @@ def compute_payables_aging(db: Session) -> list:
             .all()
         }
     for sup in owing:
-        bal = D(sup.balance_due)
+        bal = D(sup.balance_due) - credits.get(sup.id, Decimal("0"))
         days = payment_terms_days(sup.payment_terms)
         pos = pos_by_supplier.get(sup.id, [])
         first_receipt = first_receipt_all
@@ -297,8 +331,9 @@ def compute_payables_aging(db: Session) -> list:
                 overdue_pos.append(
                     {"po_number": p.po_number, "due_date": due.isoformat(), "days_overdue": od, "outstanding": money_float(owed)}
                 )
-        # balance not allocatable to a received/partial PO (e.g. goods not received yet) is not overdue
-        buckets["current"] += max(remaining, Decimal("0"))
+        # balance not allocatable to a received/partial PO (e.g. goods not received yet) is not overdue; a negative
+        # balance is a credit with this supplier and sits here too, so the buckets keep adding up to the balance
+        buckets["current"] += remaining
         entry = {
             "supplier_id": sup.id,
             "name_en": sup.name_en,
@@ -422,6 +457,8 @@ def list_purchase_orders(
             "total_amount": po.total_amount,
             "paid_amount": po.paid_amount,
             "tax_amount": money_float(D(po.tax_amount)) if po.tax_amount is not None else None,
+            # the figures the printed order ends with, so a gate can assert the page's total without reading a PDF
+            "printed_totals": {k: money_float(v) for k, v in po_document_totals(po).items()},
             "order_date": po.order_date.isoformat() if po.order_date else None,
             "expected_date": po.expected_date.isoformat() if po.expected_date else None,
             "received_date": po.received_date.isoformat() if po.received_date else None,
@@ -499,7 +536,7 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
             approval_status=needs,
             total_amount=total,
             paid_amount=0.0,
-            tax_amount=money_float(tax) if tax is not None else None,
+            tax_amount=money_for_column(PurchaseOrder.tax_amount, tax) if tax is not None else None,
             order_date=clock.today(),
             expected_date=payload.expected_date or (clock.today() + timedelta(days=3)),
             notes=payload.notes,
@@ -509,7 +546,9 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
                     medicine_id=i.medicine_id,
                     quantity_ordered=i.quantity_ordered,
                     unit="box",
-                    unit_cost=money_float(D(i.unit_cost)),
+                    # a unit cost is entered to the piaster: rounding it to the column's four decimals would store 1.005
+                    # where the line total was computed from 1.01, and receiving would then owe a different number
+                    unit_cost=money_round(D(i.unit_cost)),
                 )
                 for i in payload.items
             ],
@@ -676,7 +715,14 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
             if merging is not None:
                 batch = _merge_into_batch(merging, rec.quantity_received, new_purchase_price)
             else:
-                batch = MedicineBatch(
+                # A lot that carries the medicine's own price is a copy, not a price move - the scanner that keeps
+                # `MedicineBatch(selling_price=...)` honest allows a copied price for exactly that reason. Anything
+                # else (a price off the supplier's invoice, or a default price this receipt sets) is a price of its
+                # own, and a price of its own enters through the guard below.
+                carries_own_price = rec.batch_selling_price is not None or (
+                    rec.update_default_selling_price and rec.new_default_selling_price is not None
+                    and may_set_default_price)
+                lot_fields = dict(
                     medicine_id=it.medicine_id,
                     branch_id=po.branch_id,
                     supplier_id=po.supplier_id,
@@ -686,10 +732,11 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                     expiry_date=rec.expiry_date,
                     quantity=rec.quantity_received,
                     initial_quantity=rec.quantity_received,
-                    purchase_price=money_float(new_purchase_price),
-                    selling_price=money_float(batch_sell),
+                    purchase_price=money_for_column(MedicineBatch.purchase_price, new_purchase_price),
                     status="active",
                 )
+                batch = (MedicineBatch(**lot_fields) if carries_own_price or med is None
+                         else MedicineBatch(selling_price=med.selling_price, **lot_fields))
                 db.add(batch)
                 try:
                     with db.begin_nested():  # savepoint: the rest of this receive is unaffected by the answer below
@@ -698,6 +745,16 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                     # another worker received the same lot for a different PO at the same moment (the unique
                     # active-lot index fired): give the operator the same duplicate answer as the check above
                     raise ApiError(400, "batch_duplicate", f"Batch '{bn}' already exists for this medicine at this branch. Use the supplier's exact batch number or correct the existing batch.")
+                if carries_own_price and med is not None:
+                    # The lot's own price is a selling price - under `pricing_policy=batch_price` it is what the till
+                    # charges - so it enters through the same guard as the medicine's, with the same limit, the same
+                    # refusal and the same history row (#2385: a lot received at 400.00 on a medicine priced 68.00 was
+                    # accepted with no limit and no trace, and the sale charged 400.00).
+                    # `reference` is the medicine's price: a lot that has no price of its own yet is measured from it,
+                    # so "no price yet" cannot mean "no limit" for a lot arriving at a number of its own.
+                    price_change_guard.apply_to_batch(
+                        db, batch, batch_sell, approved=bool(rec.approve_price_change), source="receive",
+                        user=current_user, reference=old_selling_price)
             db.add(
                 StockMovement(
                     medicine_id=it.medicine_id,
@@ -705,7 +762,7 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                     branch_id=po.branch_id,
                     movement_type="purchase",
                     **ledger_row(batch.medicine, rec.quantity_received),
-                    unit_cost=money_float(new_purchase_price),
+                    unit_cost=money_for_column(StockMovement.unit_cost, new_purchase_price),
                     reference_type="PO",
                     reference_id=po.id,
                     reason=f"Received {po.po_number} (Batch {batch.batch_number})",

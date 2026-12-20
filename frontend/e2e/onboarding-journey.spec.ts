@@ -72,7 +72,7 @@ test('fresh pharmacy: wizard, employees with roles, opening cash, all in Arabic'
 
   // shifts page: open the first shift with opening cash
   await page.getByRole('navigation').getByText('الشفت والدرج', { exact: true }).click();
-  await expect(page.getByText('مفيش شفت مفتوح')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('لا يوجد شفت مفتوح')).toBeVisible({ timeout: 15_000 });
   await page.getByLabel('الكاش في الدرج عند الفتح (ج.م)').fill('500');
   await shot('08-shift-opening-cash');
   await page.getByRole('button', { name: 'فتح الشفت' }).click();

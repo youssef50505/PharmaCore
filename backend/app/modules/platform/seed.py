@@ -25,7 +25,10 @@ from app.models import (
 )
 from app.core.security import hash_password
 from app.core import clock
-from app.shared.services import ledger_row, movement_cost
+from app.shared.document_identity import SALE_RECEIPT, freeze_identity
+from app.shared.services import ledger_row, money_float, movement_cost
+from app.modules.finance.expense_text import expense_text
+from app.modules.customers.customer_text import allergy_text, condition_text
 
 
 def _demo_enabled() -> bool:
@@ -211,7 +214,6 @@ def seed_database(db: Session) -> dict:
             address="Smart Village, Giza, Egypt",
             tax_id="EG-204-889-110",
             payment_terms="Net 30",
-            balance_due=6836.0,
         ),
         Supplier(
             name_en="United Company of Pharmacists (UCP)",
@@ -222,7 +224,6 @@ def seed_database(db: Session) -> dict:
             address="10th of Ramadan Industrial Zone",
             tax_id="EG-309-441-225",
             payment_terms="Net 45",
-            balance_due=8200.0,
         ),
         Supplier(
             name_en="PharmaOverseas",
@@ -233,7 +234,6 @@ def seed_database(db: Session) -> dict:
             address="Obour City, Cairo, Egypt",
             tax_id="EG-512-667-890",
             payment_terms="Net 30",
-            balance_due=4300.0,
         ),
         Supplier(
             name_en="Ramco Medical Distributors",
@@ -253,31 +253,31 @@ def seed_database(db: Session) -> dict:
 
     # 4. Medicines
     med_specs = [
-        ("Panadol Extra", "بنادول إكسترا", "Panadol", "Paracetamol + Caffeine", "6221001000014", "Analgesics", "GSK / Haleon", "Tablet", "500mg / 65mg", "24 Tablets", 52.0, 68.0, 25, "Room temp (<25°C)", False, 2, 12, "exempt"),
-        ("Augmentin 1g", "أوجمنتين 1 جم", "Augmentin", "Amoxicillin + Clavulanic Acid", "6221001000021", "Antibiotics", "GSK", "Tablet", "1000mg", "14 Tablets", 132.0, 165.0, 20, "Dry place (<25°C)", True, 2, 7, "exempt"),
-        ("Cataflam 50mg", "كتافلام 50 مجم", "Cataflam", "Diclofenac Potassium", "6221001000038", "Analgesics", "Novartis", "Tablet", "50mg", "20 Tablets", 62.0, 79.0, 20, "Room temp (<25°C)", False, 2, 10, "exempt"),
-        ("Concor 5mg", "كونكور 5 مجم", "Concor", "Bisoprolol Fumarate", "6221001000045", "Cardiovascular", "Merck", "Tablet", "5mg", "30 Tablets", 74.0, 96.0, 20, "Room temp (<30°C)", True, 3, 10, "exempt"),
-        ("Glucophage 1000mg", "جلوكوفاج 1000 مجم", "Glucophage", "Metformin HCl", "6221001000052", "Diabetes", "Merck", "Tablet", "1000mg", "30 Tablets", 55.0, 72.0, 20, "Room temp (<25°C)", True, 3, 10, "exempt"),
-        ("Controloc 40mg", "كونترولوك 40 مجم", "Controloc", "Pantoprazole Sodium", "6221001000069", "Gastrointestinal", "Takeda", "Tablet", "40mg", "14 Tablets", 98.0, 126.0, 15, "Room temp (<25°C)", True, 2, 7, "exempt"),
-        ("Zithromax 500mg", "زيثروماكس 500 مجم", "Zithromax", "Azithromycin", "6221001000076", "Antibiotics", "Pfizer", "Capsule", "500mg", "3 Capsules", 82.0, 108.0, 15, "Room temp (<30°C)", True, 1, 3, "exempt"),
-        ("Ventolin Evohaler", "فنتولين بخاخ", "Ventolin", "Salbutamol Sulfate", "6221001000083", "Respiratory", "GSK", "Inhaler", "100mcg/dose", "200 Doses", 88.0, 115.0, 12, "Keep away from heat (<30°C)", True, 1, 1, "exempt"),
-        ("Clexane 40mg", "كلكسان 40 مجم", "Clexane", "Enoxaparin Sodium", "6221001000090", "Anticoagulants", "Sanofi", "Injection", "40mg/0.4ml", "2 Prefilled Syringes", 215.0, 268.0, 10, "Store below 25°C, do not freeze", True, 1, 1, "exempt"),
-        ("Brufen 400mg", "بروفين 400 مجم", "Brufen", "Ibuprofen", "6221001000106", "Analgesics", "Abbott", "Tablet", "400mg", "30 Tablets", 48.0, 64.0, 20, "Room temp (<25°C)", False, 3, 10, "exempt"),
-        ("Oplex-N Syrup", "أوبلكس شراب", "Oplex", "Oxomemazine + Guaifenesin", "6221001000113", "Respiratory", "Amoun", "Syrup", "125ml", "1 Bottle", 26.0, 36.0, 18, "Room temp (<25°C)", False, 1, 1, "exempt"),
-        ("Hibiotic 1g", "هايبوتيك 1 جم", "Hibiotic", "Amoxicillin + Clavulanic Acid", "6221001000120", "Antibiotics", "Amoun", "Tablet", "1000mg", "16 Tablets", 96.0, 124.0, 20, "Dry place (<25°C)", True, 2, 8, "exempt"),
-        ("Antinal 200mg", "أنتينال 200 مجم", "Antinal", "Nifuroxazide", "6221001000137", "Gastrointestinal", "Amoun", "Capsule", "200mg", "24 Capsules", 34.0, 46.0, 20, "Room temp (<30°C)", False, 2, 12, "exempt"),
-        ("Comtrex Maximum", "كومتريكس", "Comtrex", "Paracetamol + Pseudoephedrine", "6221001000144", "Cold & Flu", "GSK", "Tablet", "500mg", "20 Tablets", 38.0, 52.0, 25, "Room temp (<25°C)", False, 2, 10, "exempt"),
-        ("C-Retard 500mg", "سي ريتارد 500 مجم", "C-Retard", "Ascorbic Acid (Vitamin C)", "6221001000151", "Vitamins", "Hikma", "Capsule", "500mg", "10 Capsules", 28.0, 39.0, 20, "Dry place (<25°C)", False, 2, 5, "exempt"),
-        ("Lipitor 20mg", "ليبيتور 20 مجم", "Lipitor", "Atorvastatin Calcium", "6221001000168", "Cardiovascular", "Pfizer", "Tablet", "20mg", "28 Tablets", 172.0, 218.0, 15, "Room temp (<25°C)", True, 4, 7, "exempt"),
-        ("Lantus SoloStar", "لانتوس سولوستار", "Lantus", "Insulin Glargine", "6221001000175", "Diabetes", "Sanofi", "Injection", "100 U/ml", "5 Pens", 760.0, 910.0, 8, "Refrigerate (2-8°C)", True, 1, 1, "exempt"),
-        ("Voltaren Emulgel", "فولتارين جيل", "Voltaren", "Diclofenac Diethylamine", "6221001000182", "Topical", "Haleon", "Gel", "1% / 50g", "50g Tube", 72.0, 95.0, 15, "Room temp (<30°C)", False, 1, 1, "exempt"),
-        ("Telfast 180mg", "تلفاست 180 مجم", "Telfast", "Fexofenadine HCl", "6221001000199", "Allergy", "Sanofi", "Tablet", "180mg", "20 Tablets", 118.0, 148.0, 15, "Room temp (<25°C)", False, 2, 10, "exempt"),
-        ("Betadine Antiseptic", "بيتادين مطهر", "Betadine", "Povidone-Iodine 10%", "6221001000205", "First Aid", "Mundipharma", "Solution", "10% / 120ml", "120ml Bottle", 58.0, 76.0, 15, "Room temp (<25°C)", False, 1, 1, "exempt"),
+        ("Panadol Extra", "بنادول إكسترا", "Panadol", "Paracetamol + Caffeine", "6221001000014", "مسكنات", "GSK / Haleon", "Tablet", "500mg / 65mg", "24 Tablets", 52.0, 68.0, 25, "Room temp (<25°C)", False, 2, 12, "exempt"),
+        ("Augmentin 1g", "أوجمنتين 1 جم", "Augmentin", "Amoxicillin + Clavulanic Acid", "6221001000021", "مضادات حيوية", "GSK", "Tablet", "1000mg", "14 Tablets", 132.0, 165.0, 20, "Dry place (<25°C)", True, 2, 7, "exempt"),
+        ("Cataflam 50mg", "كتافلام 50 مجم", "Cataflam", "Diclofenac Potassium", "6221001000038", "مسكنات", "Novartis", "Tablet", "50mg", "20 Tablets", 62.0, 79.0, 20, "Room temp (<25°C)", False, 2, 10, "exempt"),
+        ("Concor 5mg", "كونكور 5 مجم", "Concor", "Bisoprolol Fumarate", "6221001000045", "القلب والأوعية", "Merck", "Tablet", "5mg", "30 Tablets", 74.0, 96.0, 20, "Room temp (<30°C)", True, 3, 10, "exempt"),
+        ("Glucophage 1000mg", "جلوكوفاج 1000 مجم", "Glucophage", "Metformin HCl", "6221001000052", "السكري", "Merck", "Tablet", "1000mg", "30 Tablets", 55.0, 72.0, 20, "Room temp (<25°C)", True, 3, 10, "exempt"),
+        ("Controloc 40mg", "كونترولوك 40 مجم", "Controloc", "Pantoprazole Sodium", "6221001000069", "الجهاز الهضمي", "Takeda", "Tablet", "40mg", "14 Tablets", 98.0, 126.0, 15, "Room temp (<25°C)", True, 2, 7, "exempt"),
+        ("Zithromax 500mg", "زيثروماكس 500 مجم", "Zithromax", "Azithromycin", "6221001000076", "مضادات حيوية", "Pfizer", "Capsule", "500mg", "3 Capsules", 82.0, 108.0, 15, "Room temp (<30°C)", True, 1, 3, "exempt"),
+        ("Ventolin Evohaler", "فنتولين بخاخ", "Ventolin", "Salbutamol Sulfate", "6221001000083", "الجهاز التنفسي", "GSK", "Inhaler", "100mcg/dose", "200 Doses", 88.0, 115.0, 12, "Keep away from heat (<30°C)", True, 1, 1, "exempt"),
+        ("Clexane 40mg", "كلكسان 40 مجم", "Clexane", "Enoxaparin Sodium", "6221001000090", "مضادات التخثر", "Sanofi", "Injection", "40mg/0.4ml", "2 Prefilled Syringes", 215.0, 268.0, 10, "Store below 25°C, do not freeze", True, 1, 1, "exempt"),
+        ("Brufen 400mg", "بروفين 400 مجم", "Brufen", "Ibuprofen", "6221001000106", "مسكنات", "Abbott", "Tablet", "400mg", "30 Tablets", 48.0, 64.0, 20, "Room temp (<25°C)", False, 3, 10, "exempt"),
+        ("Oplex-N Syrup", "أوبلكس شراب", "Oplex", "Oxomemazine + Guaifenesin", "6221001000113", "الجهاز التنفسي", "Amoun", "Syrup", "125ml", "1 Bottle", 26.0, 36.0, 18, "Room temp (<25°C)", False, 1, 1, "exempt"),
+        ("Hibiotic 1g", "هايبوتيك 1 جم", "Hibiotic", "Amoxicillin + Clavulanic Acid", "6221001000120", "مضادات حيوية", "Amoun", "Tablet", "1000mg", "16 Tablets", 96.0, 124.0, 20, "Dry place (<25°C)", True, 2, 8, "exempt"),
+        ("Antinal 200mg", "أنتينال 200 مجم", "Antinal", "Nifuroxazide", "6221001000137", "الجهاز الهضمي", "Amoun", "Capsule", "200mg", "24 Capsules", 34.0, 46.0, 20, "Room temp (<30°C)", False, 2, 12, "exempt"),
+        ("Comtrex Maximum", "كومتريكس", "Comtrex", "Paracetamol + Pseudoephedrine", "6221001000144", "البرد والإنفلونزا", "GSK", "Tablet", "500mg", "20 Tablets", 38.0, 52.0, 25, "Room temp (<25°C)", False, 2, 10, "exempt"),
+        ("C-Retard 500mg", "سي ريتارد 500 مجم", "C-Retard", "Ascorbic Acid (Vitamin C)", "6221001000151", "فيتامينات ومكملات", "Hikma", "Capsule", "500mg", "10 Capsules", 28.0, 39.0, 20, "Dry place (<25°C)", False, 2, 5, "exempt"),
+        ("Lipitor 20mg", "ليبيتور 20 مجم", "Lipitor", "Atorvastatin Calcium", "6221001000168", "القلب والأوعية", "Pfizer", "Tablet", "20mg", "28 Tablets", 172.0, 218.0, 15, "Room temp (<25°C)", True, 4, 7, "exempt"),
+        ("Lantus SoloStar", "لانتوس سولوستار", "Lantus", "Insulin Glargine", "6221001000175", "السكري", "Sanofi", "Injection", "100 U/ml", "5 Pens", 760.0, 910.0, 8, "Refrigerate (2-8°C)", True, 1, 1, "exempt"),
+        ("Voltaren Emulgel", "فولتارين جيل", "Voltaren", "Diclofenac Diethylamine", "6221001000182", "موضعي", "Haleon", "Gel", "1% / 50g", "50g Tube", 72.0, 95.0, 15, "Room temp (<30°C)", False, 1, 1, "exempt"),
+        ("Telfast 180mg", "تلفاست 180 مجم", "Telfast", "Fexofenadine HCl", "6221001000199", "الحساسية", "Sanofi", "Tablet", "180mg", "20 Tablets", 118.0, 148.0, 15, "Room temp (<25°C)", False, 2, 10, "exempt"),
+        ("Betadine Antiseptic", "بيتادين مطهر", "Betadine", "Povidone-Iodine 10%", "6221001000205", "إسعافات أولية", "Mundipharma", "Solution", "10% / 120ml", "120ml Bottle", 58.0, 76.0, 15, "Room temp (<25°C)", False, 1, 1, "exempt"),
         # The one product here that is not a medicine: a cosmetic a pharmacy sells off the shelf, and the only item
         # that carries the shop's 14% rate. It is here on purpose - the demo has to show both VAT paths, and every
         # drug above it is exempt (VAT law 67/2016: medicines and the active ingredients in them are exempt), so
         # without it the return would print one rate and prove nothing. Do not read this as a mis-set treatment.
-        ("Herbal Shampoo 400ml", "شامبو أعشاب 400 مل", "Herbal Care", "-", "6221001000212", "Cosmetics", "Local", "Bottle", "400ml", "400ml Bottle", 45.0, 68.0, 10, "Dry place (<25°C)", False, 1, 1, "shop"),
+        ("Herbal Shampoo 400ml", "شامبو أعشاب 400 مل", "Herbal Care", "-", "6221001000212", "مستحضرات تجميل", "Local", "Bottle", "400ml", "400ml Bottle", 45.0, 68.0, 10, "Dry place (<25°C)", False, 1, 1, "shop"),
     ]
 
     medicines = []
@@ -320,8 +320,8 @@ def seed_database(db: Session) -> dict:
             phone="01012349876",
             email="m.elgamal@mail.eg",
             address="Nasr City, Cairo",
-            allergies="Penicillin",
-            chronic_conditions="Hypertension (Concor 5mg)",
+            allergies=allergy_text("Penicillin"),
+            chronic_conditions=condition_text("Hypertension (Concor 5mg)"),
             notes="Prefers WhatsApp refill reminder",
             loyalty_points=340,
             debt_balance=0.0,
@@ -333,8 +333,8 @@ def seed_database(db: Session) -> dict:
             phone="01122334455",
             email="nadia.a@mail.eg",
             address="Heliopolis, Cairo",
-            allergies="None reported",
-            chronic_conditions="Type 2 Diabetes (Glucophage, Lantus)",
+            allergies=allergy_text("None reported"),
+            chronic_conditions=condition_text("Type 2 Diabetes (Glucophage, Lantus)"),
             notes="Monthly insulin refill on 1st of month",
             loyalty_points=620,
             debt_balance=180.0,
@@ -345,8 +345,8 @@ def seed_database(db: Session) -> dict:
             name_ar="مصطفى كامل",
             phone="01277889900",
             address="Maadi, Cairo",
-            allergies="Aspirin / NSAIDs sensitivity",
-            chronic_conditions="GERD",
+            allergies=allergy_text("Aspirin / NSAIDs sensitivity"),
+            chronic_conditions=condition_text("GERD"),
             loyalty_points=190,
             debt_balance=0.0,
             next_refill_date=today + timedelta(days=12),
@@ -356,8 +356,8 @@ def seed_database(db: Session) -> dict:
             name_ar="سلمى هشام",
             phone="01555667788",
             address="New Cairo",
-            allergies="Sulfonamides",
-            chronic_conditions="Seasonal Asthma",
+            allergies=allergy_text("Sulfonamides"),
+            chronic_conditions=condition_text("Seasonal Asthma"),
             loyalty_points=410,
             debt_balance=0.0,
             next_refill_date=today + timedelta(days=9),
@@ -367,8 +367,8 @@ def seed_database(db: Session) -> dict:
             name_ar="حسن الشاذلي",
             phone="01099887766",
             address="Sheikh Zayed, Giza",
-            allergies="None",
-            chronic_conditions="High Cholesterol (Lipitor 20mg)",
+            allergies=allergy_text("None"),
+            chronic_conditions=condition_text("High Cholesterol (Lipitor 20mg)"),
             loyalty_points=275,
             debt_balance=95.0,
             next_refill_date=today + timedelta(days=7),
@@ -535,6 +535,33 @@ def seed_database(db: Session) -> dict:
             db.add(PartyOpeningBalance(kind="customer", party_id=c.id, as_of=today, amount=c.debt_balance))
     db.flush()
 
+    # The identity the shop has while the demo is written. It is defined here, before the sales, because each
+    # seeded sale freezes the identity it was rung under (#2630); section 14 writes this same dict into
+    # SystemSetting.
+    default_settings = {
+        "pharmacy_name_en": "PharmaCore Care Pharmacy",
+        "pharmacy_name_ar": "صيدلية فارما كور للعناية الدوائية",
+        "currency": "EGP",
+        "currency_symbol_ar": "ج.م",
+        "tax_rate": "0",
+        "near_expiry_days": "60",
+        "max_price_change_pct": "25",  # a selling price may not move further than this in one edit without approval
+        "default_min_stock": "15",
+        "auto_logout_minutes": "60",
+        "pricing_policy": "default_price",  # default_price only: the batch-price policy was retired (#2347)
+        "receipt_footer_en": "Wishing you good health! Keep medicines out of reach of children.",
+        "receipt_footer_ar": "نتمنى لكم دوام الصحة والعافية! يُحفظ الدواء بعيداً عن متناول الأطفال.",
+        "phone": "19011",
+        "tax_number": "EG-774-552-901",
+        "default_language": "en",
+        # Shared single-device mode (session-based attendance). See docs/shared-device-sessions-contract.md
+        "shared_device_mode": "false",        # one computer: login = check-in, logout/switch/idle = check-out
+        "session_pin_required": "false",      # ask for the user's PIN on switch/unlock (lane B)
+        "session_idle_lock_minutes": "10",    # lock the counted session after this much idle time
+        "session_idle_grace_minutes": "2",    # counted up to last activity + grace on idle close
+        "session_max_hours": "14",            # longer open session is treated as a forgotten logout
+    }
+
     # 7. Historical Sales (executes the plan drawn above; the batches were inserted already
     # deducted to their advertised quantities, so nothing is updated here - only sales, items and
     # the SALE movements that account for the difference are inserted)
@@ -593,6 +620,10 @@ def seed_database(db: Session) -> dict:
         )
         db.add(sale)
         db.flush()  # movements reference the sale id
+        # The identity this sale was rung under, frozen in the transaction that wrote it, the way `create_sale`
+        # does: a receipt reprinted after Settings change has to keep the seller it was issued under (#2630). The
+        # settings are the demo shop's own, defined above, not whatever the database holds when someone prints.
+        freeze_identity(db, SALE_RECEIPT, sale.id, default_settings, branch_for_sale)
         for m, batch, qty in sold_from:
             db.add(
                 StockMovement(
@@ -615,43 +646,101 @@ def seed_database(db: Session) -> dict:
     db.add_all(
         [
             SequenceCounter(name="invoice", current_value=inv_counter),
-            SequenceCounter(name="po", current_value=102),
+            SequenceCounter(name="po", current_value=105),
             SequenceCounter(name="transfer", current_value=100),
         ]
     )
 
     # 8. Purchase Orders
-    po1 = PurchaseOrder(
-        po_number=f"PO-{today.year}-0101",
-        supplier_id=s_ibn.id,
-        branch_id=b_main.id,
-        status="received",
-        total_amount=14836.0,
-        paid_amount=8000.0,
-        order_date=today - timedelta(days=10),
-        expected_date=today - timedelta(days=7),
-        received_date=today - timedelta(days=7),
-        notes="Monthly antibiotics & analgesics restock",
-        created_by=u_admin.id,
-        items=[
+    # Each supplier's payable is what its own orders load, never a typed figure (#2082). Every seeded batch already
+    # names the supplier that supplied it, so each supplier gets one received order whose lines are exactly those
+    # batches: same products, same quantities, at the batch's own cost. The purchases rule books the receipt from the
+    # movements those batches produced, so a fresh install's payables aging, account 2000 and account 1200 all come
+    # from one set of rows. Typed balances could not do that: the ledger said the shop held two products' worth of
+    # stock while it physically held twenty-one, and owed three numbers nothing had ever produced.
+    batches_by_supplier: dict = {}
+    for b in batches:
+        batches_by_supplier.setdefault(b.supplier_id, []).append(b)
+
+    # The receipt is the opening purchase, so it is sized like the opening movement: what the shelf holds now plus
+    # what the seeded sales already took off it. Sizing it to the shelf alone made the order and the movement disagree
+    # by the sold units, and the two valuations of 1200 then differed by exactly that cost (#2542).
+    _sold_for_orders = {id(b): n for b, n in initial_boost.values()}
+
+    def _order_items(rows):
+        return [
             PurchaseOrderItem(
-                medicine_id=medicines[0].id,
-                quantity_ordered=100,
-                quantity_received=100,
-                unit_cost=52.0,
-                batch_number="B2610-M1",
-                expiry_date=today + timedelta(days=400),
-            ),
-            PurchaseOrderItem(
-                medicine_id=medicines[1].id,
-                quantity_ordered=73,
-                quantity_received=73,
-                unit_cost=132.0,
-                batch_number="B2611-M1",
-                expiry_date=today + timedelta(days=360),
-            ),
-        ],
-    )
+                medicine_id=b.medicine_id,
+                quantity_ordered=(b.quantity or 0) + _sold_for_orders.get(id(b), 0),
+                quantity_received=(b.quantity or 0) + _sold_for_orders.get(id(b), 0),
+                unit_cost=b.purchase_price,
+                batch_number=b.batch_number,
+                expiry_date=b.expiry_date,
+            )
+            for b in rows
+        ]
+
+    def _order_total(items):
+        return sum(float(i.quantity_ordered) * float(i.unit_cost) for i in items)
+
+    received_orders: dict = {}
+    po_seq = 103
+    for sup in suppliers:
+        rows = batches_by_supplier.get(sup.id) or []
+        if not rows:
+            continue
+        number = 101 if sup is s_ibn else po_seq
+        if sup is not s_ibn:
+            po_seq += 1
+        items = _order_items(rows)
+        _total = _order_total(items)
+        # the cash-on-delivery supplier is paid when the goods arrive, so its delivery is dated today: an order dated
+        # ten days back would read as overdue on the day the shop opens and raise an alert nobody earned
+        _cod = (sup.payment_terms or "").lower().startswith("cash")
+        _ordered, _received = (today, today) if _cod else (today - timedelta(days=10), today - timedelta(days=7))
+        # one delivery from six weeks ago, partly paid, so the payables aging has more than one bucket to show: a
+        # demo whose whole book is "current" cannot demonstrate the report a buyer will ask for
+        if sup is s_overseas:
+            _ordered, _received = today - timedelta(days=40), today - timedelta(days=38)
+        received_orders[sup.id] = PurchaseOrder(
+            po_number=f"PO-{today.year}-{number:04d}",
+            supplier_id=sup.id,
+            branch_id=b_main.id,
+            status="received",
+            total_amount=_total,
+            # cash on delivery means paid at delivery: the goods arrived today and the money went with them
+            paid_amount=_total if (sup.payment_terms or "").lower().startswith("cash")
+            else (round(_total * 0.4, 2) if sup is s_overseas else (8000.0 if sup is s_ibn else 0.0)),
+            order_date=_ordered,
+            expected_date=_received,
+            received_date=_received,
+            notes=f"Restock supplied by {sup.name_en}",
+            created_by=u_admin.id,
+            items=items,
+        )
+    db.add_all(list(received_orders.values()))
+    db.flush()
+    for _sup in suppliers:
+        _order = received_orders.get(_sup.id)
+        if _order is None:
+            continue
+        if not (_sup.payment_terms or "").lower().startswith("cash") and _sup is not s_overseas:
+            continue
+        db.add(SupplierPayment(
+            supplier_id=_sup.id,
+            purchase_order_id=_order.id,
+            amount=(_order.total_amount if (_sup.payment_terms or "").lower().startswith("cash")
+                    else _order.paid_amount),
+            # settled by transfer rather than out of the drawer: a cash payment outside a shift unbalances the day's
+            # slip, and the demo's drawer has to add up
+            payment_method="bank_transfer",
+            reference_no=f"COD-{_order.po_number}",
+            notes=("Paid on delivery for " if (_sup.payment_terms or "").lower().startswith("cash")
+                   else "Part payment for ") + _order.po_number,
+            paid_by=u_admin.id,
+        ))
+
+    # The pending order stays on purpose: a demo that shows only received orders hides half the purchase workflow.
     po2 = PurchaseOrder(
         po_number=f"PO-{today.year}-0102",
         supplier_id=s_ucp.id,
@@ -669,12 +758,12 @@ def seed_database(db: Session) -> dict:
             PurchaseOrderItem(medicine_id=medicines[16].id, quantity_ordered=8, quantity_received=0, unit_cost=760.0),
         ],
     )
-    db.add_all([po1, po2])
+    db.add(po2)
     db.flush()
     db.add(
         SupplierPayment(
             supplier_id=s_ibn.id,
-            purchase_order_id=po1.id,
+            purchase_order_id=received_orders[s_ibn.id].id,
             amount=8000.0,
             payment_method="bank_transfer",
             reference_no="TRF-IBN-0101",
@@ -682,13 +771,22 @@ def seed_database(db: Session) -> dict:
             paid_by=u_admin.id,
         )
     )
+    # Every supplier's balance is what its received orders load minus what has been paid on them, read off the orders
+    # themselves so the statement, the aging and account 2000 cannot disagree.
+    from app.modules.finance.ledger import po_received_value, po_tax_share
+    for sup in suppliers:
+        order = received_orders.get(sup.id)
+        if order is None:
+            continue
+        load = float(po_received_value(order)) + float(po_tax_share(order))
+        sup.balance_due = money_float(load - float(order.paid_amount or 0))
 
     # 9. Operating Expenses
     expenses = [
-        Expense(branch_id=b_main.id, category="rent", description="Main Branch Monthly Rent - Nasr City", amount=18500.0, payment_method="bank_transfer", expense_date=today.replace(day=1), reference_no="EXP-RENT-01", recorded_by=u_admin.id),
-        Expense(branch_id=b_main.id, category="utilities", description="Electricity, Refrigeration & Internet", amount=3200.0, payment_method="instapay", expense_date=today - timedelta(days=5), reference_no="EXP-UTL-02", recorded_by=u_admin.id),
-        Expense(branch_id=b_main.id, category="salaries", description="Pharmacists & Staff Payroll Advance", amount=24000.0, payment_method="bank_transfer", expense_date=today - timedelta(days=3), reference_no="EXP-SAL-03", recorded_by=u_admin.id),
-        Expense(branch_id=b_maadi.id, category="maintenance", description="Cold-chain Vaccine Fridge Calibration", amount=1450.0, payment_method="cash", expense_date=today - timedelta(days=2), reference_no="EXP-MNT-04", recorded_by=u_inv.id),
+        Expense(branch_id=b_main.id, category="rent", description=expense_text("Main Branch Monthly Rent - Nasr City"), amount=18500.0, payment_method="bank_transfer", expense_date=today.replace(day=1), reference_no="EXP-RENT-01", recorded_by=u_admin.id),
+        Expense(branch_id=b_main.id, category="utilities", description=expense_text("Electricity, Refrigeration & Internet"), amount=3200.0, payment_method="instapay", expense_date=today - timedelta(days=5), reference_no="EXP-UTL-02", recorded_by=u_admin.id),
+        Expense(branch_id=b_main.id, category="salaries", description=expense_text("Pharmacists & Staff Payroll Advance"), amount=24000.0, payment_method="bank_transfer", expense_date=today - timedelta(days=3), reference_no="EXP-SAL-03", recorded_by=u_admin.id),
+        Expense(branch_id=b_maadi.id, category="maintenance", description=expense_text("Cold-chain Vaccine Fridge Calibration"), amount=1450.0, payment_method="cash", expense_date=today - timedelta(days=2), reference_no="EXP-MNT-04", recorded_by=u_inv.id),
     ]
     db.add_all(expenses)
 
@@ -796,29 +894,6 @@ def seed_database(db: Session) -> dict:
     )
 
     # 14. System Settings
-    default_settings = {
-        "pharmacy_name_en": "PharmaCore Care Pharmacy",
-        "pharmacy_name_ar": "صيدلية فارما كور للعناية الدوائية",
-        "currency": "EGP",
-        "currency_symbol_ar": "ج.م",
-        "tax_rate": "0",
-        "near_expiry_days": "60",
-        "max_price_change_pct": "25",  # a selling price may not move further than this in one edit without approval
-        "default_min_stock": "15",
-        "auto_logout_minutes": "60",
-        "pricing_policy": "default_price",  # default_price | batch_price
-        "receipt_footer_en": "Wishing you good health! Keep medicines out of reach of children.",
-        "receipt_footer_ar": "نتمنى لكم دوام الصحة والعافية! يُحفظ الدواء بعيداً عن متناول الأطفال.",
-        "phone": "19011",
-        "tax_number": "EG-774-552-901",
-        "default_language": "en",
-        # Shared single-device mode (session-based attendance). See docs/shared-device-sessions-contract.md
-        "shared_device_mode": "false",        # one computer: login = check-in, logout/switch/idle = check-out
-        "session_pin_required": "false",      # ask for the user's PIN on switch/unlock (lane B)
-        "session_idle_lock_minutes": "10",    # lock the counted session after this much idle time
-        "session_idle_grace_minutes": "2",    # counted up to last activity + grace on idle close
-        "session_max_hours": "14",            # longer open session is treated as a forgotten logout
-    }
     for k, v in default_settings.items():
         db.add(SystemSetting(key=k, value=v))
 

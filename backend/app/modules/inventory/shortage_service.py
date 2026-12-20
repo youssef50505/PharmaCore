@@ -297,12 +297,9 @@ def _refill_reminder_message(cust: Customer, medicines: list[dict], today: Optio
     )
 
 
-def list_refills_due(db: Session, current_user: User, days: int, branch_id: Optional[int]) -> dict:
-    eff_branch_id = _resolve_branch_filter(current_user, branch_id)
-    today = clock.today()
-    cutoff = today + timedelta(days=days)
-
-    customers = (
+def _refill_customers(db: Session, cutoff: date) -> list[Customer]:
+    """Active chronic patients whose refill date has arrived by the cutoff, soonest first."""
+    return (
         db.query(Customer)
         .filter(
             Customer.is_active == True,  # noqa: E712
@@ -313,12 +310,14 @@ def list_refills_due(db: Session, current_user: User, days: int, branch_id: Opti
         .all()
     )
 
-    cust_ids = [c.id for c in customers]
-    latest_sales: dict[int, Sale] = {}
+
+def _latest_sale_by_customer(db: Session, cust_ids: list[int], branch_id: Optional[int]) -> dict[int, Sale]:
+    """The newest completed sale per customer, picked in SQL in batches of 500 ids.
+
+    Loading every historical sale with its items just to keep the newest row grows without bound for
+    chronic customers (row_number window, same pattern as the controlled register's running balance)."""
+    latest: dict[int, Sale] = {}
     for i in range(0, len(cust_ids), 500):
-        # pick the latest completed sale per customer IN SQL: loading every historical sale with its
-        # items just to keep the newest row grows without bound for chronic customers (row_number window,
-        # same pattern as the controlled register's running balance)
         ranked = (
             db.query(
                 Sale.id.label("sid"),
@@ -331,50 +330,61 @@ def list_refills_due(db: Session, current_user: User, days: int, branch_id: Opti
                 Sale.status == "completed",
             )
         )
-        if eff_branch_id is not None:
-            ranked = ranked.filter(Sale.branch_id == eff_branch_id)
+        if branch_id is not None:
+            ranked = ranked.filter(Sale.branch_id == branch_id)
         sub = ranked.subquery()
         ids = [r[0] for r in db.query(sub.c.sid).filter(sub.c.rn == 1).all()]
         if ids:
             for s in db.query(Sale).options(joinedload(Sale.items)).filter(Sale.id.in_(ids)).all():
                 if s.customer_id:
-                    latest_sales[s.customer_id] = s
+                    latest[s.customer_id] = s
+    return latest
 
+
+def _sale_medicines(sale: Optional[Sale]) -> list[dict]:
+    """What the patient last took, as the reminder and the radar row both need it."""
+    if not sale:
+        return []
+    return [
+        {
+            "medicine_id": it.medicine_id,
+            "medicine_name_en": it.medicine_name_en,
+            "medicine_name_ar": it.medicine_name_ar,
+            "quantity": it.quantity,
+            "unit": it.unit or "box",
+        }
+        for it in sale.items
+    ]
+
+
+def _refill_row(customer: Customer, sale: Optional[Sale], today: date, can_view_clinical: bool) -> dict:
+    """One radar row: who is due, how late, what they last took, and the WhatsApp reminder for them."""
+    last_medicines = _sale_medicines(sale)
+    delta_days = (today - customer.next_refill_date).days
+    return {
+        "customer_id": customer.id,
+        "name_en": customer.name_en,
+        "name_ar": customer.name_ar or "",
+        "phone": customer.phone or "",
+        "chronic_conditions": (customer.chronic_conditions or "") if can_view_clinical else "",
+        "next_refill_date": customer.next_refill_date.isoformat(),
+        "days_overdue": max(0, delta_days),
+        "days_until_due": max(0, -delta_days),
+        "is_overdue": delta_days > 0,
+        "last_sale_id": sale.id if sale else None,
+        "last_sale_date": sale.created_at.isoformat() if (sale and sale.created_at) else None,
+        "last_medicines": last_medicines,
+        "whatsapp_url": whatsapp_url(customer.phone or "", _refill_reminder_message(customer, last_medicines, today)),
+    }
+
+
+def list_refills_due(db: Session, current_user: User, days: int, branch_id: Optional[int]) -> dict:
+    eff_branch_id = _resolve_branch_filter(current_user, branch_id)
+    today = clock.today()
+    cutoff = today + timedelta(days=days)
+
+    customers = _refill_customers(db, cutoff)
+    latest_sales = _latest_sale_by_customer(db, [c.id for c in customers], eff_branch_id)
     can_view_clinical = has_role(current_user, "admin", "pharmacist")
-    items = []
-    for c in customers:
-        sale = latest_sales.get(c.id)
-        last_medicines = (
-            [
-                {
-                    "medicine_id": it.medicine_id,
-                    "medicine_name_en": it.medicine_name_en,
-                    "medicine_name_ar": it.medicine_name_ar,
-                    "quantity": it.quantity,
-                    "unit": it.unit or "box",
-                }
-                for it in sale.items
-            ]
-            if sale
-            else []
-        )
-        delta_days = (today - c.next_refill_date).days
-        items.append(
-            {
-                "customer_id": c.id,
-                "name_en": c.name_en,
-                "name_ar": c.name_ar or "",
-                "phone": c.phone or "",
-                "chronic_conditions": (c.chronic_conditions or "") if can_view_clinical else "",
-                "next_refill_date": c.next_refill_date.isoformat(),
-                "days_overdue": max(0, delta_days),
-                "days_until_due": max(0, -delta_days),
-                "is_overdue": delta_days > 0,
-                "last_sale_id": sale.id if sale else None,
-                "last_sale_date": sale.created_at.isoformat() if (sale and sale.created_at) else None,
-                "last_medicines": last_medicines,
-                "whatsapp_url": whatsapp_url(c.phone or "", _refill_reminder_message(c, last_medicines, today)),
-            }
-        )
-
+    items = [_refill_row(c, latest_sales.get(c.id), today, can_view_clinical) for c in customers]
     return {"items": items, "total": len(items), "days": days}

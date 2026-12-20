@@ -15,6 +15,12 @@ export default defineConfig({
     // the backend keeps Africa/Cairo wall time (app.core.clock); the browser must agree or seeded
     // "today" content flips a day between 22:00 and 24:00 UTC and the visual baselines drift
     timezoneId: 'Africa/Cairo',
+    // A red run has to be diagnosable from its own artifact: a trace and a video of the first retry show what the
+    // page looked like at the failing step, and the failure screenshot is always kept. Without these, working out why
+    // an input landed on the wrong value means re-deriving it from the component source (#2681).
+    trace: 'on-first-retry',
+    video: 'on-first-retry',
+    screenshot: 'only-on-failure',
   },
   // Keep the baseline file names as they are (the default template would add the project name
   // and orphan every committed image).

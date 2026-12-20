@@ -1,12 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { printFailureNotice, printPage } from '@/shared/lib/print';
+import { drawerFailureNotice, printFailureNotice, printPage } from '@/shared/lib/print';
 import { Banknote, Printer, FileDown, X } from 'lucide-react';
+import { apiDownload } from '@/shared/api/api';
 import { customerDisplayName } from '@/shared/lib/customerName';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDateLong, formatNum, formatPct, formatTime } from '@/shared/i18n/i18n';
+import { formatDateLong, formatEGP, formatNum, formatPct, formatTime } from '@/shared/i18n/i18n';
 import { SaleRecord } from '@/shared/types';
 import { buildThermalReceiptDocument, getDesktopBridge, isDesktopApp } from '@/shared/lib/desktop';
 import { digitsToAscii } from '@/shared/lib/countInput';
+import { apiRequest } from '@/shared/api/api';
+
+/** Sales whose receipt has already kicked the cash drawer in this session. The drawer opens for the sale, not for the
+ *  paper: a second print of the same invoice must not look like another transaction (#1700). */
+const drawerOpenedForSale = new Set<number>();
+
+/** Test seam: the guard lives for the session, and a test file prints the same sample sale more than once. */
+export const resetReceiptDrawerGuard = () => drawerOpenedForSale.clear();
 
 const RECEIPT_PAY_LABELS: Record<string, { ar: string; en: string }> = {
   cash: { ar: 'نقدي', en: 'Cash' },
@@ -17,10 +26,81 @@ const RECEIPT_PAY_LABELS: Record<string, { ar: string; en: string }> = {
   insurance: { ar: 'تأمين', en: 'Insurance' },
 };
 
+/** One part of a refund, as the paper names it: an amount and where it went. */
+export interface RefundPart { amount: number; label: string }
+
+const RAIL_WORD: Record<string, { ar: string; en: string }> = {
+  cash: { ar: 'نقدي', en: 'by cash' },
+  card: { ar: 'بطاقة', en: 'by card' },
+  instapay: { ar: 'إنستاباي', en: 'by InstaPay' },
+  wallet: { ar: 'محفظة', en: 'by wallet' },
+};
+
+const railWord = (method: string, ar: boolean) => {
+  const word = RAIL_WORD[String(method || '').toLowerCase()];
+  if (word) return ar ? word.ar : word.en;
+  return ar ? String(method) : `by ${method}`;
+};
+
+/**
+ * What came back on a refunded invoice, one part per stored figure (#1708).
+ *
+ * The parts are read, never derived: each rail in the return's own `rails`, the insurer's share in `company_part`, a
+ * balance paid down in `debt_part`. Subtracting from `refund_amount` would land on the cash today and stop landing
+ * the day a refund goes back over a wallet or against a balance - and an insured refund is where it already landed
+ * wrong: the paper said the whole 68.00 came back in cash when 34.00 was cash and 34.00 went to the insurer. A row
+ * written before `rails` existed falls back to its own `refund_method` at what the drawer hands back, the figure the
+ * backend prints (`shift_read_model.return_cash_part`). When the named parts do not add up, the paper says a part is
+ * not distributed and prints no number that completes it.
+ *
+ * `refundTotal` is the stored figure the parts are measured against, or null when the row carries none: a missing
+ * total prints no 0.00 (tools/qc/money_zero_guard.py), and the paper then shows only the parts it was given.
+ */
+export function refundParts(ret: any, insurer: string, ar: boolean): { parts: RefundPart[]; undistributed: boolean; refundTotal: number | null } {
+  const stored = ret?.refund_amount;
+  const refund = stored == null || stored === '' || !Number.isFinite(Number(stored)) ? null : Number(stored);
+  const company = Number(ret?.company_part ?? 0);
+  const debt = ret?.debt_part == null ? null : Number(ret.debt_part);
+  const parts: RefundPart[] = [];
+  const rails: Record<string, number> = {};
+  if (typeof ret?.rails === 'string' && ret.rails.trim() !== '') {
+    try {
+      const parsed = JSON.parse(ret.rails);
+      if (parsed && typeof parsed === 'object') {
+        for (const [method, amount] of Object.entries(parsed)) {
+          const value = Number(amount);
+          if (Number.isFinite(value) && value > 0) rails[method] = value;
+        }
+      }
+    } catch {
+      /* a stored split that will not parse is no split: the row's own method is its rail */
+    }
+  } else if (ret?.rails && typeof ret.rails === 'object') {
+    for (const [method, amount] of Object.entries(ret.rails as Record<string, number>)) {
+      const value = Number(amount);
+      if (Number.isFinite(value) && value > 0) rails[method] = value;
+    }
+  }
+  if (Object.keys(rails).length > 0) {
+    for (const [method, amount] of Object.entries(rails)) parts.push({ amount, label: railWord(method, ar) });
+  } else {
+    const handedBack = refund === null ? 0 : refund - company - (debt ?? 0);
+    if (handedBack > 0) parts.push({ amount: handedBack, label: railWord(ret?.refund_method || 'cash', ar) });
+  }
+  if (company > 0) {
+    parts.push({ amount: company, label: insurer ? (ar ? `لـ ${insurer}` : `to ${insurer}`) : (ar ? 'للتأمين' : 'to the insurer') });
+  }
+  if (debt != null && debt > 0) parts.push({ amount: debt, label: ar ? 'سداد على الحساب' : 'settled against the balance' });
+  const total = parts.reduce((sum, p) => sum + p.amount, 0);
+  return { parts, undistributed: refund !== null && Math.abs(total - refund) > 0.004, refundTotal: refund };
+}
+
 export interface POSReceiptModalProps {
   sale: SaleRecord | null;
   shop: Record<string, string>;
   onClose: () => void;
+  /** Opened from the sales history: the paper is a copy - it says so, and it never opens the cash drawer (#1700). */
+  reprint?: boolean;
   onPrint?: (copies: number) => void;
   qrSlot?: React.ReactNode;
   /** the e-invoice notice for a slip that is not a submitted e-receipt (#1780); replaces the QR, never joins it */
@@ -34,6 +114,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   sale,
   shop,
   onClose,
+  reprint = false,
   onPrint,
   qrSlot,
   etaNotice,
@@ -43,8 +124,28 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   const { lang, t, pick, money, notify } = useApp();
   const [copies, setCopies] = useState(1);
   const [openingDrawer, setOpeningDrawer] = useState(false);
+  // the moment this paper is produced: a copy carries it beside the sale's own date, so two papers with one invoice
+  // number can be told apart (#1700)
+  const [printedAt, setPrintedAt] = useState<Date>(() => new Date());
+  useEffect(() => { setPrintedAt(new Date()); }, [sale?.id, reprint]);
   const receiptRef = useRef<HTMLDivElement>(null);
   const printRef = useRef<HTMLButtonElement>(null);
+  // A refunded invoice's paper says what came back, read from the return documents the sale already has (#1708).
+  // The rows are fetched, not frozen into the sale: a return does not exist when the sale is written, it arrives
+  // after it - sometimes years after - so there is nothing to freeze at that moment, and every row it lands with
+  // carries its own rails, company_part and day. The refund row is a stored document; reprinting it shows the same
+  // figures the day it was booked.
+  const [refundRows, setRefundRows] = useState<any[] | null>(null);
+  useEffect(() => {
+    if (!sale || sale.status !== 'refunded') { setRefundRows(null); return undefined; }
+    let alive = true;
+    setRefundRows(null);
+    apiRequest<any[]>(`/api/returns?sale_id=${sale.id}`)
+      .then((rows) => { if (alive) setRefundRows(Array.isArray(rows) ? rows : []); })
+      // a read that failed is not a refund that never happened: the paper stays silent rather than inventing a figure
+      .catch(() => { if (alive) setRefundRows([]); });
+    return () => { alive = false; };
+  }, [sale?.id, sale?.status]);
 
   // Keyboard-first checkout: the sale completes with F9, so the receipt must also be
   // drivable without a mouse - Enter prints (unless a button already has focus, which
@@ -86,7 +187,17 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
     : payInfo ? L(payInfo.ar, payInfo.en) : sale.payment_method;
   const desktop = isDesktopApp();
 
+  const recordPrint = () => {
+    // who printed it, when and how many: the audit row is what makes the paper trail real, and it is fire-and-forget
+    // so a print never fails because the record did
+    apiRequest(`/api/sales/${sale.id}/receipt-print`, {
+      method: 'POST',
+      body: JSON.stringify({ copies, reprint }),
+    }).catch(() => {});
+  };
+
   const triggerPrint = async () => {
+    recordPrint();
     if (onPrint) {
       onPrint(copies);
       return;
@@ -101,7 +212,11 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
           // look like a card sale. Open the drawer whenever cash actually changed hands.
           const cashTendered =
             sale.payment_method === 'cash' || (sale.payments ?? []).some((p) => p.method === 'cash');
-          const openDrawer = Boolean(cfg.autoOpenCashDrawer && cashTendered);
+          // A reprint is paper, not a sale: it must not open the drawer, and the same sale must not kick it twice.
+          const openDrawer = Boolean(
+            cfg.autoOpenCashDrawer && cashTendered && !reprint && !drawerOpenedForSale.has(sale.id),
+          );
+          if (openDrawer) drawerOpenedForSale.add(sale.id);
           const firstCopy = receiptRef.current?.firstElementChild;
           const innerHtml = firstCopy ? firstCopy.outerHTML : receiptRef.current?.innerHTML || '';
           if (innerHtml && typeof bridge.printReceiptHtml === 'function') {
@@ -112,7 +227,11 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
               paperWidthMm,
               openDrawer,
             });
-            if (res.ok) return;
+            if (res.ok) {
+              // The paper is done; the drawer is a second job. A cash sale whose drawer stayed shut is said out loud.
+              if (res.drawer && !res.drawer.ok) notify(drawerFailureNotice(res.drawer.error, lang), 'error');
+              return;
+            }
             // The thermal job may already have reached the printer, so a second silent job could print the receipt twice.
             // Let the cashier decide in the print dialog instead.
             notify(printFailureNotice(res.error, lang), 'info');
@@ -144,13 +263,47 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
       if (res.ok) {
         notify(L('تم فتح درج الكاش', 'Cash drawer opened'), 'success');
       } else {
-        notify(res.error || L('تعذر فتح درج الكاش', 'Failed to open cash drawer'), 'error');
+        notify(drawerFailureNotice(res.error, lang), 'error');
       }
     } catch (err: any) {
-      notify(err?.message || L('تعذر فتح درج الكاش', 'Failed to open cash drawer'), 'error');
+      notify(drawerFailureNotice(err?.message, lang), 'error');
     } finally {
       setOpeningDrawer(false);
     }
+  };
+
+  // #2088: the server's `subtotal` is the gross of the lines and `discount_amount` is the invoice's own discount, so
+  // printing that field alone printed 10.00 for an invoice whose discounts were 13.60 - and the backend PDF for the
+  // same invoice printed 13.60. The slip prints every discount the customer was given, and each item row prints its
+  // own gross (the stored amount plus the discount stored on that line) so the rows above add up to the subtotal row
+  // and the discount row takes every discount off once. Net rows against a gross subtotal left the slip a piastre
+  // short of its own subtotal on any bill that discounted a line (#2098).
+  // The identity this paper prints is the one frozen on the sale when it was issued, and the server sends it with
+  // the sale. The settings snapshot the till took when the page opened can be newer than the invoice it is reprinting
+  // - the owner changed the tax number in July, this is March's invoice - and a printed tax number is the ETA
+  // identity of the document, not a decoration (#2429). `frozen: false` is the one case the sale has no identity of
+  // its own, and the numbers fall back to that snapshot. The logo always comes from the snapshot: it is not sent with
+  // a sale.
+  const { frozen: _identityFrozen, ...issuedIdentity } = sale.shop || {};
+  const shopPrint: Record<string, string | undefined> = { ...shop, ...issuedIdentity };
+
+  const lineDiscounts = (sale.items || []).reduce((sum, it) => sum + (it.discount_amount || 0), 0);
+  const totalDiscount = (sale.discount_amount || 0) + lineDiscounts;
+
+  // The unit price prints at the precision that makes its own row multiply out, the same rule the backend PDF uses
+  // (sold_unit_price_text): three boxes at 33.3267 are 99.98, and a price printed as 33.33 reads 99.99 beside an
+  // amount of 99.98 - a piastre the customer can work out at the counter (#2458). Two decimals when they multiply
+  // out, four when they do not, and the exact per-unit share when the stored price cannot be made true by precision.
+  const unitPriceText = (per: number, qty: number, amount: number): string => {
+    const round = (v: number, d: number) => Math.round((v + Number.EPSILON) * 10 ** d) / 10 ** d;
+    const target = round(amount, 2);
+    const two = round(per, 2);
+    if (!qty || round(two * qty, 2) === target) return money(two);
+    const four = round(per, 4);
+    if (round(four * qty, 2) === target) return formatEGP(four, lang, 4);
+    const share = round(target / qty, 4);
+    if (round(share * qty, 2) === target) return formatEGP(share, lang, 4);
+    return money(two);
   };
 
   return (
@@ -165,7 +318,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
         {/* On the screen and outside .print-area: the pharmacist needs to know the sale was not sent to ETA, and the
             customer's copy must not say it (#2271). */}
         {etaNotice && <div className="mb-3">{etaNotice}</div>}
-        <div ref={receiptRef} className="print-area">
+        <div ref={receiptRef} className="print-area" data-testid="receipt-paper">
           {Array.from({ length: copies }).map((_, ci) => (
             <div
               key={ci}
@@ -175,31 +328,42 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
               style={ci < copies - 1 ? { breakAfter: 'page' } : undefined}
             >
               <div className="text-center border-b border-dashed border-slate-300 pb-3">
-                {shop.pharmacy_logo && (
-                  <img src={shop.pharmacy_logo} alt="" className="mx-auto mb-1.5 max-h-16 max-w-[160px] object-contain" />
+                {shopPrint.pharmacy_logo && (
+                  <img src={shopPrint.pharmacy_logo} alt="" className="mx-auto mb-1.5 max-h-16 max-w-[160px] object-contain" />
                 )}
                 <div className="font-extrabold text-base text-slate-900">
                   {/* the pharmacy's own language first: an Arabic slip leads with its Arabic name */}
                   {lang === 'ar'
-                    ? (shop.pharmacy_name_ar || 'صيدلية فارما كور') + (shop.pharmacy_name_en ? ` • ${shop.pharmacy_name_en}` : '')
-                    : (shop.pharmacy_name_en || 'PharmaCore Pharmacy') + (shop.pharmacy_name_ar ? ` • ${shop.pharmacy_name_ar}` : '')}
+                    ? (shopPrint.pharmacy_name_ar || 'صيدلية فارما كور') + (shopPrint.pharmacy_name_en ? ` • ${shopPrint.pharmacy_name_en}` : '')
+                    : (shopPrint.pharmacy_name_en || 'PharmaCore Pharmacy') + (shopPrint.pharmacy_name_ar ? ` • ${shopPrint.pharmacy_name_ar}` : '')}
                 </div>
                 <div className="text-slate-500 mt-0.5">{pick(sale.branch_name_en, sale.branch_name_ar)}</div>
                 {/* The pharmacy's tax number and phone, printed only when the settings hold them: a slip without a
                     tax number is a slip, not a slip with an empty "Tax No.:" line. No address here - the stored
                     address is the branch's, not the pharmacy's. */}
-                {(shop.tax_number || shop.phone) && (
+                {(shopPrint.tax_number || shopPrint.phone) && (
                   <div className="flex flex-wrap items-center justify-center gap-x-3 text-[11px] text-slate-500 mt-0.5">
-                    {shop.tax_number ? (
-                      <span>{L('الرقم الضريبي', 'Tax No.')}: <span dir="ltr">{shop.tax_number}</span></span>
+                    {shopPrint.tax_number ? (
+                      <span>{L('الرقم الضريبي', 'Tax No.')}: <span dir="ltr">{shopPrint.tax_number}</span></span>
                     ) : null}
-                    {shop.phone ? (
-                      <span>{L('تليفون', 'Phone')}: <span dir="ltr">{shop.phone}</span></span>
+                    {shopPrint.phone ? (
+                      <span>{L('تليفون', 'Phone')}: <span dir="ltr">{shopPrint.phone}</span></span>
                     ) : null}
                   </div>
                 )}
                 <div className="font-mono font-bold text-teal-700 mt-1">{sale.invoice_number}</div>
                 <div className="text-[11px] text-slate-400">{formatDateLong(sale.created_at, lang)} {formatTime(sale.created_at, lang)}</div>
+                {(reprint || ci > 0) && (
+                  <div
+                    className="mt-1.5 inline-block border-2 border-rose-400 text-rose-700 rounded px-2 py-0.5 font-extrabold text-[11px] tracking-widest"
+                    data-testid="receipt-copy"
+                  >
+                    {L('نسخة', 'COPY')}
+                    <span className="font-normal tracking-normal">
+                      {' '}• {L('طُبعت', 'printed')} {formatDateLong(printedAt, lang)} {formatTime(printedAt, lang)}
+                    </span>
+                  </div>
+                )}
               </div>
               {/* the e-invoice state is the pharmacist's, not the customer's: it is on the screen above the slip and
                   outside the printed area, so the customer's copy carries no warning about the shop's tax setup
@@ -247,6 +411,8 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   const soldUnit = (it.sold_unit || it.unit || 'box').toLowerCase();
                   const soldQty = it.sold_quantity ?? it.quantity;
                   const soldPrice = it.sold_unit_price ?? it.unit_price;
+                  // the row is the line's gross: its stored amount plus the discount stored on it (#2098)
+                  const lineGross = it.line_total + (it.discount_amount || 0);
                   const qtyText = formatNum(soldQty, lang, Number.isInteger(soldQty) ? 0 : 3);
                   const unitText =
                     soldUnit === 'tablet' ? (soldQty === 1 ? L('قرص', 'tablet') : L('قرص', 'tablets'))
@@ -257,7 +423,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                     <div className="flex justify-between gap-2">
                       <div className="min-w-0 font-semibold">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
                       <div className="whitespace-nowrap font-bold leading-[1.7]">
-                        <span className="amount">{money(it.line_total)}</span>
+                        <span className="amount">{money(lineGross)}</span>
                       </div>
                     </div>
                     {/* the qty line and the batch line run the full slip width: kept inside the name column they were
@@ -270,7 +436,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                       {it.sold_unit === 'strip' && it.sold_quantity != null
                         ? `(${formatNum(it.quantity, lang)} ${L('قرص', 'tablets')}) `
                         : ''}
-                      × <span className="amount">{money(soldPrice)}</span>
+                      × <span className="amount">{unitPriceText(soldPrice, soldQty, lineGross)}</span>
                     </div>
                     <div className="text-[10px] leading-[1.7] text-slate-400">
                       {L('تشغيلة', 'Batch')}: <span dir="ltr" className="whitespace-nowrap">{it.batch_number}</span>
@@ -284,12 +450,12 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   <span>{t('subtotal')}</span>
                   <span><span className="amount">{money(sale.subtotal)}</span></span>
                 </div>
-                {sale.discount_amount > 0 && (
-                  <div className="flex justify-between text-emerald-700">
+                {totalDiscount > 0 && (
+                  <div className="flex justify-between text-emerald-700" data-testid="receipt-discount-line">
                     <span>{t('discount')}</span>
                     {/* the discount reads as an accounting deduction, not as a minus glued to the currency: "-EGP
                         36.45" looked like a currency symbol with a dash in front of it */}
-                    <span className="whitespace-nowrap">(<span className="amount">{money(sale.discount_amount)}</span>)</span>
+                    <span className="whitespace-nowrap">(<span className="amount">{money(totalDiscount)}</span>)</span>
                   </div>
                 )}
                 {/* The tax the bill was charged, printed where the arithmetic reads top to bottom: subtotal, then
@@ -325,6 +491,29 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                     </div>
                   </>
                 )}
+                {(refundRows || []).map((ret) => {
+                  // the insurer's name in the paper's own language, the same choice the PDF makes
+                  const insurer = lang === 'ar'
+                    ? String(sale.insurance?.company_name_ar || sale.insurance?.company_name_en || '')
+                    : String(sale.insurance?.company_name_en || sale.insurance?.company_name_ar || '');
+                  const { parts, undistributed, refundTotal } = refundParts(ret, insurer, lang === 'ar');
+                  const text = parts
+                    .map((p) => `${money(p.amount)} ${p.label}`)
+                    .join(lang === 'ar' ? '، ' : ', ');
+                  const gap = undistributed && refundTotal !== null
+                    ? (lang === 'ar' ? ` (جزء من ${money(refundTotal)} مش موزّع)` : ` (part of ${money(refundTotal)} not distributed)`)
+                    : '';
+                  // the day it came back: the PDF's line carries it, so the slip must not be the paper that omits it
+                  const when = ret.created_at
+                    ? ` · ${formatDateLong(ret.created_at, lang)} ${formatTime(ret.created_at, lang)}`
+                    : '';
+                  return (
+                    <div key={`refund-${ret.id}`} className="flex justify-between gap-2 text-[11px] font-bold text-rose-700" data-testid="receipt-refund">
+                      <span className="whitespace-nowrap">{L('مرتجع', 'Refunded')}</span>
+                      <span className="text-end">{text}{gap}{when}</span>
+                    </div>
+                  );
+                })}
                 {(sale.wallet_fee || 0) > 0 && (
                   <div className="flex justify-between text-amber-700">
                     <span>{L('رسوم المحفظة', 'Wallet fee')}</span>
@@ -434,9 +623,13 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
           </button>
           <button
             type="button"
+            data-testid="receipt-download-pdf"
             onClick={() => {
-              notify(L('اختر "حفظ كـ PDF" من نافذة الطباعة', 'Choose "Save as PDF" in the print window'), 'info' as any);
-              triggerPrint();
+              // the document, not the slip: the server builds the receipt as a PDF, so the customer gets a page they
+              // can keep or send, and nothing about the thermal path changes
+              if (!sale?.id) return;
+              apiDownload(`/api/sales/${sale.id}/receipt/pdf?lang=${lang}`, `${sale.invoice_number || 'receipt'}.pdf`)
+                .catch((e: any) => notify(e?.message || L('التحميل فشل. حاول تاني.', 'The download failed. Try again.'), 'error' as any));
             }}
             className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
           >

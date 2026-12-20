@@ -14,6 +14,10 @@ name: Main validation
 # suite, and `cancel-in-progress: false` lets it finish even when a newer commit lands while it runs. The queue keeps
 # one pending run per group, so a batch of merges is validated on the last head of the batch, not eight times over.
 #
+# `commit-authors` is the one job here that is not about the tests: it reads the author emails of the commits a
+# push adds and fails when one of them belongs to no GitHub account. The rule is in AGENTS.md, and 557 commits on
+# main predate it - the guard judges the push, not the history.
+#
 # How the queue uses it: merge a batch, stop, and wait for this workflow to conclude on the head the queue stopped at.
 # Red here stops the queue until it is fixed - the same rule as a red test on main, because this is the run that
 # reports one. No release is cut on a main head this workflow has not passed.
@@ -58,15 +62,26 @@ jobs:
       - name: Read the text back out of the PDF (poppler)
         # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
         # and test_the_runner_can_read_text_out_of_a_pdf fails instead of letting the skip hide the missing tool.
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+        # The install does not trust the runner image's apt index. Image build 20261207.23.1 shipped an index
+        # without poppler-utils: apt-get update reported success in 1.6s instead of the usual 6.2s, every
+        # apt-get install answered "Unable to locate package", and no number of retries could help (#2645, #2668).
+        # The script reads the release indexes off the mirrors, fetches the .deb set and its dependencies, installs
+        # them with dpkg, and falls back to apt only if that path fails. When the package is on no mirror it stops
+        # with an error naming the codename and the mirrors it asked, instead of a fourth identical retry.
+        run: bash scripts/ci/install-poppler.sh
       - name: Backend tests (one pytest process, isolated per module by tests/conftest.py)
         working-directory: backend
         run: python -m pytest tests -q --durations=10
 
   postgres-suite:
     name: "main validation - postgres suite (shard ${{ matrix.shard }}/4)"
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # ubuntu-24.04: the runner's pg_dump/pg_restore must be the 16.x client the production image pins
+    # (postgresql-client-16), matching the postgres:16 service. ubuntu-latest is 26.04, whose client is 18.7.
+    runs-on: ubuntu-24.04
+    # Twenty-five minutes, the same wall as the same four shards in ci.yml: on ubuntu-24.04 with the same tests
+    # they measured 574 to 1012 seconds of pytest, and this is the job that decides whether main is green, so it
+    # is the last one that should be left on a tight wall. A slower gate, not a weaker one.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -89,7 +104,13 @@ jobs:
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} sha=$GITHUB_SHA started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
       - name: Read the text back out of the PDF (poppler)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+        # The install does not trust the runner image's apt index. Image build 20261207.23.1 shipped an index
+        # without poppler-utils: apt-get update reported success in 1.6s instead of the usual 6.2s, every
+        # apt-get install answered "Unable to locate package", and no number of retries could help (#2645, #2668).
+        # The script reads the release indexes off the mirrors, fetches the .deb set and its dependencies, installs
+        # them with dpkg, and falls back to apt only if that path fails. When the package is on no mirror it stops
+        # with an error naming the codename and the mirrors it asked, instead of a fourth identical retry.
+        run: bash scripts/ci/install-poppler.sh
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -117,3 +138,28 @@ jobs:
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
             PHARMACORE_TEST_STALL_DUMP_SECONDS=600 PYTHONUNBUFFERED=1 \
             python -m pytest $files -v -rA -s --timeout=300 --timeout-method=signal
+
+  commit-authors:
+    name: "main validation - the commits in this push carry an allowed author email"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} sha=$GITHUB_SHA started=$(date -u +%FT%TZ)"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Every author email in this push belongs to one of the three developers
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BEFORE:-}" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] \
+             || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            RANGE="$AFTER"
+          else
+            RANGE="$BEFORE..$AFTER"
+          fi
+          echo "range: $RANGE"
+          python3 backend/scripts/check_commit_authors.py --range "$RANGE"

@@ -2,21 +2,24 @@
 
 import logging
 from datetime import datetime, time
-from decimal import Decimal
-from typing import Optional
+from typing import Mapping, Optional, Sequence
 from fastapi import Response
 from sqlalchemy import func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
+import json
+
+from decimal import Decimal
 from app.core import clock
 from app.modules.platform import seed as seed_mod
-from app.modules.pos.shift_lifecycle import open_shift_for
+from app.modules.pos.shift_lifecycle import ensure_drawer_session, open_shift_for
 from app.core.database import WRITE_LOCK
 from app.models import (
     Branch,
     ControlledDispensing,
     Customer,
     DeliveryEvent,
+    DocumentIdentity,
     Driver,
     Medicine,
     MedicineBatch,
@@ -31,15 +34,20 @@ from app.models import (
     User,
 )
 from app.core.permissions import can_see_cost, effective_roles, has_role, is_owner
+from app.modules.pos.cart_tax import allocate_by_weight as _allocate_by_weight, cart_tax
 from app.modules.pos.counter_refusals import enforce_discount_caps, refuse_over_credit_limit
 from app.schemas import SaleCreate
 from app.core.security import in_own_branch, log_audit
+from app.shared.document_identity import (SALE_RECEIPT, freeze_identity, paper_identity, shop_blocks)
+from app.shared.pack_cost import pack_refusal
 from app.shared.services import (
     D,
     allocate_money,
     allocate_fefo_batches,
     allocate_fefo_tablets,
     atomic_deduct_batch,
+    receipt_copy_line,
+    receipt_refund_line,
     build_sale_receipt_pdf,
     count_ar,
     count_en,
@@ -47,6 +55,7 @@ from app.shared.services import (
     get_settings_dict,
     is_low_stock,
     money_float,
+    money_for_column,
     money_round,
     next_sequence_number,
     restore_tablets,
@@ -79,8 +88,62 @@ def hide_cost(data: dict) -> dict:
     return data
 
 
-def serialize_sale(sale: Sale, viewer: Optional[User] = None, returns_known: bool = True) -> dict:
-    data = _serialize_sale_full(sale, returns_known=returns_known)
+def refund_totals(db: Session, sale_ids: Sequence[int]) -> dict:
+    """{sale id: (returns, money)} for these invoices: how many returns each carries and what they paid back.
+
+    One grouped query for the whole page, not one per invoice: the history asks for up to 200 rows at a time and
+    a per-row read would put a query behind every badge (#2393).
+    """
+    ids = [int(i) for i in sale_ids if i is not None]
+    if not ids:
+        return {}
+    rows = (db.query(SaleReturn.sale_id, func.count(SaleReturn.id),
+                     func.coalesce(func.sum(SaleReturn.refund_amount), 0.0))
+            .filter(SaleReturn.sale_id.in_(ids))
+            .group_by(SaleReturn.sale_id)
+            .all())
+    return {sale_id: (int(count), D(amount)) for sale_id, count, amount in rows}
+
+
+def refund_view(items: Sequence[dict], returns: int, amount) -> dict:
+    """What came back on this invoice, in the words the history row needs (#2393).
+
+    `amount` is the money the returns posted - the sum of `sale_returns.refund_amount` - not the invoice total and
+    not the payment: a full return can give back less than the customer handed over (his line's share of the bill,
+    the part that cancelled debt, the insurer's part), and the row has to show the figure that actually left the
+    drawer. Whether the invoice is *fully* back is read from the goods instead of the money: every line's tablets
+    came back. Money would call an invoice with one cheap line still on the shelf "full".
+    """
+    if not returns:
+        return {"state": "none", "count": 0, "amount": 0.0}
+    line_tablets = sum(int(it.get("line_tablets") or 0) for it in items)
+    back_tablets = sum(int(it.get("returned_tablets") or 0) for it in items)
+    full = bool(line_tablets) and back_tablets >= line_tablets
+    return {"state": "full" if full else "partial", "count": int(returns), "amount": money_float(D(amount))}
+
+
+def receipt_identities(db: Session, sales: Sequence[Sale]) -> dict:
+    """The shop identity each of these sales was issued under, read from the row frozen when the sale was written.
+
+    A sale is a document, not a view: the number on the paper is the number the shop had when the invoice was issued,
+    so changing the tax number in July leaves March's reprint saying March's number (#2245, #2429). One query for the
+    identity rows and one read of the settings for the whole page, because the history screen asks for a page of
+    sales and a query per row would cost a round trip each.
+
+    A sale written before the identity table existed has no row. It prints the settings as they are now, which is the
+    only identity left to print, and the block says `frozen: False` so the paper can say which identity it is showing.
+    """
+    return shop_blocks(db, SALE_RECEIPT, sales, get_settings_dict(db))
+
+
+def sale_identity(db: Session, sale: Sale) -> dict:
+    """The identity one sale's paper prints: the row frozen at issue, or today's settings for a sale that has none."""
+    return receipt_identities(db, [sale])[sale.id]
+
+
+def serialize_sale(sale: Sale, viewer: Optional[User] = None, returns_known: bool = True,
+                   shop: Optional[dict] = None) -> dict:
+    data = _serialize_sale_full(sale, returns_known=returns_known, shop=shop)
     return data if viewer is None or can_see_cost(viewer) else hide_cost(data)
 
 
@@ -120,13 +183,15 @@ def _line_return_json(it, returns_known: bool = True) -> dict:
     }
 
 
-def _serialize_sale_full(sale: Sale, returns_known: bool = True) -> dict:
-    return {
+def _serialize_sale_full(sale: Sale, returns_known: bool = True, shop: Optional[dict] = None) -> dict:
+    data = {
         "id": sale.id,
         "invoice_number": sale.invoice_number,
         "branch_id": sale.branch_id,
         "branch_name_en": sale.branch.name_en if sale.branch else "",
         "branch_name_ar": sale.branch.name_ar if sale.branch else "",
+        # the identity the receipt prints: the row frozen in the transaction that wrote this sale (#2429)
+        "shop": shop,
         "customer_id": sale.customer_id,
         "customer_name_en": sale.customer.name_en if sale.customer else "Walk-in Customer",
         "customer_name_ar": sale.customer.name_ar if sale.customer else "عميل نقدي",
@@ -192,6 +257,7 @@ def _serialize_sale_full(sale: Sale, returns_known: bool = True) -> dict:
             for it in sale.items
         ],
     }
+    return data
 
 
 def _sale_by_idempotency_key(db: Session, idem_key: str) -> Optional[Sale]:
@@ -289,7 +355,7 @@ def _replay_sale(db: Session, existing: Sale, payload: SaleCreate, current_user:
         raise ApiError(422, "idempotency_key_reused", "This Idempotency-Key was already used for a different cart.")
     if response is not None:
         response.headers["Idempotent-Replayed"] = "true"
-    return serialize_sale(existing, current_user)
+    return serialize_sale(existing, current_user, shop=sale_identity(db, existing))
 
 
 def _line_gross(allocs, med, pricing_policy: str) -> Decimal:
@@ -301,22 +367,8 @@ def _line_gross(allocs, med, pricing_policy: str) -> Decimal:
     return line_gross
 
 
-_PACK_REFUSAL_AR = {
-    "This medicine is not sold by strip.": "الدواء ده بيتباع بالعلبة بس، مش بالشريط",
-    "This medicine is not sold by tablet.": "الدواء ده بيتباع بالعلبة بس، مش بالحبة",
-}
-
-
-def _pack_refusal(med, exc: ValueError) -> str:
-    """The counter's refusal when the pack cannot be sold in the unit the till asked for.
-
-    The pharmacist reads Arabic and the till shows this detail verbatim, so the sentence is Arabic and names the
-    medicine; the server's own English sentence follows in brackets for an English client. The code stays
-    quantity_invalid, which is what the till branches on."""
-    ar = _PACK_REFUSAL_AR.get(str(exc))
-    if ar is None:
-        return f"{med.name_en}: {exc}"
-    return f"{med.name_ar or med.name_en}: {ar}. ({med.name_en}: {exc})"
+# the refusal lives in one place now, shared with every other path that moves stock in a unit (#2567)
+_pack_refusal = pack_refusal
 
 
 def preview_line_price(db: Session, current_user: User, medicine_id: int, branch_id: int, quantity: int, unit: str = "box") -> dict:
@@ -354,21 +406,6 @@ def preview_line_price(db: Session, current_user: User, medicine_id: int, branch
     }
 
 
-def _allocate_by_weight(total: Decimal, weights: list) -> list:
-    """Split `total` over `weights` with `allocate_money`, but never hand a share to a zero weight.
-
-    A line discounted to nothing, or an exempt line in a mixed basket, has no taxable amount: it takes zero, and the
-    rounding remainder goes to the last line that does have one (#1683)."""
-    out = [Decimal("0")] * len(weights)
-    positive = [i for i, w in enumerate(weights) if D(w) > 0]
-    if not positive or D(total) == 0:
-        return out
-    parts = allocate_money(D(total), [D(weights[i]) for i in positive])
-    for i, part in zip(positive, parts):
-        out[i] = part
-    return out
-
-
 def _store_line_tax(rows: list, line_tax, treatment: str, reason: str, shop_rate: Decimal) -> None:
     """A cart line's tax onto the rows it was split into: the rows add up to the line's tax, and a row with no taxable
     amount gets nothing."""
@@ -399,12 +436,27 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
     if collect_at_door:
         # the owner's rule: a delivery order's cash is collected by the driver at the door, never at the till
         if (payload.order_type or "").lower() != "delivery":
-            raise ApiError(400, "collect_at_door_not_delivery", "Cash collected at the door only applies to a delivery order.")
+                        raise ApiError(
+                400,
+                "collect_at_door_not_delivery",
+                "تحصيل الكاش عند الباب للطلبات اللي نوعها توصيل بس: شيل الخيار ده أو غيّر نوع الطلب لتوصيل. "
+                "(Cash collected at the door only applies to a delivery order.)"
+            )
         if payload.payment_method != "cash" or payload.payments:
-            raise ApiError(400, "collect_at_door_needs_cash", "A delivery order paid at the door is cash only; send no payment legs.")
+                        raise ApiError(
+                400,
+                "collect_at_door_needs_cash",
+                "طلب التوصيل اللي بيتحصّل عند الباب كاش بس: اختار كاش وشيل الدفعات المقسّمة. "
+                "(A delivery order paid at the door is cash only; send no payment legs.)"
+            )
     if collect_at_door and payload.insurance_policy_id:
         # the door ledger model assumes the driver holds the full total; an insurer's share is never in his hands
-        raise ApiError(400, "insurance_not_at_door", "An insured sale cannot be collected at the door.")
+                raise ApiError(
+            400,
+            "insurance_not_at_door",
+            "الفاتورة اللي على شركة تأمين ما ينفعش تتحصّل عند الباب: شيل التأمين أو حصّل في الكاشير. "
+            "(An insured sale cannot be collected at the door.)"
+        )
     if payload.payment_method == "credit" and not payload.customer_id:
         # an unpaid credit sale is booked as the customer's debt; with no customer the money is simply lost
         raise ApiError(400, "credit_needs_customer", "A credit sale needs a registered customer.")
@@ -429,6 +481,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         # PostgreSQL locks the open shift row; SQLite's process-wide WRITE_LOCK protects the
         # single-process desktop deployment. A branch with several drawers gives the one this cashier works in.
         open_shift = open_shift_for(db, payload.branch_id, current_user, lock=True)
+        # the sale carries the session that was counting at the counter, opened here at the first sale if the cashier
+        # has none (a token without `sid`, or a cashier who is not a member of the shift) - never a refusal
+        sale_session_id = ensure_drawer_session(db, open_shift, current_user)
 
         settings = get_settings_dict(db)
         pricing_policy = settings.get("pricing_policy", "default_price")
@@ -502,6 +557,10 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             if need_chk > have_chk:
                 # stock that is on the shelf but cannot be sold is a different refusal from stock that is not there
                 _refuse_expired_only_stock(db, med_chk, payload.branch_id, need_chk, have_chk)
+                # The sentence names the medicine and the count, and it is the sentence the cashier must see: the
+                # inventory table's line for this code says only that a batch is short, and overwriting it left the
+                # till reading the stock screen's wording with no name and no number (#1493). The Arabic comes from
+                # the code dictionary, which carries the two numbers through its own pattern.
                 raise ApiError(400, "stock_insufficient", f"{med_chk.name_en}: only {have_chk} tablets in stock for this invoice (boxes + strips + tablets together).")
 
         # controlled medicines (narcotic/psychotropic) may not leave the till without the prescription they came with
@@ -593,28 +652,24 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         if total_invoice_discount > net_subtotal:
             total_invoice_discount = net_subtotal
 
-        taxable = max(Decimal("0"), net_subtotal - total_invoice_discount)
-        # Per-line VAT (#1683). The invoice discount is spread over the lines before tax, so each line's tax stands on
-        # its own; a basket that is entirely at the shop rate keeps today's invoice figure exactly, and the line taxes
-        # are an allocation of that figure so they still add up to it.
+        # Per-line VAT (#1683), from the one rule the parked-cart estimate prices with too (#2208): the invoice
+        # discount is spread over the lines before tax so each line's tax stands on its own, and a line whose
+        # treatment is not "shop" carries none of the rate.
         line_nets = [max(Decimal("0"), money_round(line_gross - item_disc))
                      for _m, _i, _a, item_disc, _u, line_gross in prepared_allocations]
-        disc_shares = _allocate_by_weight(total_invoice_discount, line_nets)
-        line_taxable = [max(Decimal("0"), net - share) for net, share in zip(line_nets, disc_shares)]
         treatments = [((getattr(med, "tax_treatment", None) or "shop")) for med, *_ in prepared_allocations]
         reasons = [((getattr(med, "tax_reason_code", None) or "shop_default")) for med, *_ in prepared_allocations]
-        if all(t == "shop" for t in treatments):
-            tax_amount = money_round(taxable * (charge_rate / Decimal("100")))
-            line_taxes = _allocate_by_weight(tax_amount, line_taxable)
-        else:
-            line_taxes = [money_round(net * (charge_rate if t == "shop" else Decimal("0")) / Decimal("100"))
-                          for net, t in zip(line_taxable, treatments)]
-            tax_amount = money_round(sum(line_taxes, Decimal("0")))
+        taxable, tax_amount, line_taxes = cart_tax(line_nets, treatments, total_invoice_discount, charge_rate)
         total_amount = money_round(taxable + tax_amount)
         claim_plan = None
         if payload.insurance_policy_id:
             if payload.payment_method == "credit":
-                raise ApiError(400, "insurance_credit_unsupported", "An insured sale cannot also be a credit sale.")
+                                raise ApiError(
+                    400,
+                    "insurance_credit_unsupported",
+                    "الفاتورة اللي على شركة تأمين ما ينفعش تكون آجلة: اختار طريقة دفع تانية أو شيل التأمين. "
+                    "(An insured sale cannot also be a credit sale.)"
+                )
             claim_plan = insurance_service.plan_claim(db, customer.id if customer else None, payload.insurance_policy_id, total_amount)
             # the customer's own tender(s) stay as sent; the company's share is one more leg, so drawer cash counts only what was handed over
             own_legs = split_legs if split_legs is not None else [(payload.payment_method, money_round(D(payload.amount_paid)))]
@@ -710,18 +765,25 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         sale = Sale(
             invoice_number=invoice_number,
             idempotency_key=idem_key,
-            wallet_fee=money_float(wallet_fee),
+            wallet_fee=money_for_column(Sale.wallet_fee, wallet_fee),
             branch_id=payload.branch_id,
             shift_id=open_shift.id,
+            session_id=sale_session_id,
             customer_id=customer.id if customer else None,
             cashier_id=current_user.id,
-            subtotal=money_float(net_subtotal),
-            discount_amount=money_float(total_invoice_discount),
-            tax_amount=money_float(tax_amount),
-            total_amount=money_float(total_amount),
+            # the paper and the books say what the customer was charged and what they were let off: the subtotal is
+            # the gross of the lines, so the receipt's discount row has something to add up to, and every discount
+            # stays in the column it belongs to - the line's own on `SaleItem.discount_amount`, the invoice's on
+            # `Sale.discount_amount` - and whoever wants the total of them adds the two up explicitly. Net was the
+            # subtotal and a line discount was nobody's figure: the till discounts per line, so the shop's own reports
+            # counted none of it and the receipt printed a net subtotal with no discount row (#2088)
+            subtotal=money_for_column(Sale.subtotal, gross_subtotal),
+            discount_amount=money_for_column(Sale.discount_amount, total_invoice_discount),
+            tax_amount=money_for_column(Sale.tax_amount, tax_amount),
+            total_amount=money_for_column(Sale.total_amount, total_amount),
             total_cost=0.0,
-            amount_paid=money_float(paid_dec),
-            change_amount=money_float(change_amount),
+            amount_paid=money_for_column(Sale.amount_paid, paid_dec),
+            change_amount=money_for_column(Sale.change_amount, change_amount),
             payment_method=eff_method,
             status="completed",
             # one point per 20 EGP actually paid: a credit sale earns on what was paid so far, not on the debt
@@ -749,6 +811,11 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             if saved is None:
                 raise
             return _replay_sale(db, saved, payload, current_user, response)
+
+        # The identity this sale's paper carries, frozen in the transaction that issues it (#2245): the branch address
+        # and the ETA fields resolved as they are now, so a reprint after a rename or a tax-number change prints the
+        # company the customer was handed rather than today's settings.
+        freeze_identity(db, SALE_RECEIPT, sale.id, settings, branch)
 
         # one payment row per tender leg; a single-tender sale still writes its one row so reads are uniform
         if split_legs is not None:
@@ -823,11 +890,11 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                             tablets_per_strip=int(med.tablets_per_strip or 1),
                             sold_unit=unit,
                             sold_quantity=D(take_tabs) / D(unit_tabs),
-                            sold_unit_price=money_float(unit_sell),
-                            unit_price=float(round(per_tab_sell, 4)),
-                            unit_cost=float(round(unit_cost, 4)),
-                            discount_amount=money_float(portion_disc),
-                            line_total=money_float(max(Decimal("0"), portion_total)),
+                            sold_unit_price=money_for_column(SaleItem.sold_unit_price, unit_sell),
+                            unit_price=money_for_column(SaleItem.unit_price, per_tab_sell),
+                            unit_cost=money_for_column(SaleItem.unit_cost, unit_cost),
+                            discount_amount=money_for_column(SaleItem.discount_amount, portion_disc),
+                            line_total=money_for_column(SaleItem.line_total, max(Decimal("0"), portion_total)),
                     )
                     db.add(row)
                     line_rows.append(row)
@@ -883,11 +950,11 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                         tablets_per_strip=int(med.tablets_per_strip or 1),
                         sold_unit="box",
                         sold_quantity=take_qty,
-                        sold_unit_price=money_float(unit_sell),
-                        unit_price=money_float(unit_sell),
-                        unit_cost=money_float(unit_cost),
-                        discount_amount=money_float(portion_discount),
-                        line_total=money_float(line_total),
+                        sold_unit_price=money_for_column(SaleItem.sold_unit_price, unit_sell),
+                        unit_price=money_for_column(SaleItem.unit_price, unit_sell),
+                        unit_cost=money_for_column(SaleItem.unit_cost, unit_cost),
+                        discount_amount=money_for_column(SaleItem.discount_amount, portion_discount),
+                        line_total=money_for_column(SaleItem.line_total, line_total),
                 )
                 db.add(row)
                 line_rows.append(row)
@@ -977,6 +1044,22 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 unpaid = max(Decimal("0"), total_amount - paid_dec)
                 customer.debt_balance = money_float(D(customer.debt_balance) + unpaid)
 
+        # a discount the cashier put on a line has to come back off that line's parts to the piaster: the split over
+        # batches and units rounds, and a rest that lands nowhere is money the shop gave away twice or never (#2088)
+        db.flush()
+        given: dict = {}
+        for _med, item_in, _allocs, item_disc, _unit, _gross in prepared_allocations:
+            given[item_in.medicine_id] = given.get(item_in.medicine_id, Decimal("0")) + item_disc
+        parts: dict = {}
+        for line in sale.items:
+            parts[line.medicine_id] = parts.get(line.medicine_id, Decimal("0")) + D(line.discount_amount or 0)
+        for med_id, want in given.items():
+            if abs(parts.get(med_id, Decimal("0")) - want) > Decimal("0.005"):
+                db.rollback()
+                raise ApiError(500, "discount_split",
+                               f"the line discount on medicine {med_id} was split into {parts.get(med_id, 0)} "
+                               f"of {want}")
+
         log_audit(
             db,
             "SALE_COMPLETED",
@@ -993,7 +1076,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         from app.modules.finance.einvoice_queue import enqueue_sale_receipt_quietly
         enqueue_sale_receipt_quietly(db, sale)
         # a fresh invoice has no returns, so the checkout answer must not pay a query per line to prove it
-        out = serialize_sale(sale, current_user, returns_known=False)
+        out = serialize_sale(sale, current_user, returns_known=False, shop=sale_identity(db, sale))
         if customer:
             # the slip the customer takes home has to say what he owes now and what he owed before this invoice, not
             # just this invoice's share (#1473). Both come from the row this sale just wrote, in the same transaction.
@@ -1060,7 +1143,18 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
         .limit(limit)
         .all()
     )
-    return [serialize_sale(s, current_user) for s in rows]
+    # one read of the settings and one of the frozen identity rows for the whole page: a reprint from the history
+    # prints the number each invoice was issued under, not the one the terminal opened with (#2429)
+    identities = receipt_identities(db, rows)
+    # what came back on each of these invoices, in one query for the page (#2393)
+    refunds = refund_totals(db, [s.id for s in rows])
+    out = []
+    for s in rows:
+        data = serialize_sale(s, current_user, shop=identities[s.id])
+        returns, amount = refunds.get(s.id, (0, Decimal("0")))
+        data["refund"] = refund_view(data["items"], returns, amount)
+        out.append(data)
+    return out
 
 
 def refund_sale(sale_id: int, db: Session, current_user: User, reason: Optional[str] = None):
@@ -1072,12 +1166,21 @@ def refund_sale(sale_id: int, db: Session, current_user: User, reason: Optional[
         if owner:
             returns_service.refuse_while_with_driver(owner[1], owner[2])
             if owner[3] and returns_service.unremitted_delivery_cash(db, sale_id, owner[4]) > 0:
-                raise ApiError(409, "delivery_cash_not_remitted",
-                               "The driver still holds this delivery's cash. Take his handover into the drawer first, then refund.")
+                                raise ApiError(
+                    409,
+                    "delivery_cash_not_remitted",
+                    "الكاش اللي مع السواق لسه ما اتورّدش للدرج: سجّل توريد كاش السواق في الدرج الأول، وبعدين اعمل الاسترداد. "
+                    "(The driver still holds this delivery's cash. Take his handover into the drawer first, then refund.)"
+                )
         # the money goes back out of a drawer, which can be a different drawer than the one that made the sale
         refund_shift = returns_service.require_open_shift(db, owner[0], current_user) if owner else None
         if db.query(SaleClaim.id).filter(SaleClaim.sale_id == sale_id).first():
-            raise ApiError(400, "insured_sale_use_returns", "This invoice is billed to an insurer. Use a return so the company share is reversed too.")
+                        raise ApiError(
+                400,
+                "insured_sale_use_returns",
+                "الفاتورة دي على شركة تأمين: اعمل مرتجع بدل الاسترداد عشان نصيب الشركة يرجع كمان. "
+                "(This invoice is billed to an insurer. Use a return so the company share is reversed too.)"
+            )
         if db.query(SaleReturn.id).filter(SaleReturn.sale_id == sale_id).first():
             raise ApiError(400, "sale_has_returns", "This invoice already has returns. Use a return for the rest.")
         # Same guard as a return, and for the same reason: the refund is money moving today, and a closed month must
@@ -1173,10 +1276,63 @@ def refund_sale(sale_id: int, db: Session, current_user: User, reason: Optional[
         )
         db.commit()
         db.refresh(sale)
-        return serialize_sale(sale, current_user)
+        return serialize_sale(sale, current_user, shop=sale_identity(db, sale))
 
 
-def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User, lang: Optional[str] = None):
+RECEIPT_PRINTED = "receipt_printed"
+
+
+def _receipt_prints(db: Session, sale_id: int) -> int:
+    """How many times this invoice's receipt has been printed or downloaded. The audit log is the record: who printed
+    it, when and how many copies, on the sale itself, so the pharmacy can say which paper is the original (#1700)."""
+    from app.models import AuditLog
+
+    return int(db.query(func.count(AuditLog.id)).filter(
+        AuditLog.action == RECEIPT_PRINTED, AuditLog.entity_type == "sale", AuditLog.entity_id == str(sale_id)
+    ).scalar() or 0)
+
+
+def _record_print(db: Session, current_user: User, sale_id: int, copies: int, reprint: bool) -> int:
+    log_audit(db, RECEIPT_PRINTED, "sale", str(sale_id),
+              json.dumps({"copies": int(copies), "reprint": bool(reprint)}), user=current_user)
+    db.commit()
+    return _receipt_prints(db, sale_id)
+
+
+def _refund_line(db: Session, sale: Sale, lang: str = "en") -> Optional[str]:
+    """What came back to the customer on a refunded invoice: the amount, the rail it went back on and the day.
+    A reprint that only says "Status: REFUNDED" above the original total leaves the customer unable to tell what he
+    got back (#1700). The wording lives in the paper module so the Arabic paper says it in Arabic, and the insurer's
+    own name is passed with it: on an insured invoice the company's share is a named part of the refund, not money the
+    customer was handed (#1708)."""
+    rows = db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).order_by(SaleReturn.id).all()
+    if not rows:
+        return None
+    insurer = ""
+    claim = getattr(sale, "claim", None)
+    company = getattr(claim, "company", None) if claim is not None else None
+    if company is not None:
+        if str(lang).lower() == "ar":
+            insurer = company.name_ar or company.name_en or ""
+        else:
+            insurer = company.name_en or company.name_ar or ""
+    return receipt_refund_line(rows, lang, insurer=insurer)
+
+
+def record_receipt_print(sale_id: int, copies: int, reprint: bool, db: Session, current_user: User) -> dict:
+    """Record one print of an invoice's receipt. The drawer is not touched here: printing paper moves no money, and a
+    reprint must not look like a transaction (#1700)."""
+    sale = db.query(Sale).filter(Sale.id == sale_id).first()
+    if not sale:
+        raise ApiError(404, "sale_not_found", "Sale not found.")
+    if not in_own_branch(current_user, sale.branch_id):
+        raise ApiError(404, "sale_not_found", "Sale not found.")
+    count = _record_print(db, current_user, sale_id, copies, reprint)
+    return {"sale_id": sale_id, "print_count": count, "is_copy": bool(reprint) or count > 1}
+
+
+def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User, lang: Optional[str] = None,
+                              copy: bool = False):
     # The branch is loaded because the printed seller block needs its address and its ETA identity.
     sale = (db.query(Sale).options(joinedload(Sale.items), joinedload(Sale.branch))
             .filter(Sale.id == sale_id).first())
@@ -1189,7 +1345,18 @@ def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User, lan
     # without anyone having to remember a parameter, and the seed's "en" keeps today's behaviour exactly.
     lang = lang or settings.get("default_language") or "en"
     from app.modules.finance.einvoice_service import receipt_eta
-    pdf_bytes = build_sale_receipt_pdf(sale, settings, eta=receipt_eta(sale, settings, db=db), lang=lang)
+    # The paper prints the identity frozen with the sale, not today's settings (#2245). A sale that predates the
+    # frozen row prints today's settings and carries the sentence that says so, because a reprint that silently shows
+    # today's identity is the defect the row exists to remove.
+    paper_settings, identity_note = paper_identity(db, SALE_RECEIPT, sale.id, settings, sale.branch, lang)
+    # A second print of one invoice is a copy and says so; the first download of a sale is its original (#1700).
+    prior = _receipt_prints(db, sale_id)
+    is_copy = copy or prior > 0
+    copy_line = receipt_copy_line(clock.now(), lang) if is_copy else None
+    pdf_bytes = build_sale_receipt_pdf(sale, paper_settings, eta=receipt_eta(sale, paper_settings, db=db), lang=lang,
+                                       identity_note=identity_note, copy_line=copy_line,
+                                       refund_line=_refund_line(db, sale, lang))
+    _record_print(db, current_user, sale_id, 1, is_copy)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

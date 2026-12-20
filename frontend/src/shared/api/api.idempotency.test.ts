@@ -67,7 +67,11 @@ describe('the screens that derive their own stable key still do', () => {
   const read = (relative: string) => fs.readFileSync(path.resolve(__dirname, relative), 'utf-8');
 
   it('the till keys a sale by its basket, so a second tap replays instead of selling again', () => {
-    expect(read('../../modules/pos/pages/POSPage.tsx')).toContain("'Idempotency-Key': basketKey(checkoutSalt, saleBody)");
+    // the key is still the basket's own: the sale builds it once into `saleKey` (it has to survive the answer going
+    // missing, so it cannot be rebuilt from a cart that may have moved on) and sends that
+    const till = read('../../modules/pos/pages/POSPage.tsx');
+    expect(till).toContain('saleKey = basketKey(checkoutSalt, saleBody)');
+    expect(till).toContain("'Idempotency-Key': saleKey");
   });
 
   it('the return screen keys a return by its open form', () => {

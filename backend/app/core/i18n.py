@@ -22,6 +22,10 @@ from starlette.requests import Request
 
 from app.shared.values import digits_ar
 
+# One message for both screens: a purchase is a receipt, not an expense and not a drawer payment.
+PURCHASE_NEEDS_RECEIPT = ("purchase_needs_receipt: buying stock is recorded by receiving its purchase order, not from "
+                          "here. Receiving creates the batch and moves the stock.")
+
 _AR_DAY_NAMES = {
     "Monday": "الاثنين",
     "Tuesday": "الثلاثاء",
@@ -44,6 +48,12 @@ _AR_STATUS_NAMES = {
 # trailing period where the router omits one). tests/test_error_i18n.py scans the
 # covered routers and fails when a static detail is missing here.
 EXACT: dict[str, str] = {
+    # A new medicine without the barcode printed on its pack, and a barcode-review answer that is neither of the
+    # two the screen offers (#1737). The pack's own number is the thing the pharmacist has in hand.
+    "A printed barcode is required. Choose 'no barcode on the pack' to have one generated.":
+        "باركود العلبة المطبوع مطلوب. لو العلبة مفيهاش باركود اختار «مفيش باركود على العلبة» ويتولّد كود داخلي.",
+    "Action must be 'kept' or 'replaced'.":
+        "الرد على مراجعة الباركود لازم يكون «احتفظ بيه» أو «بدّله بكود داخلي».",
     # A refusal the server used to send as the text of its own exception (`str(exc)`): the driver, pg_dump or a
     # library message reached the pharmacist. The sentence is fixed here, and the exception goes to the server log.
     "Another sale took this stock at the same moment. Check the quantity and try again.":
@@ -189,6 +199,8 @@ EXACT: dict[str, str] = {
     "Give the drawer a name.": "ادّي الدرج اسم.",
     "That drawer has no open shift in this branch.": "الدرج ده مفيش عليه شفت مفتوح في الفرع.",
     "That drawer belongs to someone else. Open a shift on your own drawer, or choose your own drawer.": "الدرج ده بتاع حد تاني. افتح وردية على درجك أنت، أو اختار درجك.",
+    "Cash goes into the drawer: open a shift on your drawer before taking a cash payment from the customer.": "الكاش بيتحط في الدرج. افتح وردية على درجك قبل ما تسجل دفعة كاش من العميل.",
+    "return_wrong_branch: this sale was made in another branch. The refund has to come out of the drawer that took the money, in that branch.": "return_wrong_branch: الفاتورة دي اتعملت في فرع تاني. المرتجع لازم يخرج من الدرج اللي استلم الفلوس، في الفرع ده.",
     "This record belongs to another drawer.": "السجل ده تابع لدرج تاني.",
     "Open a shift for this branch before recording a sale.": "افتح شفت للفرع ده قبل ما تسجل بيع.",
     "A member of this shift is already in another open shift.": "في عضو من الشفت ده موجود في شفت مفتوح تاني.",
@@ -391,6 +403,9 @@ EXACT: dict[str, str] = {
     "Your role cannot see insurance companies.": "دورك مش مسموح له يشوف شركات التأمين.",
     "The amount must be at least 0.01.": "المبلغ لازم يكون 0.01 على الأقل.",
     "Method must be bank, cash or cheque.": "طريقة الدفع لازم تكون تحويل بنكي أو كاش أو شيك.",
+    # a purchase is a receipt, not an expense or a drawer payment
+    PURCHASE_NEEDS_RECEIPT: "purchase_needs_receipt: شراء بضاعة بيتسجل من استلام أمر الشراء، مش من هنا. "
+                            "الاستلام هو اللي بيعمل الدفعة ويحدّث المخزون.",
     # suppliers, purchase orders, supplier prices (purchasing module)
     "Permission denied. You do not have purchasing access.": "مش مسموح. مفيش عندك صلاحية المشتريات.",
     "Purchase order not found.": "أمر الشراء غير موجود.",
@@ -455,6 +470,7 @@ EXACT: dict[str, str] = {
 # Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
 # filled from the match groups in order). Day names are re-mapped to Arabic.
 PATTERNS: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"^This adjustment moves ([\d.,]+) of stock value, over the owner's limit\. The owner has to record it\.$"), "التسوية دي بتحرّك مخزون بقيمة {0}، أكبر من حد المالك. لازم المالك يسجّلها بنفسه."),
     (re.compile(r"^Backup file failed its integrity check: (.+)$"), "النسخة فشلت في فحص السلامة: {0}"),
     (re.compile(r"^VAT treatment must be one of (.+); got (.+)\.$"), "نوع ضريبة القيمة المضافة لازم يكون واحد من {0}؛ جالك {1}."),
     (re.compile(r"^(.+) is not a reason for (\w+); use one of (.+)\.$"), "{0} مش سبب صالح لـ {1}؛ استخدم واحد من {2}."),
@@ -500,6 +516,8 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Lot '(.+)' already has a batch in this branch expiring on (\d{2}/\d{2}/\d{4})\. Choose a different expiry date for this batch, or correct that one instead\.$"), "التشغيلة '{0}' فيها بالفعل دفعة في الفرع ده بتنتهي في {1}. اختار تاريخ انتهاء تاني للدفعة دي، أو صحّح الدفعة التانية."),
     (re.compile(r"^Batch '(.+)' with expiry (\d{2}/\d{2}/\d{4}) already exists for this medicine at this branch\. Add the stock to that batch, or use the expiry date printed on the box\.$"), "التشغيلة '{0}' بتاريخ انتهاء {1} موجودة بالفعل لنفس الدواء في الفرع ده. ضيف الكمية على الدفعة دي، أو استخدم تاريخ الانتهاء اللي على العلبة."),
     (re.compile(r"^Medicine #(\d+) not found\.$"), "الدواء رقم {0} مش موجود."),
+    # a lot with no supplier cannot go back to one (#1787): the refusal names the lot and the way out
+    (re.compile(r"^Batch (.+) has no supplier on it; nothing could be credited\. Dispose of it instead, so the loss is recorded\.$"), "الدفعة {0} ملهاش مورد، فمفيش حد هيتسجل له رصيد. اعملها إعدام بدل كده عشان الخسارة تتسجل."),
     # customers: a payment bigger than the debt, a bad date range, a bad list limit
     (re.compile(r"^The customer owes ([\d.]+); cannot take more\.$"), "العميل عليه {0}؛ مش ممكن تستلم أكتر من كده."),
     (re.compile(r"^The customer owes ([\d.]+); cannot write off more\.$"), "العميل عليه {0}؛ مش ممكن تشطب أكتر من كده."),
@@ -508,6 +526,11 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^This customer already has an active policy with this company \(policy #(\d+)\)\. Edit that one, or switch it off first\.$"), "العميل عنده وثيقة نشطة بالفعل مع الشركة دي (وثيقة #{0}). عدّل الوثيقة الموجودة أو وقّفها الأول."),
     (re.compile(r"^A drawer can only be named for a cash settlement\.$"), "الصندوق بيتحدد للدفعة الكاش بس."),
     (re.compile(r"^The named drawer is not open\.$"), "الصندوق اللي اخترته مش مفتوح."),
+    # a settlement taken back (#1981): the reason, the missing row, the second attempt, the closed drawer
+    (re.compile(r"^Give a reason for reversing this settlement\.$"), "اكتب سبب عكس التسوية دي."),
+    (re.compile(r"^No such settlement for this company\.$"), "مفيش تسوية بالرقم ده للشركة دي."),
+    (re.compile(r"^This settlement was already reversed\.$"), "التسوية دي اتعكست بالفعل."),
+    (re.compile(r"^The drawer of shift #(.+?) is closed; reopen it before reversing this cash settlement\.$"), "صندوق وردية #{0} مقفول؛ افتحه تاني قبل ما تعكس الدفعة الكاش دي."),
     # the returns path (#1710): the medicine, how many are coming back and how many can, in Arabic digits
     (re.compile(r"^Cannot return (\d+) tablets of (.+): only (\d+) left to return\.$"), "{1}: مينفعش ترجّع {d0} حبة. اللي لسه ممكن يترجع من الفاتورة دي {d2} حبة بس."),
     (re.compile(r"^(from|to) must be YYYY-MM-DD\.$"), "{0} لازم يكون بالصيغة YYYY-MM-DD."),

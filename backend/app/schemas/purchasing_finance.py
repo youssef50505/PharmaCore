@@ -2,6 +2,7 @@ import re
 from datetime import date, datetime
 from typing import List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from decimal import Decimal
 from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required
 
 
@@ -52,7 +53,7 @@ class SupplierUpdate(_Base):
 class PurchaseOrderItemIn(_Base):
     medicine_id: int
     quantity_ordered: int = Field(gt=0, le=MAX_QUANTITY)
-    unit_cost: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    unit_cost: Decimal = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     # the unit the quantity is ordered in; a purchase order is a box order (receiving books a batch in boxes)
     unit: str = Field(default="box", max_length=10)
 
@@ -62,7 +63,7 @@ class PurchaseOrderCreate(_Base):
     branch_id: int
     expected_date: Optional[date] = None
     notes: str = Field(default="", max_length=2000)
-    tax_amount: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)  # input VAT from the supplier invoice; unit costs are net of it
+    tax_amount: Optional[Decimal] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)  # input VAT from the supplier invoice; unit costs are net of it
     items: List[PurchaseOrderItemIn] = Field(max_length=500)
 
 
@@ -72,9 +73,9 @@ class ReceivePOItemIn(_Base):
     batch_number: str = Field(min_length=1, max_length=80)
     manufacture_date: Optional[date] = None
     expiry_date: date
-    batch_selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    batch_selling_price: Optional[Decimal] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     update_default_selling_price: bool = False
-    new_default_selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    new_default_selling_price: Optional[Decimal] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     # the same explicit switch the medicine form carries: past the shop's limit only the owner can say yes, and a
     # receipt is no more a way around that than an edit is (#1969)
     approve_price_change: bool = False
@@ -100,7 +101,7 @@ class SupplierPaymentIn(_Base):
     # A sub-piastre amount is refused at the page, where the person is told "two decimals at most", and rounded
     # half-up here by design (decided 2026-12-06, see tests/test_finance_page_api.py): the human never gets a
     # silent round, and the API keeps the documented edge a script or an integration already relies on.
-    amount: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
+    amount: Decimal = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
     # lengths match the SupplierPayment columns, so a long value is a clean 422 and not a database error
     payment_method: str = Field(default="bank_transfer", max_length=40)
     reference_no: str = Field(default="", max_length=80)
@@ -118,7 +119,7 @@ class ExpenseCreate(_Base):
     branch_id: int
     category: str = Field(min_length=1, max_length=60)
     description: str = Field(min_length=1, max_length=255)
-    amount: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
+    amount: Decimal = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
     payment_method: str = Field(default="cash", max_length=40)
     shift_id: Optional[int] = None  # the drawer the cash came out of; left out, the open drawer of the branch is used
     expense_date: Optional[date] = None
@@ -129,7 +130,7 @@ class ExpenseCreate(_Base):
 
 class SupplierPriceIn(_Base):
     medicine_id: int
-    unit_price: float = Field(ge=0.005, le=MAX_MONEY, allow_inf_nan=False)  # below half a piastre it would store as 0.00, the "cheapest" quote
+    unit_price: Decimal = Field(ge=0.005, le=MAX_MONEY, allow_inf_nan=False)  # below half a piastre it would store as 0.00, the "cheapest" quote
     lead_days: int = Field(default=0, ge=0, le=365)
     min_order_qty: int = Field(default=1, ge=1, le=1000000)
 

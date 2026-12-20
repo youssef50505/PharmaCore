@@ -11,6 +11,6 @@ export const INVENTORY_ERRORS: Record<string, [string, string]> = {
   stocktake_duplicate_batch: ['نفس التشغيلة موجودة مرتين في الجرد بكميات مختلفة.', 'The same batch appears twice in the count with different quantities.'],
   count_empty: ['اعمل سكان لصنف واحد على الأقل قبل اعتماد الجرد.', 'Scan at least one item before applying the count.'],
   count_not_found: ['الجرد ده مش موجود.', 'Stock count not found.'],
-  medicine_not_found: ['مفيش دواء بالباركود ده.', 'No medicine has this barcode.'],
+  medicine_not_found: ['لا يوجد دواء بالباركود ده.', 'No medicine has this barcode.'],
   branch_forbidden: ['تقدر تشتغل في فرعك بس.', 'You can only work in your own branch.'],
 };

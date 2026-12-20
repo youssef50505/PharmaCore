@@ -40,12 +40,23 @@ def assert_expense_day_open(db: Session, day: Optional[date], message: Optional[
         raise ApiError(409, "period_closed", message or "This accounting month is closed. Reopen it (with a reason) before changing it.")
 
 
-def _summary(db: Session, first: date, next_first: date) -> dict:
+def period_summary(db: Session, first: date, next_first: date) -> dict:
+    """The month's figures as `close_month` stores them: revenue, tax, cogs, the ledger's net income and both totals.
+
+    Public because a month closed before the freeze existed is frozen by `scripts/backfill_period_journal.py` with the
+    same figures the close would compute today: a second implementation of them would drift from this one, and the two
+    would then disagree about the same month."""
     last = next_first - timedelta(days=1)
     tb = ledger.trial_balance(ledger.journal(db, first, last))
     t = totals(sale_effects(db, datetime.combine(first, datetime.min.time()), datetime.combine(next_first, datetime.min.time())))
+    # The three figures the VAT return is filed on, frozen with the month (#1889). Only the output tax used to be kept
+    # (as `tax_net`), so a rule fix that moved the input VAT left the filed return saying one thing and today's
+    # calculation another, with nothing to compare them against.
+    vat = ledger.vat_figures(db, first, last)
     return {"revenue": money_float(t["revenue"]), "tax_net": money_float(t["tax"]), "cogs": money_float(t["cogs"]),
-            "net_income": tb["net_income"], "total_debit": tb["total_debit"], "total_credit": tb["total_credit"]}
+            "net_income": tb["net_income"], "total_debit": tb["total_debit"], "total_credit": tb["total_credit"],
+            "output_vat": money_float(vat["output_vat"]), "input_vat": money_float(vat["input_vat"]),
+            "net_vat_payable": money_float(vat["net_vat_payable"])}
 
 
 def _correction(db: Session, month: str, summary: dict) -> Optional[dict]:
@@ -108,7 +119,7 @@ def close_month(db: Session, user: User, month: str, note: str) -> dict:
                 f"وردية رقم {open_shift.id} لسه مفتوحة من {open_shift.opened_at.date().isoformat()}؛ اقفلها الأول قبل قفل الشهر. "
                 f"(Shift #{open_shift.id} is still open since {open_shift.opened_at.date().isoformat()}; close it before closing the month.)",
             )
-        row = AccountingPeriodClose(month=month, closed_by=user.id, note=(note or "")[:255], summary=json.dumps(_summary(db, first, next_first)))
+        row = AccountingPeriodClose(month=month, closed_by=user.id, note=(note or "")[:255], summary=json.dumps(period_summary(db, first, next_first)))
         db.add(row)
         log_audit(db, "PERIOD_CLOSED", "accounting_period", month, f"closed {month}", user=user)
         db.commit()

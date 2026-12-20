@@ -89,7 +89,12 @@ def _point_the_app_at_the_races_database() -> None:
     _original["DATABASE_URL"] = os.environ.get("DATABASE_URL")
     _original["engine"] = _db.engine
     _original["SessionLocal"] = _db.SessionLocal
-    _original["modules"] = {name: getattr(sys.modules[name], "engine", None)
+    # `engine` AND `SessionLocal`: a module that did `from app.core.database import SessionLocal` keeps its own
+    # reference to the sessionmaker, and rebinding only the engine left it opening sessions on the shard's database
+    # while the tests read this file's. In the suite that database already held the tables, so the lifespan's seed
+    # ran; alone it is empty and the app died at startup with `relation "branches" does not exist` (#2680).
+    _original["modules"] = {name: (getattr(sys.modules[name], "engine", None),
+                                   getattr(sys.modules[name], "SessionLocal", None))
                             for name in _ENGINE_MODULES if name in sys.modules}
     races = create_engine(base.set(database=_races_name()), future=True, **_db.engine_options(False))
     _original["races_engine"] = races
@@ -98,6 +103,8 @@ def _point_the_app_at_the_races_database() -> None:
     _db.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=races, future=True)
     for name in _original["modules"]:
         setattr(sys.modules[name], "engine", races)
+        if _original["modules"][name][1] is not None:
+            setattr(sys.modules[name], "SessionLocal", _db.SessionLocal)
 
 
 def _give_everything_back() -> None:
@@ -116,9 +123,11 @@ def _give_everything_back() -> None:
                 _db.engine = _original["engine"]
             if _original.get("SessionLocal") is not None:
                 _db.SessionLocal = _original["SessionLocal"]
-            for name, eng in (_original.get("modules") or {}).items():
+            for name, (eng, session) in (_original.get("modules") or {}).items():
                 if name in sys.modules:
                     setattr(sys.modules[name], "engine", eng)
+                    if session is not None:
+                        setattr(sys.modules[name], "SessionLocal", session)
             if _original.get("DATABASE_URL") is None:
                 os.environ.pop("DATABASE_URL", None)
             else:

@@ -5,6 +5,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { formatNum, formatPct } from '@/shared/i18n/i18n';
 import { formatMonthKey } from '@/shared/i18n/dateFormat';
 import { isOwnerRole } from '@/shared/lib/roles';
+import { MonthField } from '@/shared/ui/MonthField';
 
 // Every category an expense can carry: the picker's set, plus damage_loss which stock damage and expired-batch
 // disposals book automatically. Without a label here the P&L showed the raw key ("damage_loss") in both languages.
@@ -75,7 +76,7 @@ export const ProfitLoss: React.FC = () => {
           <p className="text-xs text-slate-500">{ar ? 'الإيرادات (بدون الضريبة) ناقص تكلفة البضاعة ناقص المصروفات والمرتبات' : 'Revenue (net of tax) less cost of goods sold less expenses and payroll'}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 print:hidden">
-          <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+          <MonthField ariaLabel={ar ? 'الشهر' : 'Month'} value={month} onChange={(v) => v && setMonth(v)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
           {(['pdf', 'xlsx'] as const).map((f) => (
             <button key={f} onClick={() => download(f)} className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer">
               <FileDown className="w-4 h-4 text-teal-700" />

@@ -34,7 +34,8 @@ function stubServer(settings: Record<string, string>) {
       if (url.includes('/api/sales/line-price')) {
         const params = new URL(url, 'http://till.local').searchParams;
         const quantity = Number(params.get('quantity') || 0);
-        return Promise.resolve(json(200, { unit_price: 100, line_total: 100 * quantity }));
+        const branch_id = Number(new URL(url, 'http://till.local').searchParams.get('branch_id'));
+        return Promise.resolve(json(200, { unit_price: 100, line_total: 100 * quantity, branch_id }));
       }
       if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED]));
       if (url.includes('/api/sales') && method === 'POST') {

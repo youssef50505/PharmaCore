@@ -273,6 +273,49 @@ describe('LoopbackServer version refusal', () => {
     expect(JSON.parse(read.body)).toMatchObject({ ok: true });
   });
 
+  it('refuses the money the till gives back too: a return against an invoice, a refund, a handover and a customer payment', async () => {
+    const distDir = makeFrontendFixture();
+    const seen: string[] = [];
+    const mockApi = http.createServer((req, res) => {
+      seen.push(req.url || '');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, path: req.url }));
+    });
+    await new Promise<void>((resolve) => mockApi.listen(0, '127.0.0.1', () => resolve()));
+    const apiPort = (mockApi.address() as net.AddressInfo).port;
+    cleanups.push(() => new Promise<void>((resolve) => mockApi.close(() => resolve())));
+
+    const detail = 'السيرفر على إصدار 2.1.0 والبرنامج على إصدار 2.0.10. حدّث البرنامج عشان تقدر تبيع، أو كلّم مسؤول النظام.';
+    const loopback = new LoopbackServer({
+      frontendDist: distDir,
+      getApiTarget: () => `http://127.0.0.1:${apiPort}`,
+      preferredPort: 0,
+      monitor: stubMonitor('version_mismatch', detail) as never,
+    });
+    const port = await loopback.start();
+    cleanups.push(() => loopback.stop());
+
+    // every path the till actually uses to take money back, plus the drawer's cash handover and a payment on an
+    // account: the two-entry list this replaces (`/api/sales`, `/api/returns`) let all of these through to a server
+    // on another major.minor, so a pharmacy that could not sell could still refund
+    const moneyOut = ['/api/sales/9/returns', '/api/sales/9/refund', '/api/sales/9/delivery/remit', '/api/customers/4/payments'];
+    for (const p of moneyOut) {
+      const r = await httpPost(`http://127.0.0.1:${port}${p}`);
+      expect(r.status, p).toBe(409);
+      const body = JSON.parse(r.body) as Record<string, string>;
+      expect(body.code, p).toBe('client_version_mismatch');
+      // money the other way is told so: "update so you can sell" is the wrong sentence for a customer asking for
+      // their money back
+      expect(body.detail_ar, p).toContain('مرتجع');
+    }
+    expect(seen).toEqual([]); // not one of them reached the server
+
+    // the sale itself keeps the shell's own stored sentence, unchanged
+    const sale = await httpPost(`http://127.0.0.1:${port}/api/sales`);
+    expect(JSON.parse(sale.body).detail).toBe(detail);
+    expect(seen).toEqual([]);
+  });
+
   it('forwards the sale when the builds are compatible', async () => {
     const distDir = makeFrontendFixture();
     const mockApi = http.createServer((req, res) => {

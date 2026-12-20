@@ -8,12 +8,12 @@ Rules: one row per party ever (a second post of the same amount is skipped, a di
 `correct_party_opening`, which needs a reason and is audited as a warning). Every change writes a new version of the
 opening ledger totals; earlier versions stay."""
 from datetime import date
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core.errors import ApiError
 from app.core.security import log_audit
 from app.models import Customer, OpeningBalance, PartyOpeningBalance, Supplier, User

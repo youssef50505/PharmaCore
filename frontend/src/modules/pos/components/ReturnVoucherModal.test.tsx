@@ -87,6 +87,25 @@ describe('ReturnVoucherModal', () => {
     expect(screen.getByText(/19011/)).toBeInTheDocument();
   });
 
+  it('prints the tax number the return carries, not the settings snapshot the till opened with (#2109)', () => {
+    // The owner changes the tax number while a terminal is open. The snapshot the page took at load is newer than
+    // the return, and the voucher is a document: it prints what the server wrote with the return.
+    render(
+      <AppProvider>
+        <ReturnVoucherModal
+          ret={{ ...RET, shop: { tax_number: '999-888-777', pharmacy_name_en: 'Pharmacy Now' } }}
+          shop={{ tax_number: '111-222-333', pharmacy_name_en: 'Pharmacy Then' }}
+          onClose={vi.fn()}
+        />
+      </AppProvider>
+    );
+    const text = document.body.textContent || '';
+    expect(text).toContain('999-888-777');
+    expect(text).not.toContain('111-222-333');
+    expect(text).toContain('Pharmacy Now');
+    expect(text).not.toContain('Pharmacy Then');
+  });
+
   it('prints no empty tax line when the settings hold no number', () => {
     setup();
     expect(screen.queryByTestId('voucher-shop-tax')).not.toBeInTheDocument();

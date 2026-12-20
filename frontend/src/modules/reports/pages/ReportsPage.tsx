@@ -13,6 +13,7 @@ import { VatTreatmentPanel } from '@/modules/reports/components/VatTreatmentPane
 import { VatReturnPanel } from '@/modules/reports/components/VatReturnPanel';
 import { localIsoDate, localIsoMonth } from '@/shared/i18n/localDate';
 import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
+import { MonthField } from '@/shared/ui/MonthField';
 
 const REPORT_EXPORTS = [
   { id: 'sales', en: 'Sales & Profit Report', ar: 'تقرير المبيعات والأرباح' },
@@ -217,7 +218,7 @@ export const ReportsPage: React.FC = () => {
             <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex flex-col justify-between gap-2.5 min-w-0">
               <div className="text-xs font-bold text-slate-800 flex flex-wrap items-center justify-between gap-2">
                 <span>{lang === 'ar' ? 'تقرير الحضور (شيت المرتبات)' : 'Attendance (payroll sheet)'}</span>
-                <input type="month" aria-label={lang === 'ar' ? 'الشهر' : 'Month'} value={attMonth} onChange={(e) => setAttMonth(e.target.value)} className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-normal bg-white" />
+                <MonthField ariaLabel={lang === 'ar' ? 'الشهر' : 'Month'} value={attMonth} onChange={(v) => setAttMonth(v)} className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-normal bg-white" />
               </div>
               <div className="flex items-center justify-end gap-1.5 shrink-0">
                 <button
@@ -285,8 +286,9 @@ export const ReportsPage: React.FC = () => {
       {/* Summary KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
-          <div className="text-xs text-slate-500">{lang === 'ar' ? 'إجمالي المبيعات' : 'Total Revenue'}</div>
+          <div className="text-xs text-slate-500">{lang === 'ar' ? 'إجمالي المبيعات (شامل الضريبة)' : 'Total Revenue (incl. VAT)'}</div>
           <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">{money(sum.total_sales)}</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">{lang === 'ar' ? 'بعد الخصومات، وشامل الضريبة اللي اتحصّلت' : 'After discounts, including the VAT collected'}</div>
           {delta('total_sales')}
         </div>
         {sum.total_profit !== undefined && (
@@ -307,6 +309,16 @@ export const ReportsPage: React.FC = () => {
           {delta('avg_ticket')}
         </div>
       </div>
+
+      {/* What each total includes. The summary is gross of the VAT and the medicine table is net of it, so they differ
+          by the tax the shop only collects: a reader comparing the two must not have to work that out. */}
+      {sum.tax_collected !== undefined && (
+        <div className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" data-testid="sales-basis-note">
+          {lang === 'ar'
+            ? `المبيعات فوق شامل الضريبة: ${money(sum.tax_collected)} ضريبة قيمة مضافة اتحصّلت في الفترة. المبيعات لكل صنف تحت من غير الضريبة، عشان كده إجماليها ${money(sum.sales_excluding_tax)}.`
+            : `The revenue above includes VAT: ${money(sum.tax_collected)} was collected for the period. The per-medicine revenue below excludes it, so it totals ${money(sum.sales_excluding_tax)}.`}
+        </div>
+      )}
 
       {/* Daily sales and profit */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5">
@@ -352,7 +364,7 @@ export const ReportsPage: React.FC = () => {
               <tr>
                 <th scope="col" className="px-4 py-3 text-start">{lang === 'ar' ? 'الصنف' : 'Medicine'}</th>
                 <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الكمية' : 'Qty sold'}</th>
-                <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الإيراد' : 'Revenue'}</th>
+                <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الإيراد (من غير الضريبة)' : 'Revenue (excl. VAT)'}</th>
                 {canSeeProfit && <th scope="col" className="px-4 py-3 text-end hidden sm:table-cell">{lang === 'ar' ? 'الربح' : 'Profit'}</th>}
               </tr>
             </thead>
@@ -368,7 +380,7 @@ export const ReportsPage: React.FC = () => {
                 </tr>
               ))}
               {(!medData?.rows || medData.rows.length === 0) && (
-                <tr><td colSpan={canSeeProfit ? 4 : 3} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'مفيش مبيعات في الفترة دي' : 'No sales in this period.'}</td></tr>
+                <tr><td colSpan={canSeeProfit ? 4 : 3} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'لا توجد مبيعات في الفترة دي' : 'No sales in this period.'}</td></tr>
               )}
             </tbody>
             {(medData?.rows?.length ?? 0) > 0 && (
@@ -447,7 +459,7 @@ export const ReportsPage: React.FC = () => {
                 </tr>
               ))}
               {(!expiryData?.rows || expiryData.rows.length === 0) && (
-                <tr><td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'مفيش دفعات منتهية أو قريبة الانتهاء' : 'No expired or near-expiry batches.'}</td></tr>
+                <tr><td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'لا توجد دفعات منتهية أو قريبة الانتهاء' : 'No expired or near-expiry batches.'}</td></tr>
               )}
             </tbody>
           </table>
@@ -621,7 +633,7 @@ export const ReportsPage: React.FC = () => {
                   </tr>
                 ))}
                 {(!empData?.employees || empData.employees.length === 0) && (
-                  <tr><td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'مفيش مبيعات في الفترة دي' : 'No sales in this period.'}</td></tr>
+                  <tr><td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'لا توجد مبيعات في الفترة دي' : 'No sales in this period.'}</td></tr>
                 )}
               </tbody>
               {empData?.employees?.length > 0 && (

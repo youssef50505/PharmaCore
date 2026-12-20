@@ -113,6 +113,69 @@ def preview(db: Session, current_user: User, source_id: int, target_id: int) -> 
     }
 
 
+def _merge_pair(db: Session, source_id: int, target_id: int) -> tuple[Customer, Customer]:
+    """The two cards, locked for the write, and both still open."""
+    source = db.query(Customer).filter(Customer.id == source_id).with_for_update().first()
+    target = db.query(Customer).filter(Customer.id == target_id).with_for_update().first()
+    if not source or not target:
+        raise ApiError(404, "customer_not_found", "Customer not found.")
+    for card, side in ((source, "source"), (target, "target")):
+        if not card.is_active:
+            raise ApiError(409, "customer_merge_inactive_card", f"The {side} card is inactive; there is nothing to join.")
+    return source, target
+
+
+def _move_rows(db: Session, source: Customer, target: Customer) -> None:
+    """Everything that points at the duplicate now points at the card that stays."""
+    db.query(Sale).filter(Sale.customer_id == source.id).update({Sale.customer_id: target.id}, synchronize_session=False)
+    db.query(CustomerPayment).filter(CustomerPayment.customer_id == source.id).update(
+        {CustomerPayment.customer_id: target.id}, synchronize_session=False)
+    db.query(CustomerPolicy).filter(CustomerPolicy.customer_id == source.id).update(
+        {CustomerPolicy.customer_id: target.id}, synchronize_session=False)
+    db.query(HeldInvoice).filter(HeldInvoice.customer_id == source.id).update(
+        {HeldInvoice.customer_id: target.id}, synchronize_session=False)
+    # an invoice-less return that settled part of the balance belongs to the card that stays, or the statement
+    # it explains would lose the line while the balance it lowered moved (#1711)
+    db.query(SaleReturn).filter(SaleReturn.customer_id == source.id).update(
+        {SaleReturn.customer_id: target.id}, synchronize_session=False)
+
+
+def _merge_opening_balance(db: Session, source: Customer, target: Customer) -> None:
+    """One opening balance per party: two become one, with the two amounts added."""
+    src_open = db.query(PartyOpeningBalance).filter_by(kind="customer", party_id=source.id).first()
+    if src_open is None:
+        return
+    tgt_open = db.query(PartyOpeningBalance).filter_by(kind="customer", party_id=target.id).first()
+    if tgt_open is None:
+        src_open.party_id = target.id
+    else:
+        tgt_open.amount = D(tgt_open.amount or 0) + D(src_open.amount or 0)
+        db.delete(src_open)
+
+
+def _merge_balances(source: Customer, target: Customer) -> None:
+    """The money and the points move onto the card that stays, and the duplicate is retired."""
+    target.debt_balance = D(target.debt_balance or 0) + D(source.debt_balance or 0)
+    source.debt_balance = 0
+    target.loyalty_points = int(target.loyalty_points or 0) + int(source.loyalty_points or 0)
+    source.loyalty_points = 0
+    # The duplicate is never deleted: it is set inactive, which takes it out of the list and leaves a
+    # record of what it was, and every invoice it held is now on the card that stays.
+    source.is_active = False
+
+
+def _audit_merge(db: Session, current_user: User, source: Customer, target: Customer,
+                 src_copy: dict, tgt_copy: dict, plan: dict) -> None:
+    """One line, with a full copy of both cards as they were, naming who merged whom."""
+    log_audit(
+        db, "CUSTOMER_MERGED", "customer", str(source.id),
+        json.dumps({"source": src_copy, "target": tgt_copy, "moved": plan,
+                    "merged_by": getattr(current_user, "username", ""), "into": target.id},
+                   ensure_ascii=False, default=str),
+        user=current_user,
+    )
+
+
 def merge(db: Session, current_user: User, source_id: int, target_id: int, snapshot: str) -> dict:
     """Join `source_id` into `target_id`. The snapshot is the preview the admin read; anything else is refused."""
     _require_admin(current_user)
@@ -122,57 +185,17 @@ def merge(db: Session, current_user: User, source_id: int, target_id: int, snaps
         raise ApiError(400, "customer_merge_preview_required",
                        "Preview the merge first; the merge carries the snapshot of what was previewed.")
     with WRITE_LOCK:
-        source = db.query(Customer).filter(Customer.id == source_id).with_for_update().first()
-        target = db.query(Customer).filter(Customer.id == target_id).with_for_update().first()
-        if not source or not target:
-            raise ApiError(404, "customer_not_found", "Customer not found.")
-        for card, side in ((source, "source"), (target, "target")):
-            if not card.is_active:
-                raise ApiError(409, "customer_merge_inactive_card", f"The {side} card is inactive; there is nothing to join.")
+        source, target = _merge_pair(db, source_id, target_id)
         src_copy, tgt_copy = _card_copy(db, source), _card_copy(db, target)
         if _snapshot(src_copy, tgt_copy) != snapshot.strip():
             raise ApiError(409, "customer_merge_stale",
                            "One of the two cards changed after the preview. Preview the merge again.")
         plan = _plan(db, source, target)
 
-        # Everything that points at the duplicate now points at the card that stays.
-        db.query(Sale).filter(Sale.customer_id == source.id).update({Sale.customer_id: target.id}, synchronize_session=False)
-        db.query(CustomerPayment).filter(CustomerPayment.customer_id == source.id).update(
-            {CustomerPayment.customer_id: target.id}, synchronize_session=False)
-        db.query(CustomerPolicy).filter(CustomerPolicy.customer_id == source.id).update(
-            {CustomerPolicy.customer_id: target.id}, synchronize_session=False)
-        db.query(HeldInvoice).filter(HeldInvoice.customer_id == source.id).update(
-            {HeldInvoice.customer_id: target.id}, synchronize_session=False)
-        # an invoice-less return that settled part of the balance belongs to the card that stays, or the statement
-        # it explains would lose the line while the balance it lowered moved (#1711)
-        db.query(SaleReturn).filter(SaleReturn.customer_id == source.id).update(
-            {SaleReturn.customer_id: target.id}, synchronize_session=False)
-
-        # One opening balance per party: two become one, with the two amounts added.
-        src_open = db.query(PartyOpeningBalance).filter_by(kind="customer", party_id=source.id).first()
-        if src_open is not None:
-            tgt_open = db.query(PartyOpeningBalance).filter_by(kind="customer", party_id=target.id).first()
-            if tgt_open is None:
-                src_open.party_id = target.id
-            else:
-                tgt_open.amount = D(tgt_open.amount or 0) + D(src_open.amount or 0)
-                db.delete(src_open)
-
-        target.debt_balance = D(target.debt_balance or 0) + D(source.debt_balance or 0)
-        source.debt_balance = 0
-        target.loyalty_points = int(target.loyalty_points or 0) + int(source.loyalty_points or 0)
-        source.loyalty_points = 0
-        # The duplicate is never deleted: it is set inactive, which takes it out of the list and leaves a
-        # record of what it was, and every invoice it held is now on the card that stays.
-        source.is_active = False
-
-        log_audit(
-            db, "CUSTOMER_MERGED", "customer", str(source.id),
-            json.dumps({"source": src_copy, "target": tgt_copy, "moved": plan,
-                        "merged_by": getattr(current_user, "username", ""), "into": target.id},
-                       ensure_ascii=False, default=str),
-            user=current_user,
-        )
+        _move_rows(db, source, target)
+        _merge_opening_balance(db, source, target)
+        _merge_balances(source, target)
+        _audit_merge(db, current_user, source, target, src_copy, tgt_copy, plan)
         db.commit()
     return {"status": "merged", "source_id": source_id, "target_id": target_id, "moved": plan["moves"],
             "after": plan["after"]}

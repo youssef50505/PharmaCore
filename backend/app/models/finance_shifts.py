@@ -94,6 +94,10 @@ class Shift(Base):
     reopened_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     reopened_at = Column(DateTime, nullable=True)
     reopen_reason = Column(String(255), default="")
+    # the cash left in the drawer when it was reopened, as the person standing at it stated it. NULL means nobody
+    # said: the drawer segment then starts at zero and the shift says the baseline was not counted, because a zero
+    # nobody measured must not read on the page like a zero somebody did (#2028)
+    reopen_counted_cash = Column(Money, nullable=True)
     # the figures the drawer was counted at, kept when a reopen wipes the live ones: the day sheet an owner
     # reviews shows the count and the variance it was closed on, while the drawer itself is open again
     last_closed_expected_cash = Column(Money, nullable=True)
@@ -233,6 +237,52 @@ class AccountingPeriodClose(Base):
     closed_at = Column(DateTime, default=local_now)
     note = Column(String(255), default="")
     summary = Column(Text, default="")
+
+
+class PeriodJournalEntry(Base):
+    """One journal entry of a month, stored as the ledger computed it when the month was frozen.
+
+    A closed month must print the figures it was closed with, whatever happens to the rows underneath it. These entries
+    are written by `scripts/backfill_period_journal.py`, for a month that was already closed when the script ran, and
+    `basis` says how they got there: `backfilled` for every row written so far, `closed` reserved for the entries a
+    close would write itself. `close_month` does not write them today - it stores `AccountingPeriodClose.summary`, and
+    that is what the reports of a closed month compare against - so a month closed normally has no rows here. Whether
+    a close should write the whole journal is the open decision in #1889, and until it is taken the VAT report says
+    which figures it cannot compare rather than printing a difference against nothing.
+
+    `lines` is JSON text - `[[account, debit, credit], ...]` - for the same reason `AccountingPeriodClose.summary` is:
+    one row per entry, read whole, never queried inside."""
+    __tablename__ = "period_journal_entries"
+
+    month = Column(String(7), primary_key=True)  # "2026-11"
+    seq = Column(Integer, primary_key=True)  # the entry's place inside the month
+    entry_date = Column(Date, nullable=False)
+    source = Column(String(32), default="")  # the record the entry came from: sales, purchases, expenses, ...
+    memo = Column(String(255), default="")
+    lines = Column(Text, default="")
+    basis = Column(String(16), nullable=False, default="closed")
+
+
+class PeriodJournalBackfillLog(Base):
+    """One row per run of `scripts/backfill_period_journal.py` and one per month it looked at.
+
+    A freeze that cannot be audited is a number nobody can defend. `action` says what the row is: `run` (the header of
+    a run: how many months were looked at, frozen and skipped), `froze` (the month's entries were written), `skipped`
+    (the month already had stored entries, so nothing changed) or `difference` (the summary stored at closing and the
+    figures computed at freeze time disagree: both are kept here with their delta, instead of one overwriting the
+    other). `run_at` is the day the freeze happened, which is what the periods page shows for a backfilled month."""
+    __tablename__ = "period_journal_backfill_log"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    run_id = Column(String(36), nullable=False, index=True)  # groups one run's rows
+    run_at = Column(DateTime, nullable=False, default=local_now)
+    month = Column(String(7), nullable=True)  # empty on the run header
+    action = Column(String(16), nullable=False)
+    entry_count = Column(Integer, nullable=True)
+    stored_summary = Column(Text, default="")
+    computed_summary = Column(Text, default="")
+    difference = Column(Text, default="")
+    note = Column(String(255), default="")
 
 
 class StatutorySettlement(Base):

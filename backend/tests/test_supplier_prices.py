@@ -17,12 +17,14 @@ _INHERITED = {n: None for n in dir(_Base) if n.startswith("test_")}
 class SupplierPriceTests(_Base):
     locals().update(_INHERITED)
 
-    def new_med(self, tag, min_stock=1000):
+    def new_med(self, tag, min_stock=1000, pack=None):
         """A medicine that had stock and is now empty: the reorder list only suggests medicines with batch rows
         (a never-stocked catalogue item has no demand behind a suggestion - the #188 rule, #1350)."""
         db = SessionLocal()
         try:
             m = Medicine(name_en=tag, name_ar="دواء", barcode=tag, category="x", dosage_form="Tablet", purchase_price=10, selling_price=20, min_stock=min_stock)
+            if pack:
+                m.strips_per_box, m.tablets_per_strip = pack
             db.add(m)
             db.flush()
             branch_id = db.query(Branch.id).order_by(Branch.id).first()[0]
@@ -77,6 +79,34 @@ class SupplierPriceTests(_Base):
         if ov2.status_code == 200:
             sg3 = next(x for x in ov2.json()["reorder_suggestions"] if x["medicine_id"] == med)
             self.assertIsNone(sg3["best_unit_price"])
+
+    def test_a_quote_carries_its_pack_and_its_per_tablet_price(self):
+        """#1740: two pack sizes of one drug are two catalogue rows, so the box price alone cannot compare them."""
+        small = self.new_med("SP-24", pack=(2, 12))   # 24 tablets a box
+        big = self.new_med("SP-30", pack=(3, 10))     # 30 tablets a box
+        sup = self.mk_supplier()
+        self.save(sup, small, 30.00)
+        self.save(sup, big, 32.00)
+        q24 = self.call("admin", "GET", f"/api/purchases/price-compare?medicine_id={small}").json()["quotes"][0]
+        q30 = self.call("admin", "GET", f"/api/purchases/price-compare?medicine_id={big}").json()["quotes"][0]
+        self.assertEqual((q24["unit_price"], q24["tablets_per_box"], q24["unit_price_per_tablet"]), (30.0, 24, 1.25))
+        self.assertEqual((q30["unit_price"], q30["tablets_per_box"], q30["unit_price_per_tablet"]), (32.0, 30, 1.0667))
+        # the box that looks cheaper is the dearer buy: 17% more per tablet
+        self.assertGreater((q24["unit_price_per_tablet"] - q30["unit_price_per_tablet"]) / q30["unit_price_per_tablet"], 0.17)
+        # the price list carries the same basis, so the two rows are comparable on one screen
+        listed = {r["medicine_id"]: r for r in self.call("admin", "GET", f"/api/suppliers/{sup}/prices").json()}
+        self.assertEqual(listed[small]["unit_price_per_tablet"], 1.25)
+        self.assertEqual(listed[big]["unit_price_per_tablet"], 1.0667)
+
+    def test_the_reorder_suggestion_carries_the_same_basis(self):
+        med = self.new_med("SP-REORDER", pack=(2, 12))
+        sup = self.mk_supplier()
+        self.save(sup, med, 30.00)
+        sg = next(x for x in self.call("admin", "GET", "/api/inventory/overview").json()["reorder_suggestions"]
+                  if x["medicine_id"] == med)
+        self.assertEqual(sg["best_unit_price"], 30.0)
+        self.assertEqual(sg["best_unit_price_per_tablet"], 1.25)
+        self.assertEqual(sg["best_tablets_per_box"], 24)
 
     def test_validation_and_roles(self):
         sup, med = self.mk_supplier(), self.new_med("SP4")

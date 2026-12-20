@@ -82,7 +82,10 @@ test.describe('POS sale and a lost connection', () => {
     await expect(page.getByText(/INV-/)).toHaveCount(0);
     await expect(page.getByText('Invoice items (1)')).toBeVisible(); // cart kept
     expect(await salesCount(request)).toBe(before + 1); // it really was booked
-    await page.keyboard.press('F9'); // the cashier taps again
+    // The answer never arrived, so the till does not hand the cart back as if nothing happened: it asks whether the
+    // sale went through, and only that answer sends anything again (#2026-12-12, owner decision).
+    await expect(page.getByTestId('pos-unconfirmed-sale')).toBeVisible();
+    await page.getByTestId('unconfirmed-not-recorded').click(); // the cashier checked and did not find it
     await expect(page.getByText(/INV-/).first()).toBeVisible({ timeout: 15_000 });
     expect(keys.length).toBe(2);
     expect(keys[0]).not.toBe('');
@@ -112,7 +115,10 @@ test.describe('POS sale and a lost connection', () => {
     await expect(page.getByText(/INV-/)).toHaveCount(0);
     await expect(page.getByText('Invoice items (1)')).toBeVisible();
     expect(await salesCount(request)).toBe(before);
-    await page.keyboard.press('F9');
+    // a 5xx is an unknown outcome too: the server may have committed before it answered. The cart is frozen and the
+    // cashier answers the question - "it did not" re-sends the same request under the same key.
+    await expect(page.getByTestId('pos-unconfirmed-sale')).toBeVisible();
+    await page.getByTestId('unconfirmed-not-recorded').click();
     await expect(page.getByText(/INV-/).first()).toBeVisible({ timeout: 15_000 });
     expect(await salesCount(request)).toBe(before + 1);
   });

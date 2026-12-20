@@ -13,6 +13,8 @@ from app.core.database import IS_SQLITE
 from app.models import Medicine, MedicineBatch, SequenceCounter, SystemSetting
 
 from app.shared.pdf import (  # noqa: F401  re-exported: existing imports keep using app.shared.services
+    seller_block,
+    seller_identity_rows,
     _resolve_font_dir,
     _register_fonts,
     shape_ar,
@@ -26,6 +28,8 @@ from app.shared.pdf import (  # noqa: F401  re-exported: existing imports keep u
     _return_receipt_rows,
     build_return_receipt_pdf,
     payment_label,
+    receipt_copy_line,
+    receipt_refund_line,
     build_sale_receipt_pdf,
     receipt_identity_rows,
     receipt_qr_drawing,
@@ -41,7 +45,9 @@ from app.shared.values import (  # noqa: F401  re-exported: every module imports
     D,
     allocate_money,
     digits_ar,
+    money_ar,
     money_float,
+    money_for_column,
     money_round,
     payment_terms_days,
     refund_tax_share_amount,
@@ -79,7 +85,13 @@ def next_sequence_number(db: Session, name: str, start_at: int = 1000) -> int:
 
 def get_settings_dict(db: Session) -> dict[str, str]:
     rows = db.query(SystemSetting).all()
-    return {r.key: r.value for r in rows}
+    settings = {r.key: r.value for r in rows}
+    # `batch_price` is no longer a policy the shop can choose (#2347). A database that still carries it is read as
+    # the medicine's own price here, at the one place every reader goes through, so no screen can offer the choice
+    # while the till keeps charging a lot price behind it.
+    if settings.get("pricing_policy") == "batch_price":
+        settings["pricing_policy"] = "default_price"
+    return settings
 
 
 MEDICINE_EDITABLE = ("name_en", "name_ar", "brand_name", "active_ingredient", "barcode", "category", "manufacturer", "dosage_form",
@@ -198,6 +210,7 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
         "brand_name": med.brand_name,
         "active_ingredient": med.active_ingredient,
         "barcode": med.barcode,
+        "barcode_kind": getattr(med, "barcode_kind", "printed"),
         "category": med.category,
         "manufacturer": med.manufacturer,
         "dosage_form": med.dosage_form,
@@ -205,6 +218,10 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
         "package_size": med.package_size,
         "purchase_price": med.purchase_price,
         "selling_price": med.selling_price,
+        # the till prices a cart line by line, so the treatment has to travel with the medicine: an exempt line
+        # carries none of the shop rate, and the till cannot know that from the price alone (#2163)
+        "tax_treatment": med.tax_treatment or "shop",
+        "tax_reason_code": med.tax_reason_code or "shop_default",
         # official public price from the price list; None until a list was loaded (the screen shows a dash)
         "official_price": med.official_price,
         "margin_percent": _margin_percent(med),

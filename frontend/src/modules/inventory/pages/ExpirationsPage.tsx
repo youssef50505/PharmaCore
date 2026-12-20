@@ -62,7 +62,7 @@ export const ExpirationsPage: React.FC = () => {
     const msg =
       action === 'dispose'
         ? pick('Confirm disposing this batch? Quantity will be set to 0 and logged as loss.', 'تأكيد إعدام التشغيلة دي؟ الكمية هتبقى صفر وهتتسجل كخسارة.')
-        : pick('Confirm returning this batch to supplier? Supplier balance will be credited.', 'تأكيد إرجاع التشغيلة دي للمورد؟ رصيد المورد هيتزود.');
+        : pick('Confirm returning this batch to supplier? Supplier balance will be credited.', 'تأكيد إرجاع التشغيلة دي للمورد؟ رصيد المورد هيتزود.');  // only reachable for a lot that has a supplier (#1787)
     if (!confirm(msg)) return;
     return guard(async () => {
       try {
@@ -113,7 +113,7 @@ export const ExpirationsPage: React.FC = () => {
           }`}
         >
           <div className="flex items-center justify-between text-amber-800 text-xs font-bold">
-            <span>{lang === 'ar' ? 'حرج (خلال 30 يوم)' : 'Critical (≤ 30 Days)'}</span>
+            <span>{lang === 'ar' ? 'حرج (خلال ٣٠ يوم)' : 'Critical (≤ 30 Days)'}</span>
             <AlertTriangle className="w-4 h-4" />
           </div>
           <div className="text-2xl font-extrabold text-amber-800 mt-1">{formatNum(c.critical_30 || 0, lang)}</div>
@@ -126,7 +126,7 @@ export const ExpirationsPage: React.FC = () => {
             bucket === 'warning_90' ? 'border-yellow-500 bg-yellow-50 ring-2 ring-yellow-500/20' : 'border-slate-200 bg-white'
           }`}
         >
-          <div className="text-xs font-bold text-slate-600">{lang === 'ar' ? 'قرب الانتهاء (31–90 يوم)' : 'Warning (31–90 Days)'}</div>
+          <div className="text-xs font-bold text-slate-600">{lang === 'ar' ? 'قرب الانتهاء (٣١–٩٠ يوم)' : 'Warning (31–90 Days)'}</div>
           <div className="text-2xl font-extrabold text-slate-900 mt-1">{formatNum(c.warning_90 || 0, lang)}</div>
           {showCost && <div className="text-[11px] text-slate-500">{lang === 'ar' ? 'قيمة قريب الانتهاء:' : 'At-risk value:'} {money(c.near_expiry_value)}</div>}
         </button>
@@ -138,7 +138,7 @@ export const ExpirationsPage: React.FC = () => {
           }`}
         >
           <div className="flex items-center justify-between text-emerald-700 text-xs font-bold">
-            <span>{lang === 'ar' ? 'آمن (> 90 يوم)' : 'Safe (> 90 Days)'}</span>
+            <span>{lang === 'ar' ? 'آمن (> ٩٠ يوم)' : 'Safe (> 90 Days)'}</span>
             <CheckCircle2 className="w-4 h-4" />
           </div>
           <div className="text-2xl font-extrabold text-emerald-700 mt-1">{formatNum(c.safe || 0, lang)}</div>
@@ -150,7 +150,7 @@ export const ExpirationsPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="relative flex-1 min-w-[220px] max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
-          <input
+          <input aria-label={lang === 'ar' ? 'بحث في التشغيلات بالاسم أو رقم التشغيلة...' : 'Search batches by medicine or batch #...'}
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -215,9 +215,18 @@ export const ExpirationsPage: React.FC = () => {
                 {canAct && (
                   <td className="px-1.5 xl:px-4 py-3 text-end sticky end-0 z-10 bg-white border-s border-slate-100">
                     <div className="inline-flex items-center justify-end gap-1 xl:gap-1.5">
+                      {/* a lot with no supplier on it cannot go back to one: the server refuses it (#1787), and the
+                          button is off before the click so the pharmacist is not sent into a refusal. `null` is the
+                          server saying "no supplier"; a payload from before the field existed leaves the button on and
+                          the server's refusal still stands. */}
                       <button
                         onClick={() => handleAction(b.id, 'return_supplier')}
-                        className="px-1.5 xl:px-2 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-[10px] xl:text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        disabled={b.supplier_id === null}
+                        title={b.supplier_id === null
+                          ? pick('This lot has no supplier on it; dispose of it instead, so the loss is recorded.',
+                                 'الدفعة دي ملهاش مورد؛ اعملها إعدام بدل كده عشان الخسارة تتسجل.')
+                          : undefined}
+                        className="px-1.5 xl:px-2 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-[10px] xl:text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-blue-50"
                       >
                         <Undo2 className="w-3.5 h-3.5 shrink-0" />
                         {lang === 'ar' ? 'مرتجع للمورد' : 'Return'}

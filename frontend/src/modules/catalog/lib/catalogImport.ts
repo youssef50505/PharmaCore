@@ -29,6 +29,8 @@ export interface ImportIssue {
   field: string;
   message: string;
   level: 'error' | 'warning';
+  /** The offending value, when the backend sent one (a price the parser could not read, say). */
+  value?: string;
 }
 
 export interface ImportPriceChange {
@@ -47,6 +49,8 @@ export interface ImportItem {
   issues: ImportIssue[];
   medicine_id?: number;
   reason?: string;
+  /** The same conflict as data: which fields disagree and the two values, so the screen can say it in either language. */
+  conflict_fields?: { field: string; values: string[] }[];
   held_price?: string;
   matched_by?: string;
   opening_stock?: { units: number; lots: number };
@@ -227,6 +231,7 @@ export const ISSUE_LABEL: Record<string, Pair> = {
   selling_above_official: { en: 'Selling price is above the official price', ar: 'سعر البيع أعلى من سعر الجمهور' },
   too_long: { en: 'Text is too long', ar: 'النص طويل جداً' },
   duplicate_in_file: { en: 'Repeated in the file, merged', ar: 'متكرر في الملف واتدمج' },
+  conflict_in_file: { en: 'The rows disagree', ar: 'الصفوف مختلفة' },
   barcode_generated: { en: 'In-store barcode generated', ar: 'اتعمل باركود داخلي' },
   large_price_change: { en: 'Large price change, held', ar: 'تغيير سعر كبير، معلّق' },
   missing_barcode: { en: 'No barcode, row skipped', ar: 'مفيش باركود، الصف اتخطّى' },
@@ -282,4 +287,33 @@ export const MATCHED_BY_LABEL: Record<string, Pair> = {
 export function labelOf(table: Record<string, Pair>, key: string, lang: 'en' | 'ar'): string {
   const p = table[key];
   return p ? p[lang] : key;
+}
+
+/**
+ * Why a row did not arrive, in the language the screen is in (#1729).
+ *
+ * The backend writes its messages in English with the spreadsheet's own column keys; the screen used to print that
+ * sentence as-is under an Arabic status, so the one place the pharmacist learns what went wrong was in the other
+ * language. The code and the field are already structured, so the sentence is built here from ISSUE_LABEL and
+ * FIELD_LABEL, with the offending value when the backend sends it.
+ */
+export function issueText(iss: ImportIssue, lang: 'en' | 'ar'): string {
+  const label = labelOf(ISSUE_LABEL, iss.code, lang);
+  if (lang !== 'ar') return iss.message ? `${label} (${iss.message})` : label;
+  const field = iss.field ? labelOf(FIELD_LABEL, iss.field, lang) : '';
+  const value = iss.value;
+  return [label, field ? `— ${field}` : '', value ? `: ${value}` : ''].filter(Boolean).join(' ');
+}
+
+/** A conflict row: which rows, and exactly what disagrees, named in the screen's language. */
+export function conflictText(item: ImportItem, lang: 'en' | 'ar'): string {
+  const rows = item.lines.join('، ');
+  const fields = item.conflict_fields ?? [];
+  if (!fields.length) return item.reason ?? '';
+  if (lang !== 'ar') {
+    const parts = fields.map((f) => `${labelOf(FIELD_LABEL, f.field, 'en')}: '${f.values[0] ?? ''}' vs '${f.values[1] ?? ''}'`);
+    return `Rows ${item.lines.join(', ')} are the same product but disagree (${parts.join('; ')}).`;
+  }
+  const parts = fields.map((f) => `${labelOf(FIELD_LABEL, f.field, 'ar')}: «${f.values[0] ?? ''}» مقابل «${f.values[1] ?? ''}»`);
+  return `الصفوف ${rows} لنفس الصنف ومختلفة في ${parts.join('، و')}.`;
 }

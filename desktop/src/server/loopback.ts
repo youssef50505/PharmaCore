@@ -6,6 +6,7 @@ import { URL } from 'node:url';
 import { APP_CSP } from '../security/csp';
 import { parseServerUrl } from './serverUrl';
 import type { ServerSnapshot } from './serverMonitor';
+import { versionMismatchMessage } from './versionGate';
 
 export const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -100,11 +101,35 @@ function writeProxyError(res: http.ServerResponse, f: ProxyFailure): void {
   );
 }
 
-/** The cashier's own writes. Everything else stays reachable on an incompatible build. */
-const TILL_WRITES = new Set(['/api/sales', '/api/returns']);
+/**
+ * The cashier's own money writes: the sale, the till's own return document, the return against an invoice, the
+ * whole-invoice refund, the driver's cash handover, and a payment taken on a customer's account.
+ *
+ * A path list of two entries (`/api/sales`, `/api/returns`) missed the routes the till actually uses to give money
+ * back: the return screen posts `/api/sales/{id}/returns` and a refund posts `/api/sales/{id}/refund`. So on a build
+ * the server had moved past, selling was refused and a refund went through - money out of the drawer, recorded by the
+ * side of the pair that had not been updated. The gate belongs on every document that moves money or stock at the
+ * counter, in either direction.
+ *
+ * Everything else stays reachable on an incompatible build: settings, reports, the catalogue, support.
+ */
+const TILL_WRITE_PATHS = [
+  /^\/api\/sales$/,
+  /^\/api\/returns$/,
+  /^\/api\/sales\/\d+\/returns$/,
+  /^\/api\/sales\/\d+\/refund$/,
+  /^\/api\/sales\/\d+\/delivery\/remit$/,
+  /^\/api\/customers\/\d+\/payments$/,
+];
 
 function isTillWrite(pathname: string, method: string | undefined): boolean {
-  return (method ?? 'GET').toUpperCase() === 'POST' && TILL_WRITES.has(pathname);
+  if ((method ?? 'GET').toUpperCase() !== 'POST') return false;
+  return TILL_WRITE_PATHS.some((pattern) => pattern.test(pathname));
+}
+
+/** A sale is what the gate was written for; a return or a refund is money the other way and says so. */
+function isSaleWrite(pathname: string): boolean {
+  return pathname === '/api/sales';
 }
 
 /**
@@ -257,7 +282,14 @@ export class LoopbackServer {
     // through, and leave the rest of the app reachable - settings, reports and support must stay open in a shop
     // that is otherwise working. The refusal carries the same Arabic sentence the shell shows, with both numbers.
     if (snap?.state === 'version_mismatch' && isTillWrite(pathname, req.method)) {
-      writeVersionRefusal(res, snap.detail || 'the terminal and the server are on different versions');
+      const server = snap.serverVersion ?? null;
+      const client = snap.clientVersion || '';
+      // the sale keeps the shell's own stored sentence (one wording on the counter and in the log); a return or a
+      // refund gets the sentence for its own direction, built from the same two numbers
+      const detail = isSaleWrite(pathname) || !client
+        ? snap.detail || 'the terminal and the server are on different versions'
+        : versionMismatchMessage(server, client, 'money');
+      writeVersionRefusal(res, detail);
       return;
     }
     if (snap?.state === 'offline' && pathname !== '/api/health') {

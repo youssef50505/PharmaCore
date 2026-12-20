@@ -435,7 +435,7 @@ export const SuppliersPage: React.FC = () => {
           items.push({ item_id: l.item_id, quantity_received: q.value, batch_number: l.batch_number, expiry_date: l.expiry_date });
         }
         if (items.length === 0) {
-          notify(pick('Nothing to receive: type a quantity for at least one line.', 'مفيش حاجة للاستلام: اكتب كمية لسطر واحد على الأقل.'), 'error');
+          notify(pick('Nothing to receive: type a quantity for at least one line.', 'لا يوجد شيء للاستلام: اكتب كمية لسطر واحد على الأقل.'), 'error');
           return;
         }
         const body = JSON.stringify({ items });
@@ -505,7 +505,9 @@ export const SuppliersPage: React.FC = () => {
             {lang === 'ar' ? 'الموردون' : 'Suppliers'}
           </div>
           <div className="text-xl xl:text-2xl font-extrabold text-teal-700 mt-1 tabular-nums">
-            {formatNum(Math.max(suppliersTotal, suppliers.length), lang)}
+            {/* a dash until the supplier page lands: the count starts at 0, and a card that says "0 suppliers" for a
+                second on a shop with forty of them is a number the owner reads and believes */}
+            {loadingSuppliers ? '—' : formatNum(Math.max(suppliersTotal, suppliers.length), lang)}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
             {lang === 'ar' ? `${formatNum(ordersTotal, lang)} أمر شراء مسجل` : `${formatNum(ordersTotal, lang)} total orders`}
@@ -525,7 +527,7 @@ export const SuppliersPage: React.FC = () => {
             onClick={() => setTab('suppliers')}
             className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${tab === 'suppliers' ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
           >
-            {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({formatNum(Math.max(suppliersTotal, suppliers.length), lang)})
+            {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({loadingSuppliers ? '—' : formatNum(Math.max(suppliersTotal, suppliers.length), lang)})
           </button>
           <button
             onClick={() => setTab('prices')}
@@ -1288,7 +1290,7 @@ export const SuppliersPage: React.FC = () => {
                   <span className="font-mono font-bold text-teal-700">{p.po_number}</span>
                   <span className="text-slate-500">{formatDate(p.order_date, lang)}</span>
                   <span className="uppercase font-bold text-[11px]">{lang === 'ar' ? (PO_STATUS_AR[p.status] || p.status) : p.status}</span>
-                  <span className="font-bold">{money(p.total_amount)}</span>
+                  <span className="font-bold">{money(p.total_with_tax ?? p.total_amount)}</span>
                   <span className="text-slate-500">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(p.paid_amount)}</span>
                 </div>
               ))}

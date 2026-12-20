@@ -116,7 +116,7 @@ const dict: Record<string, { en: string; ar: string }> = {
   myTransactionsToday: { en: 'My invoices today', ar: 'فواتيري النهارده' },
   myRecentSales: { en: 'My recent sales', ar: 'أحدث مبيعاتي' },
   mySalesOverview: { en: 'My sales over time', ar: 'مبيعاتي مع الوقت' },
-  noSalesYet: { en: 'No sales yet.', ar: 'مفيش مبيعات لسه.' },
+  noSalesYet: { en: 'No sales yet.', ar: 'لا توجد مبيعات بعد.' },
   myHoursThisMonth: { en: 'My hours this month', ar: 'ساعاتي الشهر ده' },
   daysWorked: { en: 'Days worked', ar: 'أيام العمل' },
   checkedInNow: { en: 'Checked in now', ar: 'مسجل حضور الآن' },
@@ -128,8 +128,8 @@ const dict: Record<string, { en: string; ar: string }> = {
   salesTotalCol: { en: 'Sales', ar: 'المبيعات' },
   openNow: { en: 'Open now', ar: 'مفتوح الآن' },
   closedState: { en: 'Closed', ar: 'مقفول' },
-  noShiftsYet: { en: 'No shifts yet.', ar: 'مفيش شفتات لسه.' },
-  noAttendanceYet: { en: 'No attendance records yet.', ar: 'مفيش تسجيل حضور لسه.' },
+  noShiftsYet: { en: 'No shifts yet.', ar: 'لا توجد شفتات بعد.' },
+  noAttendanceYet: { en: 'No attendance records yet.', ar: 'لا يوجد تسجيل حضور بعد.' },
   inCol: { en: 'In', ar: 'حضور' },
   outCol: { en: 'Out', ar: 'انصراف' },
   hoursCol: { en: 'Hours', ar: 'الساعات' },
@@ -144,12 +144,13 @@ export function pickLang(lang: Lang, en?: string | null, ar?: string | null): st
   return en || ar || '';
 }
 
-export function formatEGP(value: number | undefined | null, lang: Lang = 'en'): string {
+/** `decimals` exists for one caller: a unit price that has to print at four decimals so its row multiplies out (#2458). */
+export function formatEGP(value: number | undefined | null, lang: Lang = 'en', decimals = 2): string {
   const num = Number(value || 0);
   // format the absolute value and add the sign ourselves: the locale puts invisible direction marks around "-" and it jumps to the wrong side in RTL
   const formatted = Math.abs(num).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
   });
   const neg = num <= -0.005 ? '-' : '';
   // Arabic: isolate the whole amount as left-to-right (LRI ... PDI) so the sign stays in front of the digits and the currency after them, whatever the surrounding RTL text does

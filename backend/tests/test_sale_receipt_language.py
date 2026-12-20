@@ -98,7 +98,10 @@ class ReceiptLanguageTests(unittest.TestCase):
         return body.get("sale", body)
 
     def paper(self, query=""):
-        r = self.c.get(f"/api/sales/{self.sale['id']}/receipt/pdf{query}", headers=self.h)
+        return self.paper_of(self.sale, query)
+
+    def paper_of(self, sale, query=""):
+        r = self.c.get(f"/api/sales/{sale['id']}/receipt/pdf{query}", headers=self.h)
         self.assertEqual(r.status_code, 200, r.text)
         pdf = TMP / "receipt.pdf"
         pdf.write_bytes(r.content)
@@ -164,10 +167,18 @@ class ReceiptLanguageTests(unittest.TestCase):
             self.assertIn("19011", text)
 
     def test_an_empty_tax_number_prints_no_label_at_all(self):
+        """A shop with no number prints no label, rather than an empty one.
+
+        The sale is issued while the setting is empty: the identity is frozen with the sale (#2245), so clearing the
+        setting after a sale no longer changes that sale's paper. That case - a sale that keeps the number it was
+        issued with - is test_the_sale_receipt_keeps_the_identity_it_was_issued_with in
+        test_frozen_document_identity_2245_2462.py.
+        """
         before = setting("tax_number")
         try:
             set_setting("tax_number", "")
-            text = self.paper("?lang=ar")
+            sale = self.make_sale()
+            text = self.paper_of(sale, "?lang=ar")
             self.assertNotIn("الرقم الضريبي", text)
             self.assertNotIn("EG-774-552-901", text)
         finally:

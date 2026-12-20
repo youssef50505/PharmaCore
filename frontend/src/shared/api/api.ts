@@ -15,9 +15,19 @@ export function getStoredToken(): string | null {
   return localStorage.getItem('pharmacore_token');
 }
 
+/** Fired on the window when the stored token changes: sign-in, sign-out, switch user.
+ *  Anything that fetched with the old token (a medicine picture, a stream) listens for it and
+ *  fetches again instead of staying broken until the screen is reloaded. */
+export const TOKEN_CHANGED_EVENT = 'pharmacore:token-changed';
+
 export function setStoredToken(token: string | null) {
   if (token) localStorage.setItem('pharmacore_token', token);
   else localStorage.removeItem('pharmacore_token');
+  try {
+    window.dispatchEvent(new Event(TOKEN_CHANGED_EVENT));
+  } catch {
+    // no window (a test in a bare context): nobody is listening, and the token is stored either way
+  }
 }
 
 // The person this screen shows. Sent on every call so the server can refuse a write when another
@@ -306,6 +316,9 @@ export async function apiRequest<T = any>(
     if (code === 'stocktake_needs_approval') {
       msg = say('الفرق في الجرد أكبر من حد المالك. ابعته كجرد بالسكان عشان المالك يوافق عليه.', 'This count differs by more than the owner\'s limit. Send it as a stock count so the owner can approve it.');
     }
+    if (code === 'adjustment_needs_approval') {
+      msg = say('التسوية دي بتحرّك مخزون بقيمة أكبر من حد المالك. لازم المالك يسجّلها بنفسه.', 'This adjustment moves more stock value than the owner\'s limit. The owner has to record it.');
+    }
     if (code === 'count_not_awaiting_approval') {
       msg = say('الجرد ده مش في انتظار موافقة (يمكن حد وافق عليه أو رجّعه).', 'This count is not waiting for approval (someone may have already approved or sent it back).');
     }
@@ -315,7 +328,10 @@ export async function apiRequest<T = any>(
     if (code === 'delivery_cash_not_remitted') msg = say('السائق لسه شايل كاش الطلب ده. استلم الكاش منه الأول.', 'The driver still holds this order\'s cash. Collect it from him first.');
     if (code === 'collect_at_door_needs_cash') msg = say('الدفع عند التسليم كاش بس، من غير تقسيم دفع.', 'Pay on delivery is cash only, with no split payment.');
     if (DELIVERY_ERRORS[code]) msg = say(...DELIVERY_ERRORS[code]);
-    if (INVENTORY_ERRORS[code]) msg = say(...INVENTORY_ERRORS[code]);
+    // The server's own sentence wins and the table is the fallback (#1493): the till's refusal names the medicine and
+    // how many tablets are left, and overwriting it with the inventory table's line left the cashier reading "batch"
+    // on a sale, with no name and no number. A code with no sentence still gets its line from the table.
+    if (INVENTORY_ERRORS[code] && !msg) msg = say(...INVENTORY_ERRORS[code]);
     if (code === 'register_required') {
       msg = say('الفرع فيه أكتر من درج. اختار الدرج اللي هتفتح عليه الشفت.', 'This branch has more than one drawer. Choose the drawer for this shift.');
     }
@@ -428,6 +444,13 @@ export function filenameFromDisposition(disp: string, fallback: string): string 
   return v || fallback;
 }
 
+/** Whole seconds from a Retry-After header; null when the header is missing or not a positive number. */
+function retryAfterSeconds(value: string | null): number | null {
+  if (!value) return null;
+  const seconds = Number(value.trim());
+  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : null;
+}
+
 export async function apiDownload(path: string, fallbackFilename: string) {
   const token = getStoredToken();
   const headers: Record<string, string> = {
@@ -463,6 +486,17 @@ export async function apiDownload(path: string, fallbackFilename: string) {
     // the same catalog the JSON path uses: a refused download is the same refusal, and the screen has one language
     const known = ERROR_MESSAGES[code];
     if (known) msg = say(known.ar, known.en);
+    // #2433: the export guard sends Retry-After: <seconds>. A cashier told only to "wait a moment" retries at
+    // once and is refused again, so say the number the server sent; a missing or unusable header keeps the line above.
+    if (code === 'export_rate_limited') {
+      const wait = retryAfterSeconds(res.headers.get('retry-after'));
+      if (wait !== null) {
+        msg = say(
+          `طلبات التصدير كتير في وقت قصير. استنى ${wait} ثانية وحاول تاني.`,
+          `Too many exports in a short time. Wait ${wait} seconds and try again.`,
+        );
+      }
+    }
     if (res.status === 401 && token && token === getStoredToken()) {
       if (code === 'session_locked') {
         // the screen is only locked: keep the token, the lock screen takes over (same as apiRequest)

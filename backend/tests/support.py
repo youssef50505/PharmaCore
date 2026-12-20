@@ -2,10 +2,20 @@
 
 Each test file still builds its own isolated database, because the database file is chosen
 at import time. Only the repeated login boilerplate lives here.
+
+A test database is never empty: `seed_database` fills it with a demo shop whose suppliers,
+customers, stock and ledger already carry numbers. So assert what a change is worth, not the total
+it lands on - the delta of the row, the account or the report the change touches - and check that
+your row is in the answer rather than that it is the only row. Three reds on #2541 came from
+breaking this rule inside the tests, not from the product, and each one cost a CI run.
 """
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, Mapping
+
+from fastapi.testclient import TestClient
+
+from app.core.json_money import dump_exact
 
 
 def login_headers(client, accounts: Mapping[str, tuple]) -> Dict[str, Dict[str, str]]:
@@ -56,10 +66,19 @@ def move_calendar(day) -> None:
     suite_globals = clock.now.__globals__
     anchor = suite_globals.get("_CLOCK_ANCHOR")
     if anchor is None:  # a direct unittest run, with no conftest: pin the clock module itself
-        clock.today = lambda: day  # noqa: E731
-        clock.now = lambda: datetime(day.year, day.month, day.day, 11, 0, 0)  # noqa: E731
+        _pin_clock_module(clock, day)
         return
     suite_globals["_CLOCK_ANCHOR"] = anchor.replace(year=day.year, month=day.month, day=day.day)
+
+
+def _pin_clock_module(clock, day) -> None:
+    """Pin a clock module to `day`, for a run with no conftest anchor to move (a direct unittest run).
+
+    `today()` has to stay a reader of `now()` at call time, exactly as `app/core/clock.py` defines it:
+    every test that dates a write with `mock.patch("app.core.clock.now", ...)` moves the day through
+    `now()`, and a `today = lambda: day` constant made those patches silently do nothing (#2144)."""
+    clock.now = lambda: datetime(day.year, day.month, day.day, 11, 0, 0)  # noqa: E731
+    clock.today = lambda: clock.now().date()  # noqa: E731
 
 
 def app_now() -> datetime:
@@ -91,3 +110,51 @@ def tender(net, pct: str = SHOP_VAT_PCT) -> Decimal:
     net = Decimal(str(net)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     tax = (net * Decimal(str(pct)) / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return net + tax
+
+
+def assert_money_delta(case, before, after, change, what="the figure"):
+    """Assert a money figure moved by exactly the change the test is worth.
+
+    Three red runs in one night came from asserting absolute numbers instead of deltas (#2082): a test expected the
+    seeded shop's aging bucket to read 200.00, another compared the whole book's aging total with account 2000, and a
+    third expected a supplier's balance to be 6,836.00. None of those is a fact about the code; each is a fact about the
+    fixture, and the fixture moves whenever the demo changes. Read the figure before, read it after, assert the
+    difference. If a test genuinely needs a shop-wide total, compare it with the record that should equal it, not with
+    a number typed into the test.
+    """
+    got = Decimal(str(after or 0)) - Decimal(str(before or 0))
+    case.assertEqual(got, Decimal(str(change)), f"{what} moved by {got}, expected {change}")
+
+
+class ExactTestClient(TestClient):
+    """A test client whose `json=` bodies carry a Decimal as a JSON number with its exact digits.
+
+    Money columns are read as Decimal (#2543), so a test that reads a figure from the database and posts it back
+    holds a Decimal, and the client's own `json.dumps` refuses it. Sending `str(amount)` instead would turn the field
+    into a JSON string and stop testing the numeric path a real client uses. This renders the body as JSON text with
+    the Decimal's own digits, so the request still carries a number, exactly the one the test meant.
+    """
+
+    def request(self, method, url, *, json=None, content=None, headers=None, **kwargs):
+        if json is not None:
+            content = dump_exact(json)
+            headers = dict(headers or {})
+            headers.setdefault("Content-Type", "application/json")
+        return super().request(method, url, content=content, headers=headers, **kwargs)
+
+
+def dec(value):
+    """The same number as a `Decimal`.
+
+    Money columns read as `Decimal` now (#2543), so an expectation written as a float literal compares a binary
+    double against exact digits and fails on a figure that never moved: `Decimal('3869.08') != 3869.08`. Passing both
+    sides through here keeps the hand-written number and compares its digits.
+    """
+    if isinstance(value, (Decimal, bool)) or not isinstance(value, (int, float)):
+        return value
+    return Decimal(str(value))
+
+
+def dec_map(values):
+    """`dec` over a dict's values, for a whole row compared at once."""
+    return {k: dec(v) for k, v in values.items()}

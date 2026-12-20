@@ -80,13 +80,21 @@ SALE_EPS = 0.02  # money columns are rounded to 2 places; a rounding step may di
 
 
 def _sales_money(db: Session):
-    """(total does not equal subtotal - discount + tax, subtotal does not equal the sum of its lines). Read-only."""
-    bad_total = []
-    for sid, sub, disc, tax, total in db.query(Sale.id, Sale.subtotal, Sale.discount_amount, Sale.tax_amount, Sale.total_amount).all():
-        if abs(float(total or 0) - (float(sub or 0) - float(disc or 0) + float(tax or 0))) > SALE_EPS:
-            bad_total.append(sid)
-    lines = (db.query(SaleItem.sale_id.label("sid"), func.sum(SaleItem.line_total).label("s"), func.count(SaleItem.id).label("n"))
+    """(total does not equal subtotal - discounts + tax, subtotal does not equal the sum of its lines). Read-only."""
+    # a line's own discount is taken off its `line_total` but not off the sale's subtotal, which is the gross: add it
+    # back to compare the subtotal with its lines, and take it off the total on top of the invoice discount (#2088)
+    lines = (db.query(SaleItem.sale_id.label("sid"),
+                      func.sum(SaleItem.line_total + func.coalesce(SaleItem.discount_amount, 0)).label("s"),
+                      func.sum(func.coalesce(SaleItem.discount_amount, 0)).label("d"),
+                      func.count(SaleItem.id).label("n"))
              .group_by(SaleItem.sale_id).subquery())
+    bad_total = []
+    for sid, sub, disc, line_disc, tax, total in (
+        db.query(Sale.id, Sale.subtotal, Sale.discount_amount, lines.c.d, Sale.tax_amount, Sale.total_amount)
+        .outerjoin(lines, lines.c.sid == Sale.id).all()
+    ):
+        if abs(float(total or 0) - (float(sub or 0) - float(disc or 0) - float(line_disc or 0) + float(tax or 0))) > SALE_EPS:
+            bad_total.append(sid)
     bad_lines = []
     for sid, sub, line_sum, n in db.query(Sale.id, Sale.subtotal, lines.c.s, lines.c.n).join(lines, lines.c.sid == Sale.id).all():
         if abs(float(sub or 0) - float(line_sum or 0)) > SALE_EPS + 0.01 * int(n or 0):

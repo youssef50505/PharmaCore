@@ -12,7 +12,7 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   // The server sends these as a bare token in `detail` (a machine code the frontend matches on), so the token stays
   // and the screen writes the sentence.
   session_closed: { ar: 'الجلسة دي اتقفلت. سجّل دخول تاني.', en: 'This session was closed. Sign in again.' },
-  no_session: { ar: 'مفيش جلسة مفتوحة.', en: 'No open session.' },
+  no_session: { ar: 'لا توجد جلسة مفتوحة.', en: 'No open session.' },
   not_locked: { ar: 'السجل مش مقفول.', en: 'That record is not locked.' },
   setup_already_done: { ar: 'الصيدلية متظبطة خلاص.', en: 'This pharmacy is already set up.' },
   demo_reset_unavailable: { ar: 'إعادة ضبط بيانات العرض مش متاحة على النسخة دي.', en: 'Demo reset is not available on this installation.' },
@@ -21,8 +21,10 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   // the server sends a list of problems in `detail`, which the screen cannot read: it needs a sentence
   einvoice_invalid: { ar: 'الفاتورة فيها مشاكل لازم تتصلح قبل ما تتصدر. راجع المشاكل وجرّب تاني.', en: 'This receipt has problems that must be fixed before it can be issued.' },
   batch_expired: { ar: 'الدفعة دي منتهية الصلاحية، مينفعش تتصرف.', en: 'This batch has expired and cannot be dispensed.' },
+  // the drawer that took the money is in the sale's branch, not this one: opening a shift here would not help
+  return_wrong_branch: { ar: 'الفاتورة دي اتعملت في فرع تاني. المرتجع لازم يخرج من الدرج اللي استلم الفلوس، في الفرع ده.', en: 'This sale was made in another branch. The refund has to come out of the drawer that took the money, in that branch.' },
   batch_quantity_insufficient: { ar: 'الكمية المرتجعة أكبر من اللي في الدفعة دي. راجع الكمية الأول.', en: 'The return asks for more than this batch holds.' },
-  batch_mismatch: { ar: 'الدفعة اللي اخترتها مش من نفس الصنف.', en: 'The batch you picked is not for this medicine.' },
+  batch_mismatch: { ar: 'الدفعة اللي اخترتها مش موجودة في الفرع، أو مش من نفس الصنف.', en: 'The batch you picked is not in this branch, or not for this medicine.' },
   batch_unavailable: { ar: 'الدفعة دي مش متاحة في الفرع.', en: 'That batch is not available in this branch.' },
   branch_forbidden: { ar: 'الفاتورة دي مش في فرعك، مينفعش ترجّعها من هنا.', en: 'That sale is not in your branch, so you cannot return it here.' },
   branch_invalid: { ar: 'الفرع مش صالح أو مقفول.', en: 'That branch is invalid or closed.' },
@@ -39,6 +41,7 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   price_change_needs_approval: { ar: 'تغيير سعر البيع ده أكبر من الحد المسموح للمحل، والموافقة عليه للمالك بس.', en: 'This selling-price change is past the shop\'s limit, and only the owner can approve it.' },
   price_change_needs_owner: { ar: 'الموافقة على تعديل سعر فوق الحد للمالك بس. كلّم المالك.', en: 'Approving a price above the limit is the owner\'s call. Ask the owner.' },
   discount_exceeds_line: { ar: 'الخصم على السطر أكبر من قيمته.', en: 'The line discount is larger than the line itself.' },
+  discount_split: { ar: 'خصم السطر ما اتوزّعش على أجزاء الفاتورة للقرش، فالفاتورة ما اتحفظتش. جرّب تاني.', en: 'The line discount could not be split across the sale\'s parts to the piaster, so the sale was not saved.' },
   export_in_progress: { ar: 'فيه تصدير شغّال دلوقتي، استنى يخلص.', en: 'An export is already running, wait for it to finish.' },
   export_rate_limited: { ar: 'طلبات التصدير كتير في وقت قصير. استنى شوية.', en: 'Too many exports in a short time. Wait a moment.' },
   insurance_credit_unsupported: { ar: 'فاتورة التأمين مينفعش تكون آجل.', en: 'An insured sale cannot be on credit.' },
