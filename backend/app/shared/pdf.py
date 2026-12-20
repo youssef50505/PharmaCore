@@ -25,6 +25,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 
 from app.models import Sale
 from app.shared.eta_identity import branch_identity
+from app.shared.print_format import document_datetime, document_digits, document_money
 from app.shared.values import D, money_round, refund_tax as refund_tax_of
 
 
@@ -563,6 +564,46 @@ def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
     return rows
 
 
+# The return receipt is handed to the customer, so it prints in the language it was asked for (#1768): the words
+# below, and the figures and the date through app.shared.print_format, the same rule every printed document follows.
+# The English column is the paper this voucher has always been - the strings here are the ones the tests pin, so a
+# receipt printed without a language cannot change by a byte.
+_RETURN_RECEIPT_LABELS = {
+    "en": {"title": "Return Receipt",
+           "headers": ["Medicine", "Batch", "Unit", "Qty", "Price (EGP)", "Amount (EGP)"],
+           "total": "Refund total", "insurer": "Insurer share", "cash": "Paid in cash",
+           "debt": "Settled against balance",
+           "net": "Net", "vat": "VAT",
+           "return": "Return", "invoice": "Invoice", "date": "Date", "refund": "Refund", "customer": "Customer",
+           "currency": "EGP",
+           "units": {"box": "box", "strip": "strip", "tablet": "tablet"},
+           "conditions": {"opened": "opened", "damaged": "damaged", "expired": "expired"},
+           "rails": {"cash": "CASH", "card": "CARD", "wallet": "WALLET", "instapay": "INSTAPAY", "bank": "BANK",
+                     "cheque": "CHEQUE", "insurance": "INSURANCE"}},
+    "ar": {"title": "إيصال مرتجع",
+           "headers": ["الدواء", "الباتش", "الوحدة", "الكمية", "السعر (ج.م)", "الإجمالي (ج.م)"],
+           "total": "إجمالي المرتجع", "insurer": "حصة شركة التأمين", "cash": "المدفوع كاش",
+           "debt": "سداد على الحساب",
+           "net": "صافي", "vat": "ضريبة القيمة المضافة",
+           "return": "مرتجع", "invoice": "فاتورة", "date": "التاريخ", "refund": "طريقة الاسترداد",
+           "customer": "العميل",
+           "currency": "ج.م",
+           "units": {"box": "علبة", "strip": "شريط", "tablet": "قرص"},
+           "conditions": {"opened": "مفتوح", "damaged": "تالف", "expired": "منتهي"},
+           "rails": {"cash": "كاش", "card": "بطاقة", "wallet": "محفظة", "instapay": "إنستاباي", "bank": "تحويل بنكي",
+                     "cheque": "شيك", "insurance": "تأمين"}},
+}
+
+
+def _lang_key(lang) -> str:
+    """The paper's language: Arabic only when it was asked for by name, English for anything else."""
+    return "ar" if str(lang or "").strip().lower() == "ar" else "en"
+
+
+def _receipt_labels(lang: str) -> dict:
+    return _RETURN_RECEIPT_LABELS[_lang_key(lang)]
+
+
 def _return_rails(ret) -> dict:
     """The stored per-rail split of a return, or {} when the row carries none (its own refund_method is the rail)."""
     raw = getattr(ret, "rails", None)
@@ -585,12 +626,27 @@ def _return_rails(ret) -> dict:
     return out
 
 
-def _refund_label(ret) -> str:
+def _rcpt_money(value, lang: str) -> str:
+    """A line figure on the voucher: the shape the English paper has always printed, Arabic-Indic digits for Arabic."""
+    return f"{D(value):.2f}" if _lang_key(lang) == "en" else document_money(D(value), "ar")
+
+
+def _rcpt_total(value, lang: str) -> str:
+    """The refund total: the one figure on the paper that carries its currency."""
+    if _lang_key(lang) == "en":
+        return money_cell(D(value), False)
+    return f"{document_money(D(value), 'ar')} {_receipt_labels(lang)['currency']}"
+
+
+def _refund_label(ret, lang: str = "en") -> str:
     """The rail a return went back on; a split-tender sale's return lists each rail with its amount."""
+    lab = _receipt_labels(lang)
     rails = _return_rails(ret)
     if rails:
-        return " + ".join(f"{m.upper()} {v:.2f}" for m, v in rails.items())
-    return (ret.refund_method or "cash").upper()
+        return " + ".join(f"{lab['rails'].get(str(m).lower(), str(m).upper())} {_rcpt_money(v, lang)}"
+                          for m, v in rails.items())
+    method = str(ret.refund_method or "cash")
+    return lab["rails"].get(method.lower(), method.upper())
 
 
 def refund_unit_price_text(amount, quantity) -> str:
@@ -619,26 +675,31 @@ def return_batch_number(i) -> str:
 CONDITION_LABELS = {"sellable": "", "opened": "opened", "damaged": "damaged", "expired": "expired"}
 
 
-def unit_with_condition(item) -> str:
+def unit_with_condition(item, lang: str = "en") -> str:
     """The unit column of a return line: the unit, and the condition it came back in when that is not sellable."""
-    unit = item.unit or "box"
-    label = CONDITION_LABELS.get((getattr(item, "condition", None) or "sellable"), "")
+    lab = _receipt_labels(lang)
+    unit = lab["units"].get(str(item.unit or "box").lower(), str(item.unit or "box"))
+    condition = (getattr(item, "condition", None) or "sellable")
+    label = lab["conditions"].get(condition, CONDITION_LABELS.get(condition, ""))
     return f"{unit} ({label})" if label else unit
 
 
-def _return_receipt_rows(ret) -> List[List[str]]:
-    """The return receipt's table rows (the PDF builder and the tests share them)."""
+def _return_receipt_rows(ret, lang: str = "en") -> List[List[str]]:
+    """The return receipt's table rows (the PDF builder and the tests share them), in the language asked for."""
+    lab = _receipt_labels(lang)
+    money = lambda value: _rcpt_money(value, lang)  # noqa: E731 - one shape for every figure on the paper
     rows = [
         [
-            i.medicine.name_en if i.medicine else "",
+            (i.medicine.name_ar or i.medicine.name_en) if _lang_key(lang) == "ar" and i.medicine else
+            (i.medicine.name_en if i.medicine else ""),
             return_batch_number(i),
             # what condition the goods came back in, on the paper: a damaged or opened unit is refunded and stays off
             # the sellable shelf, and the voucher is the customer's copy of that (#2014). A sellable line, and every
             # row written before the column existed, prints the unit alone.
-            unit_with_condition(i),
-            str(i.quantity),
-            refund_unit_price_text(i.amount, i.quantity),
-            f"{i.amount:.2f}",
+            unit_with_condition(i, lang),
+            str(i.quantity) if _lang_key(lang) == "en" else document_digits(str(i.quantity), "ar"),
+            money(refund_unit_price_text(i.amount, i.quantity)),
+            money(i.amount),
         ]
         for i in ret.items
     ]
@@ -649,54 +710,72 @@ def _return_receipt_rows(ret) -> List[List[str]]:
     # pro-rated rule inside the same function, so the paper and the books cannot disagree.
     refund_tax = refund_tax_of(ret, sale)
     if refund_tax > 0:
-        rows.append(["", "", "", "", "Net", f"{refund - refund_tax:.2f}"])
-        rows.append(["", "", "", "", "VAT", f"{refund_tax:.2f}"])
-    rows.append(["", "", "", "", "Refund total", money_cell(refund, False)])
+        rows.append(["", "", "", "", lab["net"], money(refund - refund_tax)])
+        rows.append(["", "", "", "", lab["vat"], money(refund_tax)])
+    rows.append(["", "", "", "", lab["total"], _rcpt_total(refund, lang)])
     if getattr(ret, "company_part", None) and D(ret.company_part) > 0:
-        rows.append(["", "", "", "", "Insurer share", f"{D(ret.company_part):.2f}"])
+        rows.append(["", "", "", "", lab["insurer"], money(D(ret.company_part))])
     if getattr(ret, "debt_part", None) is not None:
         # what came back and how it was settled, both on the paper (#1711): the part that paid the balance down and
         # the part handed over at the counter, so the customer can do the arithmetic (NULL on older rows)
         settled = D(ret.debt_part)
         cash_out = D(ret.refund_amount) - D(ret.company_part or 0) - settled
-        rows.append(["", "", "", "", "Paid in cash", f"{cash_out:.2f}"])
+        rows.append(["", "", "", "", lab["cash"], money(cash_out)])
         if settled > 0:
-            rows.append(["", "", "", "", "Settled against balance", f"{settled:.2f}"])
+            rows.append(["", "", "", "", lab["debt"], money(settled)])
     return rows
 
 
-def build_return_receipt_pdf(ret, settings: dict[str, str], eta: Optional[dict[str, str]] = None) -> bytes:
-    pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
-    headers = ["Medicine", "Batch", "Unit", "Qty", "Price (EGP)", "Amount (EGP)"]
-    rows = _return_receipt_rows(ret)
+def return_receipt_document(ret, settings: dict[str, str], lang: str = "en") -> dict:
+    """The return receipt's words and figures - what the PDF is built from, and what the tests read (#1768).
+
+    A document handed to a customer prints in the language it was asked for: the words, the date and every figure
+    through app.shared.print_format, so an Arabic credit note carries Arabic-Indic digits like the rest of the paper.
+    """
+    lab = _receipt_labels(lang)
     invoice = ret.sale.invoice_number if ret.sale else ""
-    subtitle = return_receipt_subtitle(ret, invoice)
+    return {"title": lab["title"], "subtitle": return_receipt_subtitle(ret, invoice, lang),
+            "headers": list(lab["headers"]), "rows": _return_receipt_rows(ret, lang)}
+
+
+def build_return_receipt_pdf(ret, settings: dict[str, str], eta: Optional[dict[str, str]] = None,
+                             lang: str = "en") -> bytes:
+    doc = return_receipt_document(ret, settings, lang)
+    pharmacy_name = ((settings.get("pharmacy_name_ar") if _lang_key(lang) == "ar" else "") or
+                     settings.get("pharmacy_name_en", "PharmaCore Pharmacy"))
     fonts = _register_fonts()
     base = "PCSans" if fonts else "Helvetica"
     bold = "PCSans-Bold" if fonts else "Helvetica-Bold"
     extra = _shop_line(settings, False, base, bold, TA_LEFT, fonts)
     extra += _eta_block(eta, "PCSans" if fonts else "Helvetica", "PCSans-Bold" if fonts else "Helvetica-Bold",
                         TA_LEFT, fonts) if eta else []
-    return build_pdf_report(f"{pharmacy_name} — Return Receipt", subtitle, headers, rows, extra=extra,
-                            span_summary_rows=True)
+    return build_pdf_report(f"{pharmacy_name} — {doc['title']}", doc["subtitle"], doc["headers"], doc["rows"],
+                            lang=_lang_key(lang), extra=extra, span_summary_rows=True,
+                            arabic_face=_lang_key(lang) == "ar")
 
 
-def return_receipt_subtitle(ret, invoice: str) -> str:
+def return_receipt_subtitle(ret, invoice: str, lang: str = "en") -> str:
     """The voucher's header line: who brought the goods back and how the money was settled.
 
     Both halves of the settlement are printed, the part that paid the balance down and the part handed over, so a
     cash refund and a settled balance can never look alike on the paper (#1711).
     """
+    lab = _receipt_labels(lang)
+    ar = _lang_key(lang) == "ar"
+    unit = f" {lab['currency']}"
+    figure = (lambda value: f"{document_money(D(value), 'ar')}{unit}") if ar else (lambda value: f"{D(value):.2f}{unit}")
+    when = document_datetime(ret.created_at, "ar") if ar else ret.created_at.strftime("%Y-%m-%d %H:%M")
     customer = getattr(ret, "customer", None)
-    who = f" | Customer: {customer.name_en or customer.name_ar}" if customer is not None else ""
+    who = f" | {lab['customer']}: {customer.name_ar or customer.name_en}" if customer is not None and ar else (
+        f" | {lab['customer']}: {customer.name_en or customer.name_ar}" if customer is not None else "")
     split = ""
     if getattr(ret, "debt_part", None) is not None:
         settled = D(ret.debt_part)
         cash_out = D(ret.refund_amount) - D(ret.company_part or 0) - settled
-        split = f" | Settled against balance: {settled:.2f} EGP | Paid in cash: {cash_out:.2f} EGP"
+        split = f" | {lab['debt']}: {figure(settled)} | {lab['cash']}: {figure(cash_out)}"
     return (
-        f"Return: RET-{ret.id:05d} | Invoice: {invoice} | Date: {ret.created_at.strftime('%Y-%m-%d %H:%M')} | "
-        f"Refund: {_refund_label(ret)}{who}{split}"
+        f"{lab['return']}: RET-{ret.id:05d} | {lab['invoice']}: {invoice} | {lab['date']}: {when} | "
+        f"{lab['refund']}: {_refund_label(ret, lang)}{who}{split}"
     )
 
 
