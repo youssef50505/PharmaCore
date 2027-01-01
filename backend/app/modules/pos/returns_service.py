@@ -1822,6 +1822,9 @@ def _quote_return_total(db: Session, items: list, branch_id: Optional[int] = Non
 
     total = Decimal("0")
     settings = get_settings_dict(db)
+    # what earlier lines of this same request have already claimed off the sale lines, per medicine: the execute
+    # path walks the open sale lines with the same running count, so the quote has to walk them the same way
+    taken: dict = {}
     for line in items:
         med = db.get(Medicine, line.medicine_id)
         if med is None:
@@ -1839,6 +1842,12 @@ def _quote_return_total(db: Session, items: list, branch_id: Optional[int] = Non
         else:
             shelf_net = D(med.selling_price)
         default_price = shelf_net * (Decimal("1") + _medicine_tax_rate(settings, med))
+        if line.unit_price is not None:
+            # a price the till quoted or the pharmacist typed is the money the customer leaves with, and the
+            # execute path lets it stand over the shelf: quoting the shelf here would refuse the approval of a
+            # return the counter already priced
+            total += money_round(D(line.unit_price) * D(line.quantity))
+            continue
         if linked_sale_id is not None and branch_id is not None:
             # the same figure the return will pay: the sale line's share of what was paid, pro-rated to the tablets
             # coming back. A quote that reads the shelf while the write reads the line tells the cashier one number
@@ -1849,8 +1858,18 @@ def _quote_return_total(db: Session, items: list, branch_id: Optional[int] = Non
                 src_sale, src_item, _left = source
                 total += _paid_share_for_quantity(src_sale, src_item, tablets)
                 continue
-        price = default_price if line.unit_price is None else D(line.unit_price)
-        total += money_round(price * D(line.quantity))
+        if linked_sale_id is None and branch_id is not None:
+            # A return with no invoice behind it is priced from the sale lines it consumes, oldest first, exactly as
+            # the execute path prices it (`_no_invoice_amount`, #2089, #2223). Reading the shelf here instead made
+            # the approval refuse a return the till had already quoted: a 3 x 64.60 return was approved at 193.80
+            # and re-quoted at 3 x 68.00 the moment the owner said yes, so nothing was ever paid (#2784).
+            tablets = _quantity_in_tablets(line.quantity, unit, med)
+            fifo_amount = _no_invoice_amount(db, branch_id, med, tablets, taken.get(med.id, 0))
+            taken[med.id] = taken.get(med.id, 0) + tablets
+            if fifo_amount is not None:
+                total += fifo_amount
+                continue
+        total += money_round(default_price * D(line.quantity))
     return money_round(total)
 
 

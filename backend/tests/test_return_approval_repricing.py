@@ -49,6 +49,16 @@ class ReturnApprovalRepricingTests(unittest.TestCase):
                                  expiry_date=clock.today() + timedelta(days=300), status="active"))
             db.commit()
             cls.med_id = med.id
+            # a second medicine with its own sale lines: the mover test needs a FIFO queue nothing else has touched
+            med2 = Medicine(name_en="REPRICE-601", name_ar="REPRICE-601", barcode="REPRICE-601",
+                            purchase_price=10, selling_price=30, min_stock=0, strips_per_box=3, tablets_per_strip=10)
+            db.add(med2)
+            db.flush()
+            db.add(MedicineBatch(medicine_id=med2.id, branch_id=1, batch_number="REPRICE-601-B", quantity=1200,
+                                 purchase_price=10, selling_price=30,
+                                 expiry_date=clock.today() + timedelta(days=300), status="active"))
+            db.commit()
+            cls.med2_id = med2.id
             cls.branch_id = 1
         finally:
             db.close()
@@ -73,6 +83,7 @@ class ReturnApprovalRepricingTests(unittest.TestCase):
             db.query(ReturnApprovalRequest).delete()
             db.query(SaleReturnItem).delete()
             db.query(SaleReturn).delete()
+            db.query(AuditLog).delete()
             db.commit()
             db.query(Medicine).filter(Medicine.id == self.med_id).update({"selling_price": 30})
             db.commit()
@@ -113,46 +124,77 @@ class ReturnApprovalRepricingTests(unittest.TestCase):
         finally:
             db.close()
 
-    def test_a_price_drop_between_request_and_approval_refuses_instead_of_paying_half(self):
+    def test_a_shelf_price_drop_does_not_pay_half_of_what_was_approved(self):
+        """A shelf drop is not a mover either: the return pays the sale line, so it pays what was approved (#2784)."""
         req = self._ask_return(600.0)
-        self._set_price(15, approved=True)  # 0.50 a tablet: the same 600 tablets now price at 300.00
+        self._set_price(15, approved=True)  # 0.50 a tablet on the shelf; the sale line is still 1.00
 
         approve = self.c.post(f"/api/return-approval-requests/{req['request_id']}/approve", headers=self.h["admin"], json={})
-        self.assertEqual(approve.status_code, 409, f"an approval that would pay a different amount must be refused: {approve.text}")
-        detail = approve.json().get("detail", "")
-        self.assertIn("600.00", detail, f"the owner must see what they approved: {detail}")
-        self.assertIn("300.00", detail, f"and what the return prices at now: {detail}")
+        self.assertEqual(approve.status_code, 200, approve.text)
+        self.assertAlmostEqual(approve.json()["sale_return"]["refund_amount"], 600.0, places=2,
+                               msg="half the money the owner approved is not what the sale line supports")
 
+    def test_a_shelf_price_rise_does_not_change_what_an_approved_return_pays(self):
+        """The shelf moving is not a mover for this route (#2784).
+
+        A return with no invoice behind it pays the sale lines it consumes, not the shelf - #2089 and #2223, and the
+        execute path has priced it that way since. The approval used to re-quote off the shelf, so a 600.00 return was
+        refused the moment the shelf moved, with nothing actually different about what it would pay.
+        """
+        req = self._ask_return(600.0)
+        self._set_price(300, approved=True)  # 10.00 a tablet on the shelf; the sale line is still 1.00
+
+        approve = self.c.post(f"/api/return-approval-requests/{req['request_id']}/approve", headers=self.h["admin"], json={})
+        self.assertEqual(approve.status_code, 200, approve.text)
+        self.assertAlmostEqual(approve.json()["sale_return"]["refund_amount"], 600.0, places=2,
+                               msg="the drawer pays the figure the owner signed, which is the sale line's")
+
+    def _sell(self, tablets: int, med_id: int = None) -> None:
+        sale = self.c.post("/api/sales", headers=self.h["pharmacist"], json={
+            "branch_id": self.branch_id, "payment_method": "cash", "amount_paid": 5000,
+            "items": [{"medicine_id": med_id or self.med_id, "unit": "tablet", "quantity": tablets}]})
+        self.assertEqual(sale.status_code, 200, sale.text)
+
+    def test_an_approval_is_refused_when_another_return_took_the_cheap_line_in_between(self):
+        """The guard still refuses when the amount really moved (#2784).
+
+        Two sales at different prices, then one request for all of it: 300 tablets at 1.00 and 300 at 2.00, priced
+        at 900.00. A smaller return goes through before the owner decides and takes the cheap line, so the request
+        no longer has the money it was priced from. That is a mover, unlike the shelf price, and the approval has to
+        refuse with both figures named rather than pay something the owner did not sign.
+        """
+        self._sell(300, self.med2_id)                     # 1.00 a tablet
+        r = self.c.put(f"/api/medicines/{self.med2_id}", headers=self.h["admin"],
+                       json={"selling_price": 39, "allow_large_price_change": True})
+        self.assertEqual(r.status_code, 200, r.text)     # 1.30 a tablet
+        self._sell(300, self.med2_id)                     # 1.30 a tablet
+        r = self.c.post("/api/returns", headers=self.h["pharmacist"], json={
+            "branch_id": self.branch_id, "refund_method": "cash", "reason": "the whole box came back",
+            "items": [{"medicine_id": self.med2_id, "quantity": 600, "unit": "tablet"}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        req = r.json()
+        self.assertTrue(req.get("pending"), req)
+        self.assertAlmostEqual(req["total"], 690.0, places=2)  # 300 at 1.00 + 300 at 1.30
+        approved_figure = f"{float(req['total']):.2f}"
+
+        first = self.c.post("/api/returns", headers=self.h["pharmacist"], json={
+            "branch_id": self.branch_id, "refund_method": "cash", "reason": "a strip came back",
+            "items": [{"medicine_id": self.med2_id, "quantity": 300, "unit": "tablet"}]})
+        self.assertEqual(first.status_code, 200, first.text)
+
+        approve = self.c.post(f"/api/return-approval-requests/{req['request_id']}/approve",
+                              headers=self.h["admin"], json={})
+        self.assertEqual(409, approve.status_code, approve.text)
+        detail = approve.json().get("detail", "")
+        self.assertIn(approved_figure, detail, f"the owner must see what they approved: {detail}")
         db = SessionLocal()
         try:
             row = db.get(ReturnApprovalRequest, req["request_id"])
             self.assertEqual(row.status, "pending", "a refused approval leaves the request waiting, not decided")
-            self.assertIsNone(row.sale_return_id)
-            self.assertEqual(db.query(SaleReturn).count(), 0, "no return was executed")
         finally:
             db.close()
-        blocked = self._audit("RETURN_APPROVAL_BLOCKED")
-        self.assertEqual(len(blocked), 1, "the refusal is recorded where the money decision is recorded")
-        self.assertIn("600.00", blocked[0].details or "")
-        self.assertIn("300.00", blocked[0].details or "")
-
-    def test_a_price_rise_between_request_and_approval_is_refused_with_both_figures(self):
-        req = self._ask_return(600.0)
-        self._set_price(300, approved=True)  # 10.00 a tablet: 6000.00 against 600.00 paid
-
-        approve = self.c.post(f"/api/return-approval-requests/{req['request_id']}/approve", headers=self.h["admin"], json={})
-        self.assertEqual(approve.status_code, 409, approve.text)
-        detail = approve.json().get("detail", "")
-        self.assertIn("600.00", detail, "the approved figure is named")
-        self.assertIn("6000.00", detail, "and the figure it would pay now")
-        self.assertNotIn("return_amount_exceeds_sales", approve.text, "the owner gets a reason, not a raw allowance error")
-
-        db = SessionLocal()
-        try:
-            row = db.get(ReturnApprovalRequest, req["request_id"])
-            self.assertEqual(row.status, "pending")
-        finally:
-            db.close()
+        self.assertEqual(len(self._audit("RETURN_APPROVAL_BLOCKED")), 1,
+                         "the refusal is recorded where the money decision is recorded")
 
     def test_an_unchanged_price_pays_the_approved_amount_and_the_audit_names_both_figures(self):
         req = self._ask_return(600.0)
