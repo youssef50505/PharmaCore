@@ -294,7 +294,9 @@ class MedicinesMatrix(unittest.TestCase):
         m = self.new(batch_number="OPEN-5", initial_quantity=4, branch_id=self.branch, expiry_date=EXP(100)).json()
         self.c.delete(f"/api/medicines/{m['id']}", headers=self.h["admin"])
         r = self.c.get(f"/api/medicines/barcode/{m['barcode']}", headers=self.h["admin"])
-        self.assertTrue(r.status_code == 404 or r.json()["is_active"] is False, r.text)
+        # #1493: a deactivated barcode is refused by name (400 medicine_inactive) instead of reading as unknown.
+        # Either refusal is fine here; what must not happen is a sellable row coming back.
+        self.assertTrue(r.status_code in (400, 404) or r.json().get("is_active") is False, r.text)
 
     # ---- batches
     def test_med_50_batch_normal_adds_stock_and_movement(self):
