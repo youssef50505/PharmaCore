@@ -10,7 +10,11 @@ import time
 from sqlalchemy import case, update
 from sqlalchemy.exc import IntegrityError
 
-from app.core.database import SessionLocal
+from app.core import database as database_state
+# the session factory is read from app.core.database where it is used, never bound here by name: a test that
+# points the app at its own database rebinds that module (tests/test_concurrency_races.py), and a by-name
+# import kept this file reading the database it was imported with
+
 from app.core.errors import ApiError
 from app.models import LoginThrottle
 
@@ -89,7 +93,7 @@ def clear_login_throttles(keys):
 
 def check_login_rate_limit(key: str, free: int | None = None, base: int | None = None, cap: int | None = None):
     now = time.time()
-    with SessionLocal() as db:
+    with database_state.SessionLocal() as db:
         row = db.get(LoginThrottle, key)
         if not row:
             return
@@ -121,7 +125,7 @@ def purge_stale_throttle_rows(now: float | None = None, force: bool = False) -> 
     if not force and now - _last_purge < LOGIN_PURGE_EVERY:
         return 0
     _last_purge = now
-    with SessionLocal() as db:
+    with database_state.SessionLocal() as db:
         n = db.query(LoginThrottle).filter(LoginThrottle.last_failure < now - LOGIN_FORGET_AFTER).delete(synchronize_session=False)
         db.commit()
         return n
@@ -132,7 +136,7 @@ def record_failed_login(key: str):
     can never both read N and write N+1 (issue #183)."""
     now = time.time()
     purge_stale_throttle_rows(now)
-    with SessionLocal() as db:
+    with database_state.SessionLocal() as db:
         stmt = (
             update(LoginThrottle)
             .where(LoginThrottle.key == key)
@@ -158,7 +162,7 @@ def record_failed_login(key: str):
 
 def failed_login_count(key: str) -> int:
     """Current consecutive-failure count for a throttle key (0 when forgotten or unknown)."""
-    with SessionLocal() as db:
+    with database_state.SessionLocal() as db:
         row = db.get(LoginThrottle, key)
         if row is None or time.time() - row.last_failure > LOGIN_FORGET_AFTER:
             return 0
@@ -168,7 +172,7 @@ def failed_login_count(key: str) -> int:
 def clear_failed_logins(key: str):
     """Forget a throttle key. For a plain username key ("login:<name>") this also clears its
     per-IP rows ("login:<name>|<ip>") and the account-wide row ("loginall:<name>")."""
-    with SessionLocal() as db:
+    with database_state.SessionLocal() as db:
         q = db.query(LoginThrottle).filter(LoginThrottle.key == key)
         if key.startswith("login:") and "|" not in key:
             name = key[len("login:"):]

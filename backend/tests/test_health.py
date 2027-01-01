@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fastapi.testclient import TestClient  # noqa: E402
 
 import app.main as main_mod  # noqa: E402
+from app.core import database as database_state  # noqa: E402
 from app.core.database import Base, engine  # noqa: E402
 
 
@@ -53,12 +54,12 @@ class HealthTests(unittest.TestCase):
             def close(self):
                 pass
 
-        original = main_mod.SessionLocal
-        main_mod.SessionLocal = lambda: _Boom()
+        original = database_state.SessionLocal
+        database_state.SessionLocal = lambda: _Boom()
         try:
             r = self.client.get("/api/health")
         finally:
-            main_mod.SessionLocal = original
+            database_state.SessionLocal = original
         self.assertEqual(r.status_code, 503)
         self.assertEqual(r.json()["version"], main_mod.app.version)
 
@@ -70,12 +71,12 @@ class HealthTests(unittest.TestCase):
             def close(self):
                 pass
 
-        original = main_mod.SessionLocal
-        main_mod.SessionLocal = lambda: _Boom()
+        original = database_state.SessionLocal
+        database_state.SessionLocal = lambda: _Boom()
         try:
             r = self.client.get("/api/health")
         finally:
-            main_mod.SessionLocal = original
+            database_state.SessionLocal = original
         self.assertEqual(r.status_code, 503)
         self.assertEqual(r.json()["status"], "degraded")
 

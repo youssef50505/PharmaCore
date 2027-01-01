@@ -15,7 +15,12 @@ from app.modules.platform.license_guard import LicenseGuardMiddleware
 from app.core.errors import AUTH_ERROR_RESPONSES, error_body, register_error_handlers
 from app.core.requestctx import RequestContextMiddleware, current_request_id
 from app.core.concurrency import bootstrap_lock
-from app.core.database import IS_SQLITE, Base, SessionLocal, engine
+from app.core import database as database_state
+# The engine and the session factory are read from `app.core.database` where they are used, never bound here by
+# name: tests that point the app at their own database (tests/test_concurrency_races.py rebinds both) rebind the
+# module, and a by-name import kept this file serving the database it was imported with - alone, the app started
+# against a schema that did not exist yet (UndefinedTable: relation branches does not exist).
+from app.core.database import IS_SQLITE, Base
 from app.core.db_availability import DISK_FULL_BODY, RETRY_AFTER_SECONDS, UNAVAILABLE_BODY, is_database_unavailable, is_disk_full
 from app.core.db_startup import wait_for_database
 from app.core.attribution import SessionAttributionMiddleware
@@ -107,9 +112,9 @@ async def lifespan(app: FastAPI):
         limiter = to_thread.current_default_thread_limiter()
         limiter.total_tokens = min(int(limiter.total_tokens), worker_thread_budget(o["pool_size"], o["max_overflow"]))
         logger.info("request threads capped at %d (pool %d + %d overflow) so the pool cannot deadlock", limiter.total_tokens, o["pool_size"], o["max_overflow"])
-    await run_in_threadpool(wait_for_database, engine)  # PostgreSQL still booting: wait, do not exit
-    with bootstrap_lock(engine):  # N uvicorn workers boot at once: take turns (LAN multi-POS server)
-        Base.metadata.create_all(bind=engine)
+    await run_in_threadpool(wait_for_database, database_state.engine)  # PostgreSQL still booting: wait, do not exit
+    with bootstrap_lock(database_state.engine):  # N uvicorn workers boot at once: take turns (LAN multi-POS server)
+        Base.metadata.create_all(bind=database_state.engine)
         assert_schema_current()  # never alters the schema: `python -m app.safe_upgrade` does, see docs/migrations.md
         try:
             from app.modules.auth.setup_token import announce_setup_token
@@ -121,7 +126,7 @@ async def lifespan(app: FastAPI):
             cleanup_stale_temp_files()
         except Exception:
             logger.warning("could not clean old backup temp files", exc_info=True)
-        db = SessionLocal()
+        db = database_state.SessionLocal()
         try:
             seed_result = seed_database(db)
         finally:
@@ -155,7 +160,7 @@ async def lifespan(app: FastAPI):
             task.cancel()
         if background:
             await asyncio.gather(*background, return_exceptions=True)
-        engine.dispose()
+        database_state.engine.dispose()
         logger.info("PharmaCore stopped cleanly")
 
 
@@ -277,7 +282,7 @@ def health():
     from sqlalchemy import text
 
     try:
-        db = SessionLocal()
+        db = database_state.SessionLocal()
         try:
             db.execute(text("SELECT 1"))
         finally:
