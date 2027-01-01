@@ -131,6 +131,9 @@ def _sale_loaders() -> tuple:
         selectinload(Sale.payments),
         selectinload(Sale.controlled_dispensing),
         selectinload(Sale.items).selectinload(SaleItem.return_items),
+        # the serializer now reads the invoice's own returns (#1704); without this line each order in the queue pays
+        # its own query for them, which is what turned 14 queries into 209 on a 200-order queue
+        selectinload(Sale.returns),
     )
 
 
