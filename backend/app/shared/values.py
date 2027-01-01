@@ -221,6 +221,42 @@ def _refund_line_tax(ri, it, shares, sale, line_taxed) -> Decimal:
     return Decimal("0")
 
 
+def refund_tax_by_line(ret, sale, sale_items=None) -> dict:
+    """The VAT inside each returned line, keyed by return-line id: `refund_tax` is the sum of these.
+
+    A sale records each line's own tax, and an exempt line carries none, so a refund gives back the returned lines'
+    shares of that tax: returning an exempt medicine hands back no VAT even when the rest of the bill carried 14%.
+    The rule itself lives in `_refund_line_tax`; this says the same rule per line, which is what the medicine report
+    needs to take a return's own VAT off instead of a share of the invoice's (#1950)."""
+    if sale is None:
+        return {ri.id: Decimal("0") for ri in ret.items}
+    # `_refund_lines` yields the sale each line came off as well (a return invoice can name lines from two
+    # invoices), so the rule reads that sale, not the one the return happened to be opened against.
+    return {ri.id: _refund_line_tax(ri, it, shares, line_sale, line_taxed)
+            for ri, it, shares, line_sale, line_taxed in _refund_lines(ret, sale, sale_items)}
+
+
+def refund_net_by_line(ret, sale, sale_items=None) -> dict:
+    """Each returned line's value without VAT, keyed by return-line id: the line's own tax comes off, nothing else.
+
+    A return hands back what was paid for the lines it gives back, and the VAT inside that is the VAT those lines
+    carried, so an exempt line returned from a taxed bill gives back no VAT and its whole amount is revenue.
+    Pro-rating the invoice's tax over the refund instead - the rule #1802 printed and #1927 took out of the VAT
+    report - left a slice of the invoice's VAT on a line that carries none, and made the medicine report and the
+    ledger disagree about one return."""
+    taxes = refund_tax_by_line(ret, sale, sale_items)
+    # Rounding each line on its own can leave the parts a piaster off the return itself, and the report has to net
+    # to the same figure the ledger booked. The split is the repo's one rule for an amount that lives on a document
+    # and not on its lines: weight by each line's own net and allocate in whole piastres, so the parts add up to the
+    # return exactly (#1504, and the tie rule lands the spare piastre on the later line).
+    exact = [D(str(ri.amount)) - taxes.get(ri.id, Decimal("0")) for ri in ret.items]
+    refund = getattr(ret, "refund_amount", None)
+    if refund is None:
+        return {ri.id: money_round(value) for ri, value in zip(ret.items, exact)}
+    target = money_round(D(str(refund))) - sum(taxes.values(), Decimal("0"))
+    return {ri.id: share for ri, share in zip(ret.items, allocate_money(target, exact))}
+
+
 def refund_net_by_treatment(ret, sale, sale_items=None) -> dict:
     """A refund's value without VAT, split by the treatment of the lines it gives back.
 
