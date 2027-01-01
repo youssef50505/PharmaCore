@@ -194,11 +194,13 @@ def toggle_my_attendance(db: Session, current_user: User):
             .order_by(Attendance.id.desc()).first()
         )
         if overnight is not None:
+            assert_range_open(db, overnight.work_date, overnight.work_date)
             overnight.check_out = now
             log_audit(db, "ATTENDANCE_CHECKED_OUT", "user", str(current_user.id),
                       f"{current_user.username} checked_out at {now:%H:%M} (night shift from {overnight.work_date})", user=current_user)
             db.commit()
             return {"action": "checked_out", "timestamp": now.isoformat()}
+        assert_range_open(db, today, today)
         branch_id = current_user.branch_id
         if not branch_id:
             row = db.query(Branch.id).first()
@@ -216,9 +218,11 @@ def toggle_my_attendance(db: Session, current_user: User):
         db.add(rec)
         action = "checked_in"
     elif not rec.check_out:
+        assert_range_open(db, rec.work_date, rec.work_date)
         rec.check_out = now
         action = "checked_out"
     else:
+        assert_range_open(db, rec.work_date, rec.work_date)
         rec.check_out = None
         action = "reopened"
     log_audit(db, f"ATTENDANCE_{action.upper()}", "user", str(current_user.id),
