@@ -117,7 +117,8 @@ class PosCheckoutMatrix(unittest.TestCase):
     # TC-POS-02 unknown / inactive / expired medicine
     def test_tc_pos_02_unsellable_medicines(self):
         self.assertEqual(self.sale(items=[{"medicine_id": 999999, "quantity": 1}]).status_code, 404)
-        self.assertEqual(self.sale(items=[{"medicine_id": self.off, "quantity": 1}]).status_code, 404)
+        # a stopped medicine is refused as stopped (409 medicine_inactive), not as a barcode that never existed (#1471)
+        self.assertEqual(self.sale(items=[{"medicine_id": self.off, "quantity": 1}]).status_code, 409)
         before = self.stock(self.dead)
         r = self.sale(items=[{"medicine_id": self.dead, "quantity": 1}])
         self.assertEqual(r.status_code, 400, r.text)

@@ -297,7 +297,10 @@ export async function apiRequest<T = any>(
     if (code === 'idempotency_key_reused') forgetAttemptKey(method, cleanPath, options.body);
     // a refusal the till can actually hand a cashier: said in the reader's language, not the server's English
     const known = ERROR_MESSAGES[code];
-    if (known) msg = say(known.ar, known.en);
+    // The catalogue's own sentence for a stopped line names the medicine and both ways out, which the generic
+    // mapping cannot: there the server's Arabic detail wins and the mapping is the fallback (#1471).
+    const serverNamesTheItem = code === 'medicine_inactive' && /[\u0600-\u06FF]/.test(msg);
+    if (known && !serverNamesTheItem) msg = say(known.ar, known.en);
     if (code === 'shift_required') {
       msg = say('لازم تفتح شيفت للفرع قبل ما تسجل أي فاتورة.', 'Open a shift for this branch before recording a sale.');
     }
