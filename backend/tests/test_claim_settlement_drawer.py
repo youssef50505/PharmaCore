@@ -129,7 +129,9 @@ class ClaimSettlementDrawerTests(unittest.TestCase):
         _, overage = self.cash_and_overage()
         self.assertAlmostEqual(float(overage), 0, places=2)  # no phantom income: the cash was already booked
         cash_closed, _ = self.cash_and_overage()
-        self.assertAlmostEqual(float(cash_closed - cash_before), float(share), places=2)
+        # closing the shift hands the 100 change float back to the safe (#1882), so the drawer drops by exactly the
+        # float and the pharmacy's cash is unchanged: the day's settlement share is still what it gained
+        self.assertAlmostEqual(float(cash_closed - cash_before), float(share) - 100.0, places=2)
 
     def test_a_settlement_with_no_drawer_stays_out_of_every_drawer(self):
         shift_id = self.open_shift(50.0)
