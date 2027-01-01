@@ -4,11 +4,29 @@ Split out of `app.shared.stock`: `tablets_per_box` and the three helpers that on
 session and touch no ORM row. `app.shared.stock` re-exports all four, so every existing import keeps working.
 """
 
+from decimal import Decimal
+
 from app.shared.values import D
 
 
 def tablets_per_box(med) -> int:
     return max(1, med.strips_per_box or 1) * max(1, med.tablets_per_strip or 1)
+
+
+def pack_from_columns(strips_per_box, tablets_per_strip) -> int:
+    """tablets_per_box() for a row that carries the two columns instead of a Medicine object: the same rule, the
+    same place, so a query that reads the pack columns straight from the join does not state the product again."""
+    return max(1, strips_per_box or 1) * max(1, tablets_per_strip or 1)
+
+
+def batch_stock_cost(qty, loose, pack, price) -> Decimal:
+    """What a batch's remaining stock is worth: whole boxes plus the loose tablets of an opened box pro rata.
+
+    The one rule for the shelf's value (#1939 follow-up): the expiry screen, the write-off and the balance-sheet
+    check all call this, so one shelf cannot be worth two numbers. Exact and unrounded - the total rounds once, and a
+    figure that is printed rounds at the screen."""
+    tpb = max(1, pack or 1)
+    return (D(qty or 0) + D(loose or 0) / D(tpb)) * D(price or 0)
 
 
 def ledger_tablets(med, tablets: int) -> dict:
