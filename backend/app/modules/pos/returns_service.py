@@ -1732,7 +1732,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
         return _serialize_return(ret, shop=_return_shop_blocks(db, [ret])[ret.id])
 
 
-def download_return_receipt_pdf(return_id: int, db: Session, current_user: User):
+def download_return_receipt_pdf(return_id: int, db: Session, current_user: User, lang: str = ""):
     ret = (db.query(SaleReturn).options(joinedload(SaleReturn.sale), joinedload(SaleReturn.items).joinedload(SaleReturnItem.medicine))
            .filter(SaleReturn.id == return_id).first())
     if not ret:
@@ -1749,7 +1749,11 @@ def download_return_receipt_pdf(return_id: int, db: Session, current_user: User)
     # A return receipt names the original sale (Executive Regulations art. 42) and carries its own UUID and QR: the
     # return is a document of its own, submitted with referenceUUID pointing at the sale (#1774).
     eta = return_receipt_eta(db, ret, paper_settings)
-    pdf_bytes = build_return_receipt_pdf(ret, paper_settings, eta=eta)
+    # the language asked for, else the shop's own: a counter set to Arabic hands out Arabic credit notes without
+    # every call having to say so (#1768). An unknown value falls back to English rather than 422 on a print.
+    chosen = (lang or "").strip().lower() or (settings.get("default_language") or "en")
+    pdf_bytes = build_return_receipt_pdf(ret, paper_settings, eta=eta,
+                                         lang=chosen if chosen in ("ar", "en") else "en")
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
