@@ -4,6 +4,7 @@ __pycache__/
 *.pyo
 .venv/
 backend/.venv/
+backend/.sandbox-venv/
 venv/
 backend/build/
 backend/data/*.db
