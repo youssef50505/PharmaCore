@@ -11,6 +11,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatHoursMin, formatTime } from '@/shared/i18n/dateFormat';
 import { localIsoDate } from '@/shared/i18n/localDate';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
+import { DateField } from '@/shared/ui/DateField';
 
 const WEEK_DAYS = [
   { en: 'Saturday', ar: 'السبت' },
@@ -723,10 +724,10 @@ export const EmployeesPage: React.FC = () => {
             </div>
             <form onSubmit={saveEmp} className="grid grid-cols-2 gap-3 text-sm">
               <label className="text-xs text-slate-600">{ar ? 'تاريخ التعيين' : 'Hire date'}
-                <input type="date" value={empForm.hire_date} onChange={(e) => setEmpForm({ ...empForm, hire_date: e.target.value })} className="mt-1 w-full px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
+                <DateField value={empForm.hire_date} onChange={(v) => setEmpForm({ ...empForm, hire_date: v })} className="mt-1 w-full px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
               </label>
               <label className="text-xs text-slate-600">{ar ? 'تاريخ إنهاء الخدمة' : 'Termination date'}
-                <input type="date" value={empForm.termination_date} onChange={(e) => setEmpForm({ ...empForm, termination_date: e.target.value })} className="mt-1 w-full px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
+                <DateField value={empForm.termination_date} onChange={(v) => setEmpForm({ ...empForm, termination_date: v })} className="mt-1 w-full px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
               </label>
               <label className="text-xs text-slate-600">{ar ? 'نوع العقد' : 'Contract type'}
                 <select value={empForm.contract_type} onChange={(e) => setEmpForm({ ...empForm, contract_type: e.target.value })} className="mt-1 w-full px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200 bg-white">
@@ -734,7 +735,7 @@ export const EmployeesPage: React.FC = () => {
                 </select>
               </label>
               <label className="text-xs text-slate-600">{ar ? 'تاريخ انتهاء العقد' : 'Contract end date'}
-                <input type="date" value={empForm.contract_end_date} onChange={(e) => setEmpForm({ ...empForm, contract_end_date: e.target.value })} className="mt-1 w-full px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
+                <DateField value={empForm.contract_end_date} onChange={(v) => setEmpForm({ ...empForm, contract_end_date: v })} className="mt-1 w-full px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
               </label>
               <label className="col-span-2 text-xs text-slate-600">{ar ? 'ملاحظات العقد' : 'Contract notes'}
                 <input maxLength={500} value={empForm.contract_notes} onChange={(e) => setEmpForm({ ...empForm, contract_notes: e.target.value })} className="mt-1 w-full px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
@@ -776,8 +777,8 @@ export const EmployeesPage: React.FC = () => {
             </div>
             <p className="text-[11px] text-slate-500 mb-3">{ar ? 'يوم الإجازة المعتمد مش بيتحسب غياب في التقرير' : 'An approved leave day is not counted as absence in the report'}</p>
             <form onSubmit={addLeave} className="grid grid-cols-2 gap-2 text-sm mb-4">
-              <input type="date" required aria-label={ar ? 'من يوم' : 'From date'} value={leaveForm.date_from} onChange={(e) => setLeaveForm({ ...leaveForm, date_from: e.target.value })} className="px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
-              <input type="date" required min={leaveForm.date_from} aria-label={ar ? 'إلى يوم' : 'To date'} value={leaveForm.date_to} onChange={(e) => setLeaveForm({ ...leaveForm, date_to: e.target.value })} className="px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
+              <DateField required ariaLabel={ar ? 'من يوم' : 'From date'} value={leaveForm.date_from} onChange={(v) => setLeaveForm({ ...leaveForm, date_from: v })} className="px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
+              <DateField required min={leaveForm.date_from} ariaLabel={ar ? 'إلى يوم' : 'To date'} value={leaveForm.date_to} onChange={(v) => setLeaveForm({ ...leaveForm, date_to: v })} className="px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200" />
               <select aria-label={ar ? 'نوع الإجازة' : 'Leave type'} value={leaveForm.kind} onChange={(e) => setLeaveForm({ ...leaveForm, kind: e.target.value, date_to: e.target.value === 'permission' ? leaveForm.date_from : leaveForm.date_to })} className="px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200 bg-white">
                 {LEAVE_KINDS.map((k) => <option key={k.id} value={k.id}>{ar ? k.ar : k.en}</option>)}
               </select>

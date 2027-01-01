@@ -8,6 +8,7 @@ import { formatDate } from '@/shared/i18n/i18n';
 import { digitsToAscii, parseMoney } from '@/shared/lib/countInput';
 import { MedicineItem } from '@/shared/types';
 import { hasAnyRole } from '@/shared/lib/roles';
+import { DateField } from '@/shared/ui/DateField';
 
 // Return invoice: the customer brings back any items, no old invoice needed.
 type Line = {
@@ -312,7 +313,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
                   {l.batchId === 'new' && (
                     <div className="flex gap-1 mt-1">
                       <input value={l.batchNumber} onChange={(e) => change(i, { batchNumber: e.target.value })} placeholder={L('رقم الباتش', 'Batch no.')} className="w-24 border border-slate-300 rounded-lg px-2 py-1 text-xs" />
-                      <input type="date" value={l.expiry} onChange={(e) => change(i, { expiry: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1 text-xs" />
+                      <DateField value={l.expiry} onChange={(v) => change(i, { expiry: v })} className="border border-slate-300 rounded-lg px-2 py-1 text-xs" />
                     </div>
                   )}
                 </td>

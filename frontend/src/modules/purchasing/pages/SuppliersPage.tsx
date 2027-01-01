@@ -15,6 +15,7 @@ import { SupplierPricesPanel, QuoteHint } from '@/modules/purchasing/components/
 import { digitsToAscii } from '@/shared/lib/countInput';
 import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
 import { printPage } from '@/shared/lib/print';
+import { DateField } from '@/shared/ui/DateField';
 
 const PAY_METHOD_LABEL: Record<string, [string, string]> = {
   bank_transfer: ['Bank Transfer', 'تحويل بنكي'],
@@ -1085,14 +1086,13 @@ export const SuppliersPage: React.FC = () => {
                     placeholder={lang === 'ar' ? 'رقم التشغيلة' : 'Batch #'}
                     className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-mono"
                   />
-                  <input aria-label={lang === 'ar' ? 'تاريخ الانتهاء' : 'Expiry date'}
-                    type="date"
+                  <DateField ariaLabel={lang === 'ar' ? 'تاريخ الانتهاء' : 'Expiry date'}
                     required={receivingLine(l)}
-                    onInvalid={(e) => e.currentTarget.setCustomValidity(pick('Type the expiry date printed on the pack.', 'اكتب تاريخ الصلاحية المكتوب على العبوة.'))}
-                    onInput={(e) => e.currentTarget.setCustomValidity('')}
+                    requiredMessage={pick('Type the expiry date printed on the pack.', 'اكتب تاريخ الصلاحية المكتوب على العبوة.')}
                     value={l.expiry_date}
-                    onChange={(e) => updateReceiveLine(idx, { expiry_date: e.target.value })}
-                    className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-200 bg-white"
+                    onChange={(v) => updateReceiveLine(idx, { expiry_date: v })}
+                    wrapperClassName="col-span-3"
+                    className="w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white"
                   />
                 </div>
               ))}

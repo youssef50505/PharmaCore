@@ -15,6 +15,7 @@ import { LoadError } from '@/shared/ui/LoadError';
 import { EInvoicePanel } from '@/modules/finance/components/EInvoicePanel';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { isOwnerRole } from '@/shared/lib/roles';
+import { DateField } from '@/shared/ui/DateField';
 
 /** True when the amount is a whole number of piasters (two decimals at most), the smallest money unit. */
 export const isWholePiasters = (amount: number): boolean =>
@@ -247,9 +248,9 @@ export const FinancePage: React.FC = () => {
           ))}
         </div>
         <div className="flex items-center gap-2 text-xs">
-          <input type="date" aria-label={lang === 'ar' ? 'من تاريخ' : 'From date'} value={dFrom} onChange={(e) => setDFrom(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
+          <DateField ariaLabel={lang === 'ar' ? 'من تاريخ' : 'From date'} value={dFrom} onChange={(v) => setDFrom(v)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
           <span className="text-slate-400">{lang === 'ar' ? 'إلى' : 'to'}</span>
-          <input type="date" aria-label={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={dTo} onChange={(e) => setDTo(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
+          <DateField ariaLabel={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={dTo} onChange={(v) => setDTo(v)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
         </div>
         <button
           onClick={exportFinancialPdf}
