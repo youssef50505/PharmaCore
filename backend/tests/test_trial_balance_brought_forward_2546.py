@@ -8,7 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app.core.clock import today as business_today  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402
@@ -27,6 +28,24 @@ from app.modules.platform.seed import seed_database  # noqa: E402
 
 OPENING = date(2026, 10, 1)
 NOV_FIRST, NOV_LAST = date(2026, 11, 1), date(2026, 11, 30)
+
+
+def _an_empty_month() -> tuple[date, date]:
+    """A month the book has no entries in, counted from the suite's frozen business clock.
+
+    The seed writes its sales around the month the suite runs in (they are dated from the clock, not from a
+    literal), so the empty window has to sit beyond them. This used to be written as January 2027: that was
+    empty while the clock was in December 2026 and stopped being empty on 1 January 2027, when the seed's own
+    sales landed inside it and this test failed on a premise it does not own."""
+    year, month = business_today().year, business_today().month + 2
+    if month > 12:
+        year, month = year + 1, month - 12
+    first = date(year, month, 1)
+    after = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+    return first, after - timedelta(days=1)
+
+
+EMPTY_FIRST, EMPTY_LAST = _an_empty_month()
 
 
 class BroughtForwardTests(unittest.TestCase):
@@ -110,8 +129,8 @@ class BroughtForwardTests(unittest.TestCase):
             self.assertEqual(self.money(self.row(tb, code)["balance"]), assets[code], code)
 
     def test_d_an_empty_period_still_shows_the_accounts_it_opens_with(self):
-        # January 2027 has no entries at all, so every figure in it is the balance brought forward
-        tb = self.tb(date(2027, 1, 1), date(2027, 1, 31))
+        # the window has no entries at all, so every figure in it is the balance brought forward
+        tb = self.tb(EMPTY_FIRST, EMPTY_LAST)
         stock = self.row(tb, "1200")
         self.assertIsNotNone(stock, "an account with a balance but no movement in the window disappeared")
         self.assertEqual(self.money(stock["debit"]), Decimal("0.00"))
