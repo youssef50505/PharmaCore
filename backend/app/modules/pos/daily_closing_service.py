@@ -163,6 +163,43 @@ def _expenses_side(db: Session, day: date, lo: datetime, hi: datetime, branch_id
     }
 
 
+def _sale_cash(sale) -> Decimal:
+    """The cash one sale put in a drawer: the split rail when the invoice was split, else the whole amount."""
+    if is_split(sale):
+        return split_cash_in(sale)
+    return D(sale.total_amount) if sale.payment_method == "cash" else credit_down_payment(sale)
+
+
+def _cash_after_day_end(db: Session, shift_ids: list, hi: datetime) -> Decimal:
+    """Cash taken in this day's drawers after the day ended, i.e. after midnight.
+
+    The drawer row stays on its opening day so a shift crossing midnight is not counted twice, which is right - but
+    then that day's sheet shows an Expected larger than anything in its own sales block, with nothing saying why
+    (#1709). This is the figure the sheet names."""
+    if not shift_ids:
+        return Decimal("0")
+    rows = (db.query(Sale)
+            .filter(Sale.shift_id.in_(shift_ids), Sale.created_at >= hi, Sale.status == "completed")
+            .all())
+    return sum((_sale_cash(s) for s in rows if not s.cash_at_door), Decimal("0"))
+
+
+def _cash_in_prior_day_drawers(covering_shifts: list, sales: list, lo: datetime) -> Decimal:
+    """Cash sales today that a drawer counted, where that drawer's row is on an earlier day's sheet.
+
+    `_cash_outside_shifts` only names cash that is inside no shift at all. A sale after midnight is inside the shift
+    that opened before it, so it was counted - by a drawer the earlier sheet prints. Without this line the day shows
+    cash sales and no drawer cash and never says where the drawer is (#1709)."""
+    total = Decimal("0")
+    for s in sales:
+        if s.cash_at_door or not (is_split(s) or s.payment_method in ("cash", "credit")):
+            continue
+        covering = _drawers_at(covering_shifts, s.created_at, s.branch_id)
+        if covering and all(sh.opened_at < lo for sh in covering):
+            total += _sale_cash(s)
+    return total
+
+
 def _drawer_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> dict:
     """The day's drawer rows, what the counted drawers add up to, and the corrections recorded on them."""
     shq = (
@@ -241,8 +278,10 @@ def _drawer_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
         slot["count"] += 1
         slot["net_adjustment"] += amt
     unexplained = money_round(var_sum - corr_net)
+    later_cash = _cash_after_day_end(db, [sh.id for sh in shifts], hi)
     return {
         "shifts": shifts, "rows": rows, "expected_total": exp_sum, "counted_total": cnt_sum, "variance_total": var_sum,
+        "later_cash": later_cash,
         "open_count": open_count, "reopened_open": reopened_open, "reopened_expected": reopened_exp,
         "reopened_counted": reopened_cnt, "reopened_difference": reopened_diff, "covering_shifts": covering_shifts,
         "corrections": corr_rows, "corrections_by_shift": corr_by_shift, "corrections_net": corr_net,
@@ -329,6 +368,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     statutory = _statutory_side(db, lo, hi, branch_id)
     outside = _cash_outside_shifts(drawers["covering_shifts"], money_in["sales"], money_out["expenses_written"],
                                    money_out["supplier_payments"], statutory["cash_rows"])
+    prior_drawer_cash = _cash_in_prior_day_drawers(drawers["covering_shifts"], money_in["sales"], lo)
     collected = _collections_side(db, lo, hi, branch_id)
 
     # the cash side reads the day the money moved, so a backdated expense still counts against today's drawer; and a
@@ -393,6 +433,10 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             "cash_debt_collections": money_float(collected["debt_cash"]),
             "claim_settlements_cash": money_float(collected["settle_cash"]),
             "cash_sales_outside_shifts": money_float(outside["cash_sales_out"]),
+            # the same cash, seen from the other side of midnight: this day's drawers hold cash taken after the day
+            # ended (named on this sheet), and today's cash sales sit in a drawer an earlier sheet prints (#1709)
+            "drawer_cash_after_day_end": money_float(drawers["later_cash"]),
+            "cash_sales_in_prior_day_drawers": money_float(prior_drawer_cash),
             "cash_expenses_outside_shifts": money_float(outside["cash_exp_out"]),
             "cash_supplier_payments_outside_shifts": money_float(outside["supplier_cash_out"]),
             # cash paid to the authority that no drawer could own: it lowers the day like an expense written outside
@@ -474,6 +518,10 @@ def closing_export_rows(d: dict, ar: bool, paper: bool = False) -> list[list[str
         [t("Drawer corrections recorded", "تصحيحات مسجلة على الشيفتات"), m(r["corrections"]["net_adjustment"]), str(r["corrections"]["count"])],
         [t("Still unexplained", "لسه مش مفسر"), m(r["unexplained_variance"]), ""],
         [t("Cash sales outside any shift", "مبيعات كاش خارج أي شيفت"), m(r["cash_sales_outside_shifts"]), ""],
+        [t("of the drawers above, cash taken after midnight", "من الدرج اللي فوق: كاش اتاخد بعد نص الليل"),
+         m(r.get("drawer_cash_after_day_end", 0)), ""],
+        [t("Cash sales counted in a drawer opened on an earlier day", "مبيعات كاش اتحسبت في درج اتفتح يوم فات"),
+         m(r.get("cash_sales_in_prior_day_drawers", 0)), ""],
         [t("Cash expenses outside any shift", "مصروفات كاش خارج أي شيفت"), m(r["cash_expenses_outside_shifts"]), ""],
         [t("Cash paid to suppliers outside any shift", "مدفوعات موردين كاش خارج أي شيفت"),
          m(r.get("cash_supplier_payments_outside_shifts", 0)), ""],
