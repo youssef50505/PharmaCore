@@ -75,7 +75,10 @@ class BatchRecallApiTests(_B):
         self.assertEqual(self.call("admin", "POST", f"/api/expirations/{ids[1]}/action?action=dispose").status_code, 200)
         self.assertEqual(self.call("admin", "GET", f"/api/recalls/{rid}").json()["units_held_now"], 9)
         closed = self.call("admin", "POST", f"/api/recalls/{rid}/close", {"action": "keep"}).json()
-        self.assertEqual((closed["units_held_now"], closed["units_quarantined"]), (None, 10))  # a closed recall has no live number
+        # `keep` is the close that leaves the batches recalled: the units are still held, so the live number stays.
+        # This line used to assert None here - it pinned the defect the pack-check then reported as "closed" (#1798,
+        # #1820). `release` is the close that frees them, and that one has no live number to give.
+        self.assertEqual((closed["units_held_now"], closed["units_quarantined"]), (9, 10))
 
     def test_lookup_unknown_barcode_is_404_and_params_are_validated(self):
         r = self.call("admin", "GET", "/api/recalls/lookup?barcode=NOPE123&batch_number=X")

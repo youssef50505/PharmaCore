@@ -10,7 +10,7 @@ import { EmptyState } from '@/shared/ui/EmptyState';
 import { noData } from '@/shared/ui/emptyStateText';
 
 interface Recall { id: number; medicine_id: number; medicine_name_en: string; medicine_name_ar: string; batch_number: string; reason: string; status: string; close_action: string | null; units_quarantined: number; units_held_now?: number | null; loose_quarantined?: number; loose_held_now?: number | null; created_at: string | null; closed_at: string | null }
-interface Lookup { medicine_name_en: string; medicine_name_ar: string; recall: { id: number; status: string; reason: string; created_at: string | null } | null; batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity: number; loose_units: number; status: string }[] }
+interface Lookup { medicine_name_en: string; medicine_name_ar: string; recall: { id: number; status: string; reason: string; close_action?: string | null; units_held_now?: number | null; created_at: string | null } | null; batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity: number; loose_units: number; status: string }[] }
 interface Qty { boxes: number; loose: number; tablets: number }
 interface Detail extends Recall {
   batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity_at_recall: number; quantity_now: number; loose_at_recall?: number; loose_now?: number; batch_status: string }[];
@@ -138,15 +138,27 @@ export const RecallsPage: React.FC = () => {
           <p className="text-xs md:col-span-4">
             <b>{pick(lkRes.medicine_name_en, lkRes.medicine_name_ar)}</b>
             {' - '}
+            {/* three answers, not two: a recall closed with `keep` leaves its units in quarantine and unsellable, and
+                "its recall is closed" over that stock is a false reassurance at the counter (#1798) */}
             {lkRes.recall
               ? lkRes.recall.status === 'open'
                 ? <span className="font-bold text-rose-700">{pick(`Under an OPEN recall: ${lkRes.recall.reason}`, `تحت سحب مفتوح: \u2066${lkRes.recall.reason}\u2069`)}</span>
-                : <span className="text-slate-600">{pick('Its recall is closed.', 'السحب على التشغيلة دي مقفول.')}</span>
+                : lkRes.recall.close_action === 'keep'
+                  ? <span className="font-bold text-amber-700">{pick('Recall closed, units still held in quarantine', 'السحب مقفول والوحدات لسه في الحجر')}</span>
+                  : <span className="text-slate-600">{pick('Recall closed, released back to sale.', 'السحب مقفول ورجعت للبيع.')}</span>
               : <span className="font-bold text-emerald-700">{pick('No recall on this lot.', 'لا يوجد سحب على التشغيلة دي.')}</span>}
             {' - '}
             {lkRes.batches.length
               ? pick(`${formatNum(lkRes.batches.length, lang)} batch(es) in your branch`, `في ${formatNum(lkRes.batches.length, lang)} تشغيلة في فرعك`)
               : pick('no stock of it in your branch', 'لا يوجد مخزون منها في فرعك')}
+            {lkRes.recall && lkRes.recall.units_held_now != null && (
+              <> {' - '}
+                <b className="tabular-nums">{pick(`${formatNum(lkRes.recall.units_held_now, lang)} units still held`, `\u2066${formatNum(lkRes.recall.units_held_now, lang)}\u2069 وحدة لسه محجوزة`)}</b>
+              </>
+            )}
+            {lkRes.recall && lkRes.batches.length > 0 && lkRes.batches.every((b: any) => b.status === 'recalled') && (
+              <> {' '}<span className="text-amber-700">{pick('(held in quarantine)', '(في الحجر)')}</span></>
+            )}
           </p>
         )}
       </form>
