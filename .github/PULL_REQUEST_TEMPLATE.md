@@ -1,6 +1,9 @@
 ## What and why
 
-Closes #
+Closes #<!-- required: the issue number, as a number. A pull request that fixes an issue and leaves this line empty
+leaves that issue open, and the queue then counts finished work as undone - on 2026-12-19, 35 of 351 open issues had a
+merged commit naming them and 14 were fixed and green. If this PR closes no issue, write `Closes #none` and one line
+saying why; do not invent a number to fill the line. -->
 
 - **Item this closes:** <!-- G1..G16 from #2151, "code read", or "none" -->
 - **Files:** <!-- N modified + M new. A new file must be in the diff: `git add -N` before you diff, and check it is
